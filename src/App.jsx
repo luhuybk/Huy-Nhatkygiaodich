@@ -95,7 +95,7 @@ const NAV_GROUPS = [
       { key: "accounts", label: "Tài khoản", icon: Wallet },
       { key: "capitalplan", label: "Phân bổ vốn", icon: Scale },
       { key: "setuplib", label: "Setup mẫu", icon: Layers },
-      { key: "setuperrors", label: "Lỗi theo setup", icon: Bug },
+      { key: "setuperrors", label: "Lỗi & Đừng vào", icon: Bug },
       { key: "notes", label: "Ghi chú", icon: StickyNote },
       { key: "lessons", label: "Hành trình giao dịch", icon: GraduationCap },
       { key: "principles", label: "Nguyên tắc", icon: ListChecks },

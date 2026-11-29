@@ -19,6 +19,7 @@ export const ERROR_FILTERS = [
   { id: "clean", label: "Không lỗi (đã soi)" },
   { id: "any", label: "Có lỗi (bất kỳ)" },
   { id: "unreviewed", label: "Chưa soi lỗi" },
+  { id: "nogo", label: "🚫 Vào dù dính Đừng vào" },
 ];
 // Khác ERROR_FILTERS ở trên: cái kia lọc theo bộ lỗi khai sẵn của setup, cái này lọc theo
 // dấu "lệnh này có lỗi" bạn tự bật ở mục 8. Nhãn phải nói rõ để không chọn nhầm.

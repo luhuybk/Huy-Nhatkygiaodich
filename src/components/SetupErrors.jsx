@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { useNavTab } from "../lib/useBackNav.js";
-import { ArrowDown, ArrowUp, Bug, Check, Pencil, Plus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Ban, Bug, Check, Pencil, Plus, X } from "lucide-react";
 import { ConfirmButton, StatCard } from "./ui.jsx";
-import { emptySetupError, fmt, fmtR, moveSetupError, nextOrder, setupErrorStats, sortSetupErrors, stripSetupError, uid } from "../lib/helpers.js";
+import { convertSetupErrorKind, emptySetupError, fmt, fmtR, isNoGo, moveSetupError, nextOrder, noGoStats, setupErrorStats, sortSetupErrors, stripSetupError, uid } from "../lib/helpers.js";
 
 const SHARED = "__chung__";
 const SHARED_LABEL = "Chung (mọi setup)";
@@ -27,7 +27,7 @@ function SetupPicker({ names, value, onChange }) {
   );
 }
 
-function ErrorRow({ item, usedCount, showSetup, rank, canUp, canDown, onMove, onSave, onRemove }) {
+function ErrorRow({ item, usedCount, showSetup, rank, canUp, canDown, onMove, onSave, onRemove, onConvert }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(item.name);
   const [note, setNote] = useState(item.note || "");
@@ -60,7 +60,7 @@ function ErrorRow({ item, usedCount, showSetup, rank, canUp, canDown, onMove, on
         {showSetup ? <span className="err-note"> · {item.setup || "chung"}</span> : null}
         {item.note ? <span className="err-note"> — {item.note}</span> : null}
       </span>
-      <span className="err-used">{usedCount ? `${usedCount} lệnh` : "chưa dùng"}</span>
+      <span className="err-used">{usedCount ? `${usedCount} lệnh${isNoGo(item) ? " vào dù dính" : ""}` : "chưa dùng"}</span>
       <span style={{ display: "flex", gap: 4 }}>
         {onMove ? (
           <>
@@ -69,6 +69,13 @@ function ErrorRow({ item, usedCount, showSetup, rank, canUp, canDown, onMove, on
             <button type="button" className="row-btn" disabled={!canDown} onClick={() => onMove(item.id, 1)}
               title="Đưa xuống dưới" aria-label="Đưa xuống dưới"><ArrowDown size={13} /></button>
           </>
+        ) : null}
+        {onConvert ? (
+          <button type="button" className="row-btn" onClick={() => onConvert(item.id, !isNoGo(item))}
+            title={isNoGo(item) ? "Chuyển về bộ lỗi (lệnh đã tick đi theo)" : "Chuyển thành điều ĐỪNG VÀO — soát trước khi vào lệnh (lệnh đã tick đi theo)"}
+            aria-label={isNoGo(item) ? "Chuyển về lỗi" : "Chuyển thành đừng vào"}>
+            {isNoGo(item) ? <Bug size={13} /> : <Ban size={13} />}
+          </button>
         ) : null}
         <button type="button" className="row-btn" onClick={start} aria-label="Sửa"><Pencil size={13} /></button>
         <ConfirmButton onConfirm={() => onRemove(item)} />
@@ -83,25 +90,28 @@ const SORT_MODES = [
   { id: "loss", label: "Lỗ nhiều nhất", hint: "Xếp theo tiền mất ở các lệnh dính lỗi (quy đổi USD). Lỗi ít gặp mà mỗi lần mất to vẫn lên đầu." },
 ];
 
-function CatalogTab({ errors, trades, resources, setup, onSetup, onChange, onMove, onRemove }) {
+function CatalogTab({ kind = "err", errors, trades, resources, setup, onSetup, onChange, onMove, onRemove, onConvert }) {
+  const nogo = kind === "nogo";
   const names = setupNames(resources, errors);
   const showAll = setup === "";
   const target = setup === SHARED ? "" : setup;
   const [draft, setDraft] = useState("");
   const [mode, setMode] = useState("manual");
 
-  const own = showAll ? (errors || []) : (errors || []).filter((e) => (e.setup || "") === target);
-  const shared = showAll || !target ? [] : (errors || []).filter((e) => !e.setup);
+  const ofKind = (errors || []).filter((e) => e && isNoGo(e) === nogo);
+  const own = showAll ? ofKind : ofKind.filter((e) => (e.setup || "") === target);
+  const shared = showAll || !target ? [] : ofKind.filter((e) => !e.setup);
   const usage = useMemo(() => {
     const map = {};
-    (trades || []).forEach((t) => (t.setupErrors || []).forEach((id) => { map[id] = (map[id] || 0) + 1; }));
+    (trades || []).forEach((t) => ((nogo ? t.noGoHits : t.setupErrors) || []).forEach((id) => { map[id] = (map[id] || 0) + 1; }));
     return map;
-  }, [trades]);
+  }, [trades, nogo]);
   // Xếp theo "hay mắc" / "lỗ nhiều" thì lấy đúng con số của tab Thống kê, không đếm lại một kiểu khác.
   const perf = useMemo(() => {
-    const rows = setupErrorStats(trades, errors, showAll || setup === SHARED ? "" : target, resources).rows;
+    const fn = nogo ? noGoStats : setupErrorStats;
+    const rows = fn(trades, errors, showAll || setup === SHARED ? "" : target, resources).rows;
     return new Map(rows.map((r) => [r.id, r]));
-  }, [trades, errors, resources, setup, showAll, target]);
+  }, [trades, errors, resources, setup, showAll, target, nogo]);
 
   // Thứ tự thủ công là thứ tự TRONG TỪNG SETUP, nên ở chế độ "Xem tất cả" phải chia thành
   // từng khối có tên setup. Đổ chung một danh sách thì số thứ tự nhảy 1, 1, 2, 3, 1 — trông như lỗi.
@@ -128,9 +138,9 @@ function CatalogTab({ errors, trades, resources, setup, onSetup, onChange, onMov
     const v = draft.trim();
     if (!v) return;
     if (own.some((e) => e.name.toLowerCase() === v.toLowerCase())) { setDraft(""); return; }
-    // Lỗi mới xuống cuối bộ lỗi của setup đó, không chen lên trên thứ tự người dùng đã xếp.
-    const group = (errors || []).filter((e) => (e.setup || "") === target);
-    onChange([...(errors || []), { ...emptySetupError(target), id: uid(), name: v, order: nextOrder(group) }]);
+    // Mục mới xuống cuối danh sách của setup đó (cùng loại), không chen lên trên thứ tự người dùng đã xếp.
+    const group = ofKind.filter((e) => (e.setup || "") === target);
+    onChange([...(errors || []), { ...emptySetupError(target, kind), id: uid(), name: v, order: nextOrder(group) }]);
     setDraft("");
   };
   const save = (item) => onChange((errors || []).map((e) => (e.id === item.id ? item : e)));
@@ -139,17 +149,21 @@ function CatalogTab({ errors, trades, resources, setup, onSetup, onChange, onMov
   return (
     <div>
       <p className="field-hint" style={{ marginBottom: 12 }}>
-        Mỗi setup một bộ lỗi riêng. Lỗi nào setup nào cũng mắc thì để ở "{SHARED_LABEL}" — nó sẽ hiện ra khi ghi lệnh của mọi setup.
+        {nogo
+          ? <>Checklist <b>ĐỪNG VÀO</b> của từng setup: những điều mà dính vào thì bỏ lệnh. Hiện ở form lệnh mục 3 ngay khi chọn setup — soát trước khi bấm vào lệnh. Điều nào setup nào cũng cấm thì để ở "{SHARED_LABEL}". Lỗi hay mắc ở tab Bộ lỗi chuyển sang đây được bằng nút <Ban size={12} style={{ verticalAlign: -2 }} />.</>
+          : <>Mỗi setup một bộ lỗi riêng. Lỗi nào setup nào cũng mắc thì để ở "{SHARED_LABEL}" — nó sẽ hiện ra khi ghi lệnh của mọi setup. Lỗi nào lặp lại mà nhìn thấy được trước khi vào lệnh thì bấm <Ban size={12} style={{ verticalAlign: -2 }} /> để biến nó thành điều <b>Đừng vào</b>.</>}
       </p>
       <SetupPicker names={names} value={setup} onChange={onSetup} />
 
       {showAll ? (
-        <p className="field-hint" style={{ marginBottom: 12 }}>Đang xem toàn bộ bộ lỗi. Chọn một setup ở trên để thêm lỗi mới.</p>
+        <p className="field-hint" style={{ marginBottom: 12 }}>{nogo ? "Đang xem toàn bộ checklist đừng vào. Chọn một setup ở trên để thêm điều mới." : "Đang xem toàn bộ bộ lỗi. Chọn một setup ở trên để thêm lỗi mới."}</p>
       ) : (
         <div className="resource-add">
           <input className="input" value={draft} onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && add()}
-            placeholder={target ? `Thêm lỗi cho setup ${target}...` : "Thêm lỗi dùng chung..."} />
+            placeholder={nogo
+              ? (target ? `Đừng vào ${target} nếu… (VD: Ngược xu hướng D1)` : "Điều đừng vào dùng chung cho mọi setup...")
+              : (target ? `Thêm lỗi cho setup ${target}...` : "Thêm lỗi dùng chung...")} />
           <button type="button" className="btn btn-primary" onClick={add}><Plus size={14} /> Thêm</button>
         </div>
       )}
@@ -162,9 +176,9 @@ function CatalogTab({ errors, trades, resources, setup, onSetup, onChange, onMov
           ))}
         </div>
       </div>
-      <p className="field-hint" style={{ margin: "0 0 12px" }}>{modeDef.hint}</p>
+      <p className="field-hint" style={{ margin: "0 0 12px" }}>{nogo && mode === "manual" ? "Bạn tự xếp — đây cũng là thứ tự checklist Đừng vào hiện ở form lệnh." : nogo && mode === "count" ? "Xếp theo số lệnh đã vào dù dính điều đó." : nogo ? "Xếp theo tiền mất ở các lệnh vào dù dính (quy đổi USD)." : modeDef.hint}</p>
 
-      {count === 0 ? <p className="empty-note">Chưa có lỗi nào cho mục này.</p> : null}
+      {count === 0 ? <p className="empty-note">{nogo ? "Chưa có điều đừng vào nào cho mục này." : "Chưa có lỗi nào cho mục này."}</p> : null}
       {sections.map((sec) => (
         <div key={sec.key} className="resource-list" style={{ marginBottom: grouped ? 14 : 0 }}>
           {sec.label ? <h4 className="err-group">{sec.label}</h4> : null}
@@ -173,20 +187,61 @@ function CatalogTab({ errors, trades, resources, setup, onSetup, onChange, onMov
               rank={`${i + 1}.`}
               canUp={i > 0} canDown={i < sec.items.length - 1}
               onMove={mode === "manual" ? onMove : null}
-              onSave={save} onRemove={onRemove} />
+              onSave={save} onRemove={onRemove} onConvert={onConvert} />
           ))}
         </div>
       ))}
 
       {shared.length ? (
         <div style={{ marginTop: 16 }}>
-          <h4 className="rec-title">Kèm theo bộ lỗi dùng chung</h4>
-          <p className="field-hint" style={{ marginBottom: 8 }}>Những lỗi này cũng hiện khi ghi lệnh {target}. Sửa chúng ở mục "{SHARED_LABEL}".</p>
+          <h4 className="rec-title">{nogo ? "Kèm theo các điều đừng vào dùng chung" : "Kèm theo bộ lỗi dùng chung"}</h4>
+          <p className="field-hint" style={{ marginBottom: 8 }}>{nogo ? "Những điều này" : "Những lỗi này"} cũng hiện khi ghi lệnh {target}. Sửa chúng ở mục "{SHARED_LABEL}".</p>
           <div className="chip-group">
             {sortSetupErrors(shared).map((e) => <span key={e.id} className="err-chip-static">{e.name}</span>)}
           </div>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+// Vào dù dính so với đã soát sạch — chênh lệch winrate / RR / tiền là cái giá của việc phá luật.
+function NoGoStats({ errors, trades, resources, setup }) {
+  const st = useMemo(() => {
+    const base = noGoStats(trades, errors, setup === SHARED ? "" : setup, resources);
+    return setup === SHARED ? { ...base, rows: base.rows.filter((r) => !r.setup) } : base;
+  }, [trades, errors, setup, resources]);
+  if (!st.total) return null;
+  return (
+    <div style={{ marginTop: 20 }}>
+      <h4 className="rec-title">Vào phá luật tốn bao nhiêu</h4>
+      <p className="field-hint" style={{ marginBottom: 12 }}>
+        Đã soát <b>{st.checked}</b> / {st.total} lệnh{st.unchecked ? ` · ${st.unchecked} lệnh chưa soát (chưa tính)` : ""}. Soát ở form lệnh mục 3: tick điều đang dính, hoặc bấm "Đã soát — không dính điều nào".
+      </p>
+      <div className="stat-grid">
+        <StatCard label="Soát sạch rồi vào" value={st.clear.count} tone="win" sub={perfSub(st.clear)} />
+        <StatCard label="Vào dù dính" value={st.hit.count} tone={st.hit.count ? "loss" : ""} sub={perfSub(st.hit)} />
+        <StatCard label="Lãi/lỗ khi soát sạch" value={fmt(st.clear.profit)} tone={st.clear.profit > 0 ? "win" : st.clear.profit < 0 ? "loss" : ""} sub="quy đổi USD" />
+        <StatCard label="Lãi/lỗ khi vào dù dính" value={fmt(st.hit.profit)} tone={st.hit.profit > 0 ? "win" : st.hit.profit < 0 ? "loss" : ""} sub="quy đổi USD" />
+      </div>
+      {st.rows.some((r) => r.count) ? (
+        <div className="table-wrap" style={{ marginTop: 12 }}>
+          <table className="table">
+            <thead><tr><th>Điều đừng vào</th><th>Vào dù dính</th><th>Winrate</th><th>RR trung bình</th><th>Lãi/lỗ (USD)</th></tr></thead>
+            <tbody>
+              {st.rows.filter((r) => r.count).map((r) => (
+                <tr key={r.id}>
+                  <td><b>{r.name}</b>{setup && setup !== SHARED ? null : <span className="err-note"> · {r.setup || "chung"}</span>}</td>
+                  <td>{r.count}</td>
+                  <td>{r.winRate === null ? "—" : `${r.winRate.toFixed(0)}%`}</td>
+                  <td className={r.avgRR > 0 ? "text-win" : r.avgRR < 0 ? "text-loss" : ""}>{fmtR(r.avgRR)}</td>
+                  <td className={r.profit > 0 ? "text-win" : r.profit < 0 ? "text-loss" : ""}>{fmt(r.profit)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : <p className="field-hint" style={{ marginTop: 10 }}>Chưa lệnh nào vào dù dính — giữ vậy là tốt nhất.</p>}
     </div>
   );
 }
@@ -294,6 +349,12 @@ export function SetupErrorsPage({ errors, trades, resources, onChange, onTradesC
     const r = moveSetupError(errors, id, delta);
     if (r.changed) onChange(r.items);
   };
+  const convert = (id, toNoGo) => {
+    const r = convertSetupErrorKind(errors, trades, id, toNoGo);
+    onChange(r.errors);
+    if (r.tradesChanged) onTradesChange(r.trades);
+  };
+  const noGoCount = (errors || []).filter((e) => e && e.name && isNoGo(e)).length;
 
   return (
     <div>
@@ -301,10 +362,18 @@ export function SetupErrorsPage({ errors, trades, resources, onChange, onTradesC
         <button className={`subtab ${tab === "catalog" ? "subtab-active" : ""}`} onClick={() => setTab("catalog")}>
           <Bug size={13} style={{ marginRight: 5, verticalAlign: -2 }} />Bộ lỗi
         </button>
-        <button className={`subtab ${tab === "stats" ? "subtab-active" : ""}`} onClick={() => setTab("stats")}>Thống kê</button>
+        <button className={`subtab ${tab === "nogo" ? "subtab-active" : ""}`} onClick={() => setTab("nogo")}>
+          <Ban size={13} style={{ marginRight: 5, verticalAlign: -2 }} />Đừng vào{noGoCount ? ` (${noGoCount})` : ""}
+        </button>
+        <button className={`subtab ${tab === "stats" ? "subtab-active" : ""}`} onClick={() => setTab("stats")}>Thống kê lỗi</button>
       </div>
-      {tab === "catalog"
-        ? <CatalogTab errors={errors} trades={trades} resources={resources} setup={setup} onSetup={setSetup} onChange={onChange} onMove={moveError} onRemove={removeError} />
+      {tab === "catalog" ? <CatalogTab errors={errors} trades={trades} resources={resources} setup={setup} onSetup={setSetup} onChange={onChange} onMove={moveError} onRemove={removeError} onConvert={convert} />
+        : tab === "nogo" ? (
+          <>
+            <CatalogTab kind="nogo" errors={errors} trades={trades} resources={resources} setup={setup} onSetup={setSetup} onChange={onChange} onMove={moveError} onRemove={removeError} onConvert={convert} />
+            <NoGoStats errors={errors} trades={trades} resources={resources} setup={setup} />
+          </>
+        )
         : <StatsTab errors={errors} trades={trades} resources={resources} setup={setup} onSetup={setSetup} />}
     </div>
   );

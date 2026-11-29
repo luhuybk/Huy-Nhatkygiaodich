@@ -327,14 +327,25 @@ export const PAGE_HELP = {
     tips: ["Trước khi vào lệnh, mở setup ra so ảnh — giống thì vào, không giống thì thôi."],
   },
   setuperrors: {
-    title: "Lỗi theo setup",
-    what: "Danh sách những lỗi hay mắc, chia theo từng setup. Khi ghi lệnh, các lỗi này hiện ra thành nút bấm để tick nhanh.",
+    title: "Lỗi & Đừng vào",
+    what: "Hai danh sách cho từng setup. Bộ lỗi: những lỗi hay mắc, tick SAU khi xem lại lệnh. Đừng vào: những điều mà dính vào thì KHÔNG được vào lệnh — soát TRƯỚC khi bấm vào lệnh.",
     steps: [
-      "Chọn một setup ở trên rồi thêm lỗi. Lỗi nào setup nào cũng có thể mắc thì để ở \"Chung (mọi setup)\".",
-      "Xếp thứ tự lỗi theo ý bạn (\"Thứ tự của bạn\") — đây cũng là thứ tự nút lỗi hiện trong form lệnh.",
-      "Tab Thống kê: lỗi nào mắc nhiều nhất, lỗi nào làm lỗ nhiều nhất.",
+      "Chọn một setup ở hàng nút phía trên. Điều nào áp dụng cho mọi setup thì chọn \"Chung (mọi setup)\".",
+      "Tab Đừng vào: gõ điều cấm, VD \"Ngược xu hướng D1\", \"Tin đỏ trong 2 nến tới\", \"Đã thua 2 lệnh hôm nay\".",
+      "Lỗi nào lặp đi lặp lại mà nhìn thấy được trước khi vào lệnh → ở tab Bộ lỗi bấm nút 🚫 để biến nó thành điều Đừng vào (lệnh cũ đã tick đi theo).",
+      "Lúc ghi lệnh, mục 3 hiện checklist Đừng vào của setup đó: tick điều đang dính — app báo đỏ \"bỏ lệnh này\". Không dính gì thì bấm \"Đã soát — không dính điều nào\".",
+      "Cuối tab Đừng vào có bảng \"Vào phá luật tốn bao nhiêu\": lệnh soát sạch so với lệnh vào dù dính.",
     ],
-    tabs: [["Bộ lỗi", "Thêm / sửa / sắp xếp lỗi."], ["Thống kê", "Đếm số lần mắc và số tiền / R mất theo từng lỗi."]],
+    tabs: [
+      ["Bộ lỗi", "Thêm / sửa / sắp xếp lỗi; nút 🚫 chuyển lỗi thành điều Đừng vào."],
+      ["Đừng vào", "Checklist cấm vào lệnh của từng setup + bảng đo vào phá luật tốn bao nhiêu."],
+      ["Thống kê lỗi", "Đếm số lần mắc và số tiền / R mất theo từng lỗi."],
+    ],
+    terms: ["setup", "winrate"],
+    tips: [
+      "Ở Nhật ký → Bộ lọc → Lỗi setup có mục \"🚫 Vào dù dính Đừng vào\" để xem riêng những lệnh phá luật.",
+      "Điều Đừng vào nên viết sao cho nhìn chart là trả lời được có / không ngay — đừng viết kiểu \"cảm thấy không chắc\".",
+    ],
   },
   notes: {
     title: "Ghi chú",

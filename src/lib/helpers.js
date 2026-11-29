@@ -273,11 +273,17 @@ export function moveByOrder(list, id, delta, groupOf = () => "") {
   };
 }
 
-export function emptySetupError(setup) {
-  return { id: null, setup: setup || "", name: "", note: "", order: null };
+// kind "nogo" = điều kiện "ĐỪNG VÀO": checklist soát TRƯỚC khi vào lệnh — dính điều nào thì bỏ lệnh.
+// Nằm chung mảng setupErrors (cùng chia theo setup / dùng chung, cùng đổi tên setup, cùng sao lưu)
+// nhưng không phải lỗi: các hàm bộ lỗi bên dưới bỏ qua chúng. Lệnh vào dù dính thì ghi ở t.noGoHits.
+export const isNoGo = (e) => !!(e && e.kind === "nogo");
+
+export function emptySetupError(setup, kind) {
+  return { id: null, setup: setup || "", name: "", note: "", order: null, ...(kind === "nogo" ? { kind: "nogo" } : {}) };
 }
 
-const errorGroupOf = (e) => (e && e.setup) || "";
+// Thứ tự xếp riêng trong từng setup VÀ từng loại — đưa một điều "đừng vào" lên không nhảy qua lỗi.
+const errorGroupOf = (e) => `${isNoGo(e) ? "nogo" : "err"}|${(e && e.setup) || ""}`;
 
 export function sortSetupErrors(list) {
   return sortedByOrder(list);
@@ -291,7 +297,7 @@ export function errorsForSetup(errors, setupName) {
   // Không có setup thì chưa biết bộ lỗi nào — trả rỗng để nơi gọi hiện lời nhắc chọn setup,
   // chứ không đổ hết mọi lỗi của mọi setup ra.
   if (!setupName) return [];
-  const named = (errors || []).filter((e) => e && e.name);
+  const named = (errors || []).filter((e) => e && e.name && !isNoGo(e));
   // Lỗi riêng của setup lên trước, lỗi dùng chung xuống sau — mỗi nhóm theo thứ tự đã sắp.
   // Trộn chung rồi sắp một lượt thì hai nhóm đánh số từ 0 sẽ cài răng lược vào nhau.
   return [
@@ -301,7 +307,55 @@ export function errorsForSetup(errors, setupName) {
 }
 
 export function allSetupErrors(errors) {
-  return (errors || []).filter((e) => e && e.name);
+  return (errors || []).filter((e) => e && e.name && !isNoGo(e));
+}
+
+// ---- Đừng vào (checklist trước khi vào lệnh) ----
+export function noGoForSetup(errors, setupName) {
+  if (!setupName) return [];
+  const named = (errors || []).filter((e) => e && e.name && isNoGo(e));
+  return [...sortedByOrder(named.filter((e) => e.setup === setupName)), ...sortedByOrder(named.filter((e) => !e.setup))];
+}
+export function allNoGo(errors) {
+  return (errors || []).filter((e) => e && e.name && isNoGo(e));
+}
+// "hit" = đã vào dù dính ít nhất một điều; "clear" = đã soát, không dính; "unchecked" = chưa soát.
+export function tradeNoGoState(trade) {
+  if (!trade) return "unchecked";
+  if ((trade.noGoHits || []).length) return "hit";
+  if (trade.noGoClear) return "clear";
+  return "unchecked";
+}
+export function toggleTradeNoGo(trade, id) {
+  const cur = trade.noGoHits || [];
+  const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+  return { ...trade, noGoHits: next, noGoClear: next.length ? false : trade.noGoClear };
+}
+export function setTradeNoGoClear(trade, clear) {
+  return { ...trade, noGoClear: !!clear, noGoHits: clear ? [] : trade.noGoHits || [] };
+}
+// Đổi một mục giữa "lỗi" và "đừng vào". Lệnh đã tick mục đó thì dời dấu tick sang đúng ô của loại mới
+// (lỗi đã mắc ↔ vào dù dính) — không thì lệnh cũ mang một dấu tick không hiện ở đâu.
+export function convertSetupErrorKind(errors, trades, id, toNoGo) {
+  const all = errors || [];
+  const item = all.find((e) => e && e.id === id);
+  if (!item || isNoGo(item) === !!toNoGo) return { errors: all, trades: trades || [], tradesChanged: false };
+  const moved = { ...item, kind: toNoGo ? "nogo" : undefined };
+  if (!toNoGo) delete moved.kind;
+  const group = all.filter((e) => e && e.id !== id && errorGroupOf(e) === errorGroupOf(moved));
+  moved.order = nextOrder(group);
+  let tradesChanged = false;
+  const nextTrades = (trades || []).map((t) => {
+    const from = toNoGo ? t.setupErrors || [] : t.noGoHits || [];
+    if (!from.includes(id)) return t;
+    tradesChanged = true;
+    const rest = from.filter((x) => x !== id);
+    const to = toNoGo ? t.noGoHits || [] : t.setupErrors || [];
+    return toNoGo
+      ? { ...t, setupErrors: rest, noGoHits: [...to, id], noGoClear: false }
+      : { ...t, noGoHits: rest, setupErrors: [...to, id], setupClean: false };
+  });
+  return { errors: all.map((e) => (e && e.id === id ? moved : e)), trades: nextTrades, tradesChanged };
 }
 
 // Ba trạng thái, và phải phân biệt được "đã soi, sạch lỗi" với "chưa soi bao giờ" —
@@ -329,9 +383,15 @@ export function setTradeClean(trade, clean) {
 export function stripSetupError(trades, errorId) {
   let changed = false;
   const items = (trades || []).map((t) => {
-    if (!(t.setupErrors || []).includes(errorId)) return t;
+    const inErr = (t.setupErrors || []).includes(errorId);
+    const inNoGo = (t.noGoHits || []).includes(errorId);
+    if (!inErr && !inNoGo) return t;
     changed = true;
-    return { ...t, setupErrors: t.setupErrors.filter((x) => x !== errorId) };
+    return {
+      ...t,
+      ...(inErr ? { setupErrors: t.setupErrors.filter((x) => x !== errorId) } : {}),
+      ...(inNoGo ? { noGoHits: t.noGoHits.filter((x) => x !== errorId) } : {}),
+    };
   });
   return { items, changed };
 }
@@ -376,6 +436,20 @@ export function setupErrorStats(trades, errors, setupName, resources) {
     dirty: errorPerf(dirty, resources),
     rows,
   };
+}
+
+// Thống kê "đừng vào": lệnh vào dù dính so với lệnh đã soát sạch — chênh lệch chính là giá trị của luật.
+export function noGoStats(trades, errors, setupName, resources) {
+  const items = (trades || []).filter((t) => t && (!setupName || t.setup === setupName));
+  const hit = items.filter((t) => tradeNoGoState(t) === "hit");
+  const clear = items.filter((t) => tradeNoGoState(t) === "clear");
+  const checked = hit.length + clear.length;
+  const catalog = setupName ? noGoForSetup(errors, setupName) : allNoGo(errors);
+  const rows = catalog.map((e) => {
+    const list = items.filter((t) => (t.noGoHits || []).includes(e.id));
+    return { ...e, ...errorPerf(list, resources), share: checked ? (list.length / checked) * 100 : null };
+  }).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  return { total: items.length, checked, unchecked: items.length - checked, hit: errorPerf(hit, resources), clear: errorPerf(clear, resources), rows };
 }
 
 // Đổi tên setup trong Tài nguyên thì bộ lỗi phải đi theo, không thì bộ lỗi của DD
@@ -3257,7 +3331,7 @@ export function journalHealth(trades, resources, setupErrors, presets, skills) {
   (presets || []).forEach((p) => {
     const f = cleanFilters(p.filters);
     const bad = [];
-    if (f.setupError && !["clean", "any", "unreviewed"].includes(f.setupError) && !errIds.has(f.setupError)) bad.push("lỗi setup đã xóa");
+    if (f.setupError && !["clean", "any", "unreviewed", "nogo"].includes(f.setupError) && !errIds.has(f.setupError)) bad.push("lỗi setup đã xóa");
     if (f.skill && !["any", "none"].includes(f.skill) && !skillIds.has(f.skill)) bad.push("kỹ năng đã xóa");
     HEALTH_REF_FIELDS.forEach(({ field, key, label }) => {
       const known = resourceValues(resources, key);
@@ -3740,7 +3814,8 @@ export function applyFilters(trades, filters, resources) {
       if (filters.setupError === "clean" && state !== "clean") return false;
       if (filters.setupError === "any" && state !== "errors") return false;
       if (filters.setupError === "unreviewed" && state !== "unreviewed") return false;
-      if (!["clean", "any", "unreviewed"].includes(filters.setupError) && !(t.setupErrors || []).includes(filters.setupError)) return false;
+      if (filters.setupError === "nogo" && tradeNoGoState(t) !== "hit") return false;
+      if (!["clean", "any", "unreviewed", "nogo"].includes(filters.setupError) && !(t.setupErrors || []).includes(filters.setupError) && !(t.noGoHits || []).includes(filters.setupError)) return false;
     }
     if (filters.mistake) {
       const marked = hasMistake(t);

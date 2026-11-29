@@ -104,7 +104,8 @@ export function JournalFilters({ trades, resources, setupErrors, skills, filters
   const errorGroups = useMemo(() => {
     const by = new Map();
     (setupErrors || []).filter((e) => e && e.name).forEach((e) => {
-      const key = e.setup || "Chung (mọi setup)";
+      // Điều "đừng vào" gom nhóm riêng — chọn nó là lọc lệnh đã vào dù dính điều đó.
+      const key = `${e.kind === "nogo" ? "🚫 Đừng vào · " : ""}${e.setup || "Chung (mọi setup)"}`;
       if (!by.has(key)) by.set(key, []);
       by.get(key).push(e);
     });
@@ -289,6 +290,9 @@ export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setu
   const errorNames = (t.setupErrors || [])
     .map((id) => ((setupErrors || []).find((e) => e.id === id) || {}).name)
     .filter(Boolean);
+  const noGoNames = (t.noGoHits || [])
+    .map((id) => ((setupErrors || []).find((e) => e.id === id) || {}).name)
+    .filter(Boolean);
   const skillNames = (t.skills || [])
     .map((id) => skillLabel((skills || []).find((x) => x.id === id)))
     .filter(Boolean);
@@ -332,6 +336,10 @@ export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setu
               <DetailRow label="Lỗi setup"
                 tone={errorState === "clean" ? "win" : errorState === "errors" ? "loss" : ""}
                 value={errorState === "clean" ? "Không lỗi" : errorNames.length ? errorNames.join(", ") : "Chưa soi"} />
+              {noGoNames.length || t.noGoClear ? (
+                <DetailRow label="Đừng vào" tone={noGoNames.length ? "loss" : "win"}
+                  value={noGoNames.length ? `🚫 Vào dù dính: ${noGoNames.join(", ")}` : "Đã soát — không dính điều nào"} />
+              ) : null}
               <DetailRow label="Kỹ năng đã dùng" value={skillNames.length ? skillNames.join(", ") : "Không dùng kỹ năng nào"} />
               <DetailRow label="Điểm cấu trúc (ĐCT)" value={t.structureScore !== "" ? t.structureScore : "—"} />
             </DetailGroup>

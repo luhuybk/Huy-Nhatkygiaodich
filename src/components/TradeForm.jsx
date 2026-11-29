@@ -10,7 +10,7 @@ import { fxPairOf, fxScore } from "../lib/fxStrength.js";
 import { marketDrawdown, riskTierOptions } from "../lib/capital.js";
 import { ASSET_GROUPS, assetGroupInfo, assetGroupOf } from "../lib/assetGroups.js";
 import { GRADE_OPTIONS, sortStructureScores, STRUCTURE_SCORES, structureScoreNumber } from "../lib/constants.js";
-import { accountOpenRisk, accountTimeframes, openAccounts, emptyTradeIssue, ISSUE_MAX_IMAGES, ISSUE_STATUS, openTradeIssues, tradeIssues, avgPillarScore, clearBrokerFilled, computeResult, canonicalSymbol, looksTelexed, emptyReviewEntry, migrateReviewFields, REVIEW_MAX_IMAGES, REVIEW_TARGET_SHARE, reviewShare, MISTAKE_MAX_IMAGES, mistakeImages, todayStr, visibleFormSections, computeRiskAlerts, emptyPartialExit, emptyTrade, errorsForSetup, fmt, IN_TRADE_MAX_IMAGES, isFieldMissing, isForexSymbol, PARTIAL_MAX, partialExitR, partialExitShareR, partialExitsOf, partialExitStats, sessionFromTime, setTradeClean, toggleTradeError, tradeCompletion, tradeSectionProgress, skillLabel, skillsForSetup, toggleTradeSkill, tradeImageShots } from "../lib/helpers.js";
+import { accountOpenRisk, accountTimeframes, openAccounts, emptyTradeIssue, ISSUE_MAX_IMAGES, ISSUE_STATUS, openTradeIssues, tradeIssues, avgPillarScore, clearBrokerFilled, computeResult, canonicalSymbol, looksTelexed, emptyReviewEntry, migrateReviewFields, REVIEW_MAX_IMAGES, REVIEW_TARGET_SHARE, reviewShare, MISTAKE_MAX_IMAGES, mistakeImages, todayStr, visibleFormSections, computeRiskAlerts, emptyPartialExit, emptyTrade, errorsForSetup, noGoForSetup, setTradeNoGoClear, toggleTradeNoGo, fmt, IN_TRADE_MAX_IMAGES, isFieldMissing, isForexSymbol, PARTIAL_MAX, partialExitR, partialExitShareR, partialExitsOf, partialExitStats, sessionFromTime, setTradeClean, toggleTradeError, tradeCompletion, tradeSectionProgress, skillLabel, skillsForSetup, toggleTradeSkill, tradeImageShots } from "../lib/helpers.js";
 
 // Mục lục dính bên phải form. Form nhập lệnh dài 11 mục, cuộn từ đầu tới cuối mất phương
 // hướng — cái này vừa là bản đồ vừa là danh sách việc còn thiếu, bấm là nhảy thẳng tới nơi.
@@ -491,6 +491,41 @@ function SkillPicker({ trade, catalog, onChange }) {
       {primary.map((s) => chip(s, false))}
       {others.length ? <span className="skill-chip-sep" title="Những kỹ năng khai cho setup khác — vẫn tick được">khác</span> : null}
       {others.map((s) => chip(s, true))}
+    </div>
+  );
+}
+
+// Checklist "ĐỪNG VÀO" của setup — soát trước khi bấm vào lệnh. Dính điều nào là luật bảo bỏ lệnh;
+// vẫn vào thì tick để sau này đo được vào phá luật tốn bao nhiêu (Lỗi theo setup → Đừng vào).
+function NoGoPicker({ trade, catalog, onChange }) {
+  if (!trade.setup) return null;
+  const list = noGoForSetup(catalog, trade.setup);
+  const hits = trade.noGoHits || [];
+  const strays = hits.filter((id) => !list.some((e) => e.id === id)).map((id) => (catalog || []).find((e) => e.id === id)).filter(Boolean);
+  if (!list.length && !strays.length) {
+    return <p className="field-hint" style={{ margin: 0 }}>Setup "{trade.setup}" chưa có checklist đừng vào — thêm ở trang Lỗi theo setup → 🚫 Đừng vào.</p>;
+  }
+  const hitNames = [...list, ...strays].filter((e) => hits.includes(e.id)).map((e) => e.name);
+  return (
+    <div className="nogo-box">
+      <div className="nogo-list">
+        {[...list, ...strays].map((e) => {
+          const on = hits.includes(e.id);
+          return (
+            <label key={e.id} className={`nogo-item ${on ? "is-hit" : ""}`} title={e.note || ""}>
+              <input type="checkbox" checked={on} onChange={() => onChange(toggleTradeNoGo(trade, e.id))} />
+              <span>{e.name}{e.setup ? "" : <small className="err-note"> · chung</small>}{e.note ? <small className="err-note"> — {e.note}</small> : null}</span>
+            </label>
+          );
+        })}
+      </div>
+      {hits.length ? (
+        <p className="nogo-warn">🚫 Dính {hits.length} điều đừng vào: <b>{hitNames.join(", ")}</b> — theo luật thì <b>bỏ lệnh này</b>. Vẫn vào thì lệnh được tính là vào phá luật.</p>
+      ) : (
+        <button type="button" className={`chip-btn err-clean ${trade.noGoClear ? "chip-active" : ""}`} onClick={() => onChange(setTradeNoGoClear(trade, !trade.noGoClear))}>
+          <Check size={13} style={{ verticalAlign: -2, marginRight: 4 }} />Đã soát — không dính điều nào
+        </button>
+      )}
     </div>
   );
 }
@@ -1167,6 +1202,11 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
               placeholder="Khác mẫu chuẩn ở chỗ nào? (tùy chọn)" />
           ) : null}
         </div>
+        {t.setup ? (
+          <Field label="🚫 Đừng vào nếu…" hint="Soát trước khi vào lệnh: dính điều nào trong đây thì bỏ lệnh. Tick những điều đang dính.">
+            <NoGoPicker trade={t} catalog={setupErrors} onChange={setT} />
+          </Field>
+        ) : null}
         <Field label="Lỗi của setup" flow="setupCheck" hint="Soi lại lệnh: làm đúng thì chọn 'Không lỗi', mắc lỗi nào thì tick lỗi đó. Bỏ trống = chưa soi.">
           <SetupErrorPicker trade={t} catalog={setupErrors} onChange={setT} />
         </Field>

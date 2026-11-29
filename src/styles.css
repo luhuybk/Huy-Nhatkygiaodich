@@ -3022,3 +3022,12 @@ button.nt-check:hover { filter: brightness(1.25); }
 .sl-log-add-btns { display: flex; gap: 6px; justify-content: flex-end; }
 .sl-log-add-btns .btn { padding: 3px 10px; font-size: 12px; }
 .form-bbar-panel .sl-log-body { margin-top: 0; }
+/* Checklist "Đừng vào" của setup (form lệnh mục 3) */
+.nogo-box { display: flex; flex-direction: column; gap: 8px; }
+.nogo-list { display: flex; flex-direction: column; gap: 4px; }
+.nogo-item { display: flex; align-items: flex-start; gap: 8px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); cursor: pointer; font-size: 13px; line-height: 1.45; }
+.nogo-item input { margin-top: 3px; accent-color: var(--loss); flex: 0 0 auto; }
+.nogo-item.is-hit { border-color: rgba(var(--loss-rgb), .6); background: rgba(var(--loss-rgb), .1); color: var(--loss); font-weight: 600; }
+.nogo-warn { margin: 0; padding: 8px 12px; border-radius: 8px; background: rgba(var(--loss-rgb), .12); border: 1px solid rgba(var(--loss-rgb), .5); color: var(--loss); font-size: 13px; line-height: 1.5; }
+.nogo-box > .chip-btn { align-self: flex-start; }
+.err-kind-badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: rgba(var(--loss-rgb), .14); color: var(--loss); margin-left: 6px; white-space: nowrap; }
