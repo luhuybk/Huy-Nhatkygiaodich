@@ -518,6 +518,79 @@ function LadderMilestone({ market, st, today, weekKeys, onSave }) {
   );
 }
 
+const addDays = (d, n) => { const x = new Date(`${d}T00:00:00`); x.setDate(x.getDate() + Math.round(n)); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; };
+const daysBetween = (a, b) => (new Date(`${b}T00:00:00`) - new Date(`${a}T00:00:00`)) / 86400000;
+const dmy = (d) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(2, 4)}` : "");
+const STEP_MARKS = [
+  { k: 1, label: "Theo kế hoạch" },
+  { k: 2, label: "Mốc 2" },
+  { k: 3, label: "Mốc 3 · muộn nhất" },
+];
+
+// Theo dõi theo CHẶNG BẬC thay cho theo tuần: chặng hiện tại (bậc → mốc kế) cần bao nhiêu R chuẩn, đã đạt
+// bao nhiêu, còn bao nhiêu — và 3 mốc hạn: nhịp kế hoạch (R/tháng), gấp đôi, gấp ba thời gian. Lỡ mốc
+// kế hoạch vẫn còn mốc 2, mốc 3 — chỉ cần biết từ giờ mỗi tuần bao nhiêu R là kịp mốc nào.
+function LadderStepTrack({ market, st, today, monthlyR }) {
+  const lad = market.ladder;
+  const pct = st.stdPct || 1;
+  const unit = (st.base * pct) / 100;
+  if (!(unit > 0)) return null;
+  const needR = (st.next - st.base) / unit;
+  const doneR = (st.equity - st.base) / unit;
+  const leftR = Math.max(0, (st.next - st.equity) / unit);
+  const changes = st.history.filter((h) => h.kind === "up" || h.kind === "down");
+  const start = changes.length ? changes[changes.length - 1].date : lad.from;
+  const elapsedW = Math.max(0, daysBetween(start, today) / 7);
+  const planMonths = monthlyR > 0 ? needR / monthlyR : null;
+  const marks = planMonths ? STEP_MARKS.map((m) => {
+    const due = addDays(start, planMonths * m.k * 30.44);
+    const weeksLeft = daysBetween(today, due) / 7;
+    return { ...m, due, weeksLeft, perWeek: st.pendingUp ? 0 : weeksLeft > 0 ? leftR / weeksLeft : null };
+  }) : [];
+  const pos = Math.max(0, Math.min(100, (doneR / needR) * 100));
+  const ups = st.history.filter((h) => h.kind === "up");
+  const past = ups.map((h, i) => {
+    const prev = i ? ups[i - 1].date : lad.from;
+    return { ...h, weeks: daysBetween(prev, h.date) / 7 };
+  }).reverse().slice(0, 6);
+  return (
+    <div className="cap-step">
+      <div className="cap-step-head">
+        <b>Chặng hiện tại: {fmtUsd(st.base)} → {fmtUsd(st.next)}</b>
+        <span className="field-hint" style={{ margin: 0 }}>bắt đầu {dmy(start)} · {r1(elapsedW)} tuần trước</span>
+      </div>
+      <div className="cap-ladder-track cap-road-track-bar"><span className="cap-ladder-fill" style={{ width: `${pos}%` }} /></div>
+      <div className="cap-road-prog cap-step-r">
+        <div><span>Cả chặng cần</span><b className="mono">{r1(needR)}R</b><small>+{lad.stepPct}% · 1R = {fmtUsd(unit)}</small></div>
+        <div className={doneR >= 0 ? "is-good" : "is-bad"}><span>Đã đạt</span><b className="mono">{doneR >= 0 ? "+" : "−"}{r1(Math.abs(doneR))}R</b><small>{elapsedW >= 1 ? `≈ ${r1(doneR / elapsedW)}R/tuần` : "gồm cả tiền nạp"}</small></div>
+        <div><span>Còn lại</span><b className="mono">{st.pendingUp ? "đã đủ ✓" : `${r1(leftR)}R`}</b><small>{st.pendingUp ? "lên bậc từ thứ 2 tuần sau" : fmtUsd(Math.max(0, st.next - st.equity))}</small></div>
+      </div>
+      {marks.length ? (
+        <div className="cap-step-marks">
+          {marks.map((m) => (
+            <div key={m.k} className={`cap-step-mark ${st.pendingUp ? "is-ok" : m.weeksLeft <= 0 ? "is-late" : ""}`}>
+              <span className="cap-step-mark-l"><b>{m.label}</b><small>trước {dmy(m.due)}{m.k === 1 ? ` · ${r1(monthlyR)}R/tháng` : ` · ×${m.k} thời gian`}</small></span>
+              <span className="cap-step-mark-r mono">
+                {st.pendingUp ? "✓ đạt" : m.weeksLeft <= 0 ? "đã qua" : <><b>{r1(m.perWeek)}R</b>/tuần<small> · còn {r1(m.weeksLeft)} tuần</small></>}
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : <p className="field-hint" style={{ margin: 0 }}>Đặt R / tháng dự tính ở trên để có 3 mốc hạn cho chặng này.</p>}
+      {past.length ? (
+        <div className="cap-step-past">
+          <span className="field-hint" style={{ margin: 0 }}>Các chặng đã qua</span>
+          {past.map((h) => (
+            <div key={h.date + h.to} className="cap-step-past-row mono">
+              <span>▲ {dmy(h.date)}</span><span>{fmtUsd(h.from)} → {fmtUsd(h.to)}</span><span className="field-hint">{r1(h.weeks)} tuần</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 // Tab Lộ trình: đặt mục tiêu + kế hoạch nạp → bao giờ tới, cần R/tháng · R/tuần · lệnh/tuần bao nhiêu
 // để kịp hạn, các bậc sẽ đi qua; chốt lộ trình để mỗi tuần so thực tế với kế hoạch.
 function LadderRoadmap({ market, st, today, onSave }) {
@@ -534,7 +607,6 @@ function LadderRoadmap({ market, st, today, onSave }) {
       targetRisk: target, deadline: rp.deadline || "", reachYm: reachYm || "",
     },
   });
-  const goalWeek = perWeek(progress ? progress.snap.monthlyR : monthlyR);
   const weekKeys = [];
   for (let k = thisWeekKey(today), n = 0; n < 8; n++) {
     if (progress && k < thisWeekKey(progress.snap.date)) break;
@@ -546,8 +618,6 @@ function LadderRoadmap({ market, st, today, onSave }) {
   const steps = roadmapSteps(c, st);
   const hitIdx = steps.findIndex((r) => (r.base * pct) / 100 >= target - 0.005);
   const shown = steps.slice(0, hitIdx >= 0 ? hitIdx + 1 : 30);
-  const okWeeks = weekKeys.filter((k) => k !== thisWeekKey(today) && (st.weekR[k] || { r: 0 }).r >= goalWeek - 0.005).length;
-  const doneWeeks = weekKeys.filter((k) => k !== thisWeekKey(today)).length;
   const mode = rp.mode === "milestone" ? "milestone" : "plan";
   const modeBar = (
     <div className="cap-road-mode">
@@ -631,7 +701,7 @@ function LadderRoadmap({ market, st, today, onSave }) {
       <div className="cap-road-cols">
         <div className="cap-road-track">
           <div className="cap-road-track-head">
-            <b>Theo dõi từng tuần</b>
+            <b>Theo dõi theo chặng bậc</b>
             <span className="cap-road-track-btns">
               <button type="button" className="btn btn-ghost" onClick={lock} title="Lưu lộ trình hiện tại làm mốc so sánh">{progress ? "Chốt lại" : "Chốt lộ trình"}</button>
               {progress ? <button type="button" className="btn btn-ghost" onClick={() => save({ snapshot: null })}>Bỏ chốt</button> : null}
@@ -655,13 +725,8 @@ function LadderRoadmap({ market, st, today, onSave }) {
                 </div>
               </div>
             </>
-          ) : <p className="field-hint" style={{ margin: 0 }}>Bấm Chốt lộ trình để app lưu kế hoạch này làm mốc — từ đó mỗi tuần so thực tế với kế hoạch: đi trước hay chậm bao nhiêu R, cần bao nhiêu R/tuần để kịp.</p>}
-          {weekKeys.length ? (
-            <>
-              <LadderWeekTable st={st} weekKeys={weekKeys} today={today} goalWeek={goalWeek} />
-              {doneWeeks ? <p className="field-hint" style={{ margin: 0 }}>Đạt mục tiêu {okWeeks}/{doneWeeks} tuần đã xong.</p> : null}
-            </>
-          ) : null}
+          ) : <p className="field-hint" style={{ margin: 0 }}>Bấm Chốt lộ trình để app lưu kế hoạch này làm mốc — từ đó so thực tế với kế hoạch: đi trước hay chậm bao nhiêu R, cần bao nhiêu R/tuần để kịp.</p>}
+          <LadderStepTrack market={market} st={st} today={today} monthlyR={progress ? progress.snap.monthlyR : monthlyR} />
         </div>
 
         <div className="cap-road-steps">

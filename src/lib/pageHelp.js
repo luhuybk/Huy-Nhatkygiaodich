@@ -328,23 +328,22 @@ export const PAGE_HELP = {
   },
   setuperrors: {
     title: "Lỗi & Đừng vào",
-    what: "Hai danh sách cho từng setup. Bộ lỗi: những lỗi hay mắc, tick SAU khi xem lại lệnh. Đừng vào: những điều mà dính vào thì KHÔNG được vào lệnh — soát TRƯỚC khi bấm vào lệnh.",
+    what: "Mỗi setup một checklist những thứ dính vào là lỗi — lần sau thấy thì ĐỪNG VÀO lệnh. Ở form lệnh (mục 3) chúng hiện thành ô tick: soát trước khi vào lệnh, và tick lại khi xem lại lệnh.",
     steps: [
-      "Chọn một setup ở hàng nút phía trên. Điều nào áp dụng cho mọi setup thì chọn \"Chung (mọi setup)\".",
-      "Tab Đừng vào: gõ điều cấm, VD \"Ngược xu hướng D1\", \"Tin đỏ trong 2 nến tới\", \"Đã thua 2 lệnh hôm nay\".",
-      "Lỗi nào lặp đi lặp lại mà nhìn thấy được trước khi vào lệnh → ở tab Bộ lỗi bấm nút 🚫 để biến nó thành điều Đừng vào (lệnh cũ đã tick đi theo).",
-      "Lúc ghi lệnh, mục 3 hiện checklist Đừng vào của setup đó: tick điều đang dính — app báo đỏ \"bỏ lệnh này\". Không dính gì thì bấm \"Đã soát — không dính điều nào\".",
-      "Cuối tab Đừng vào có bảng \"Vào phá luật tốn bao nhiêu\": lệnh soát sạch so với lệnh vào dù dính.",
+      "Chọn một setup ở hàng nút phía trên. Mục nào áp dụng cho mọi setup thì chọn \"Chung (mọi setup)\".",
+      "Gõ một mục rồi bấm Thêm, VD \"Sai xu hướng\", \"Tin đỏ trong 2 nến tới\", \"Vào sớm khi chưa đóng nến\".",
+      "Mục nào cần chia nhỏ thì bấm nút + trên dòng đó để thêm mục con, VD \"Sai xu hướng\" › \"Ngược D1\", \"Ngược W1\".",
+      "Lúc ghi lệnh, mục 3 hiện checklist: tick điều đang dính (tick mục con thì mục cha tự tick) — app báo đỏ. Không dính gì thì bấm \"Đã soát — không dính điều nào\".",
+      "Tab Thống kê lỗi: mục nào dính nhiều nhất, dính vào thì winrate và lãi/lỗ ra sao.",
     ],
     tabs: [
-      ["Bộ lỗi", "Thêm / sửa / sắp xếp lỗi; nút 🚫 chuyển lỗi thành điều Đừng vào."],
-      ["Đừng vào", "Checklist cấm vào lệnh của từng setup + bảng đo vào phá luật tốn bao nhiêu."],
-      ["Thống kê lỗi", "Đếm số lần mắc và số tiền / R mất theo từng lỗi."],
+      ["Checklist lỗi / đừng vào", "Thêm / sửa / sắp xếp mục và mục con."],
+      ["Thống kê lỗi", "Đếm số lần dính và số tiền / R mất theo từng mục."],
     ],
     terms: ["setup", "winrate"],
     tips: [
-      "Ở Nhật ký → Bộ lọc → Lỗi setup có mục \"🚫 Vào dù dính Đừng vào\" để xem riêng những lệnh phá luật.",
-      "Điều Đừng vào nên viết sao cho nhìn chart là trả lời được có / không ngay — đừng viết kiểu \"cảm thấy không chắc\".",
+      "Viết mục sao cho nhìn chart là trả lời được có / không ngay — đừng viết kiểu \"cảm thấy không chắc\".",
+      "Ở Nhật ký → Bộ lọc → Lỗi setup chọn được từng mục (cả mục con) để xem riêng các lệnh dính.",
     ],
   },
   notes: {

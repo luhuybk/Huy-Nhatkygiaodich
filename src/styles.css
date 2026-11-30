@@ -3031,3 +3031,27 @@ button.nt-check:hover { filter: brightness(1.25); }
 .nogo-warn { margin: 0; padding: 8px 12px; border-radius: 8px; background: rgba(var(--loss-rgb), .12); border: 1px solid rgba(var(--loss-rgb), .5); color: var(--loss); font-size: 13px; line-height: 1.5; }
 .nogo-box > .chip-btn { align-self: flex-start; }
 .err-kind-badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: rgba(var(--loss-rgb), .14); color: var(--loss); margin-left: 6px; white-space: nowrap; }
+/* Lộ trình: theo dõi theo chặng bậc */
+.cap-step { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.cap-step-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 13.5px; }
+.cap-step-r { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cap-step-r .is-good b { color: var(--win); }
+.cap-step-r .is-bad b { color: var(--loss); }
+.cap-step-marks { display: flex; flex-direction: column; gap: 4px; }
+.cap-step-mark { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 8px; background: var(--surface-2); font-size: 12.5px; }
+.cap-step-mark:first-child { border: 1px solid rgba(var(--accent-rgb), .45); }
+.cap-step-mark-l { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.cap-step-mark-l small, .cap-step-mark-r small { color: var(--text-dim); font-size: 11px; }
+.cap-step-mark-r { white-space: nowrap; text-align: right; }
+.cap-step-mark-r b { font-size: 15px; }
+.cap-step-mark.is-ok .cap-step-mark-r { color: var(--win); font-weight: 700; }
+.cap-step-mark.is-late { opacity: .55; }
+.cap-step-past { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.cap-step-past-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; padding: 2px 0; border-top: 1px dashed var(--border); }
+@media (max-width: 560px) { .cap-step-r { grid-template-columns: 1fr 1fr; } }
+.nogo-group { display: flex; flex-direction: column; gap: 3px; }
+.nogo-kids { display: flex; flex-direction: column; gap: 3px; margin-left: 22px; padding-left: 10px; border-left: 2px solid var(--border); }
+.nogo-item.is-child { padding: 4px 10px; font-size: 12.5px; }
+.err-tree { display: flex; flex-direction: column; }
+.resource-item.err-child { margin-left: 26px; padding-top: 5px; padding-bottom: 5px; font-size: 13px; border-left: 2px solid var(--border); }
+.err-child-add { margin: 4px 0 6px 26px; }

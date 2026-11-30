@@ -12,7 +12,7 @@ import { FilterCompare } from "./FilterCompare.jsx";
 import { assetGroupInfo, assetGroupOf, assetGroupOptions } from "../lib/assetGroups.js";
 import { GRADE_OPTIONS, RESULT_FILTERS } from "../lib/constants.js";
 import { CHECKLIST_FILTERS, COMPLETION_FILTERS, describeFilters, ERROR_FILTERS, GRADE_FILTERS, ISSUE_FILTERS, HOMERUN_FILTERS, LESSON_FILTERS, MISTAKE_FILTERS, VARIANT_FILTERS, REVIEW_FILTERS, SCORE_FILTERS, SKILL_FILTERS } from "../lib/filterLabels.js";
-import { applyFilters, accountOptions, awaitingJournal, avgPillarScore, brokerPending, openTradeIssues, tradeIssues, issueStatusLabel, cleanFilters, sortedByOrder, countActiveFilters, filterFingerprint, fmtR, saveFilterPreset, tradeSetSummary, computeResult, computeRiskAlerts, dateKey, reviewState, fmt, fmtHold, fmtMoney, heatColor, holdHours, missingCompletionFields, normalizeSort, partialExitR, partialExitShareR, partialExitsOf, partialExitStats, sortTrades, tradeCompletion, skillLabel, tradeCurrency, tradeErrorState, tradeImageShots, tradeProfitUSD, tradesToCsv, yearKey } from "../lib/helpers.js";
+import { applyFilters, errorLabel, accountOptions, awaitingJournal, avgPillarScore, brokerPending, openTradeIssues, tradeIssues, issueStatusLabel, cleanFilters, sortedByOrder, countActiveFilters, filterFingerprint, fmtR, saveFilterPreset, tradeSetSummary, computeResult, computeRiskAlerts, dateKey, reviewState, fmt, fmtHold, fmtMoney, heatColor, holdHours, missingCompletionFields, normalizeSort, partialExitR, partialExitShareR, partialExitsOf, partialExitStats, sortTrades, tradeCompletion, skillLabel, tradeCurrency, tradeErrorState, tradeImageShots, tradeProfitUSD, tradesToCsv, yearKey } from "../lib/helpers.js";
 
 // Bốn khoảng RR hay phải soi lại: thua quá mức đã định, thua trong mức, cắt non, và lệnh ăn đậm.
 // Ô trống trước đây là dấu gạch ngang đậm ngang chữ thật; giờ lùi hẳn ra sau để mắt bỏ qua.
@@ -103,11 +103,14 @@ export function JournalFilters({ trades, resources, setupErrors, skills, filters
   // Gom lỗi theo setup để danh sách chọn không thành một đống phẳng khi mỗi setup có 5-6 lỗi.
   const errorGroups = useMemo(() => {
     const by = new Map();
-    (setupErrors || []).filter((e) => e && e.name).forEach((e) => {
-      // Điều "đừng vào" gom nhóm riêng — chọn nó là lọc lệnh đã vào dù dính điều đó.
-      const key = `${e.kind === "nogo" ? "🚫 Đừng vào · " : ""}${e.setup || "Chung (mọi setup)"}`;
+    const all = (setupErrors || []).filter((e) => e && e.name);
+    // Mục con đứng ngay dưới mục cha, tên lùi vào "↳".
+    const roots = all.filter((e) => !e.parentId || !all.some((x) => x.id === e.parentId));
+    roots.forEach((e) => {
+      const key = e.setup || "Chung (mọi setup)";
       if (!by.has(key)) by.set(key, []);
       by.get(key).push(e);
+      all.filter((k) => k.parentId === e.id).forEach((k) => by.get(key).push({ ...k, name: `↳ ${k.name}` }));
     });
     return Array.from(by, ([setup, items]) => ({ setup, items }));
   }, [setupErrors]);
@@ -287,12 +290,11 @@ export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setu
   const completion = tradeCompletion(t);
   const shots = tradeImageShots(t);
   const errorState = tradeErrorState(t);
+  // Mục cha đã tick vì có mục con tick thì chỉ ghi mục con (kèm tên cha) cho gọn.
   const errorNames = (t.setupErrors || [])
-    .map((id) => ((setupErrors || []).find((e) => e.id === id) || {}).name)
-    .filter(Boolean);
-  const noGoNames = (t.noGoHits || [])
-    .map((id) => ((setupErrors || []).find((e) => e.id === id) || {}).name)
-    .filter(Boolean);
+    .map((id) => (setupErrors || []).find((e) => e.id === id))
+    .filter((e) => e && !(t.setupErrors || []).some((id) => ((setupErrors || []).find((x) => x.id === id) || {}).parentId === e.id))
+    .map((e) => errorLabel(setupErrors, e));
   const skillNames = (t.skills || [])
     .map((id) => skillLabel((skills || []).find((x) => x.id === id)))
     .filter(Boolean);
@@ -333,13 +335,10 @@ export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setu
               {t.setupVariant ? <DetailRow prose label="Biến thể setup" value={t.setupVariantNote || "Có — chưa ghi điểm khác"} /> : null}
               <DetailRow label="Bonus" value={t.setupBonus} />
               <DetailRow prose label="Nhận xét Setup" value={t.setupNote} onChange={editNote("setupNote")} />
-              <DetailRow label="Lỗi setup"
+              <DetailRow label="Lỗi / Đừng vào"
                 tone={errorState === "clean" ? "win" : errorState === "errors" ? "loss" : ""}
                 value={errorState === "clean" ? "Không lỗi" : errorNames.length ? errorNames.join(", ") : "Chưa soi"} />
-              {noGoNames.length || t.noGoClear ? (
-                <DetailRow label="Đừng vào" tone={noGoNames.length ? "loss" : "win"}
-                  value={noGoNames.length ? `🚫 Vào dù dính: ${noGoNames.join(", ")}` : "Đã soát — không dính điều nào"} />
-              ) : null}
+
               <DetailRow label="Kỹ năng đã dùng" value={skillNames.length ? skillNames.join(", ") : "Không dùng kỹ năng nào"} />
               <DetailRow label="Điểm cấu trúc (ĐCT)" value={t.structureScore !== "" ? t.structureScore : "—"} />
             </DetailGroup>

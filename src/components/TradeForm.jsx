@@ -10,7 +10,7 @@ import { fxPairOf, fxScore } from "../lib/fxStrength.js";
 import { marketDrawdown, riskTierOptions } from "../lib/capital.js";
 import { ASSET_GROUPS, assetGroupInfo, assetGroupOf } from "../lib/assetGroups.js";
 import { GRADE_OPTIONS, sortStructureScores, STRUCTURE_SCORES, structureScoreNumber } from "../lib/constants.js";
-import { accountOpenRisk, accountTimeframes, openAccounts, emptyTradeIssue, ISSUE_MAX_IMAGES, ISSUE_STATUS, openTradeIssues, tradeIssues, avgPillarScore, clearBrokerFilled, computeResult, canonicalSymbol, looksTelexed, emptyReviewEntry, migrateReviewFields, REVIEW_MAX_IMAGES, REVIEW_TARGET_SHARE, reviewShare, MISTAKE_MAX_IMAGES, mistakeImages, todayStr, visibleFormSections, computeRiskAlerts, emptyPartialExit, emptyTrade, errorsForSetup, noGoForSetup, setTradeNoGoClear, toggleTradeNoGo, fmt, IN_TRADE_MAX_IMAGES, isFieldMissing, isForexSymbol, PARTIAL_MAX, partialExitR, partialExitShareR, partialExitsOf, partialExitStats, sessionFromTime, setTradeClean, toggleTradeError, tradeCompletion, tradeSectionProgress, skillLabel, skillsForSetup, toggleTradeSkill, tradeImageShots } from "../lib/helpers.js";
+import { accountOpenRisk, accountTimeframes, openAccounts, emptyTradeIssue, ISSUE_MAX_IMAGES, ISSUE_STATUS, openTradeIssues, tradeIssues, avgPillarScore, clearBrokerFilled, computeResult, canonicalSymbol, looksTelexed, emptyReviewEntry, migrateReviewFields, REVIEW_MAX_IMAGES, REVIEW_TARGET_SHARE, reviewShare, MISTAKE_MAX_IMAGES, mistakeImages, todayStr, visibleFormSections, computeRiskAlerts, emptyPartialExit, emptyTrade, errorsForSetup, errorTree, errorLabel, fmt, IN_TRADE_MAX_IMAGES, isFieldMissing, isForexSymbol, PARTIAL_MAX, partialExitR, partialExitShareR, partialExitsOf, partialExitStats, sessionFromTime, setTradeClean, toggleTradeError, tradeCompletion, tradeSectionProgress, skillLabel, skillsForSetup, toggleTradeSkill, tradeImageShots } from "../lib/helpers.js";
 
 // Mục lục dính bên phải form. Form nhập lệnh dài 11 mục, cuộn từ đầu tới cuối mất phương
 // hướng — cái này vừa là bản đồ vừa là danh sách việc còn thiếu, bấm là nhảy thẳng tới nơi.
@@ -495,73 +495,57 @@ function SkillPicker({ trade, catalog, onChange }) {
   );
 }
 
-// Checklist "ĐỪNG VÀO" của setup — soát trước khi bấm vào lệnh. Dính điều nào là luật bảo bỏ lệnh;
-// vẫn vào thì tick để sau này đo được vào phá luật tốn bao nhiêu (Lỗi theo setup → Đừng vào).
-function NoGoPicker({ trade, catalog, onChange }) {
-  if (!trade.setup) return null;
-  const list = noGoForSetup(catalog, trade.setup);
-  const hits = trade.noGoHits || [];
-  const strays = hits.filter((id) => !list.some((e) => e.id === id)).map((id) => (catalog || []).find((e) => e.id === id)).filter(Boolean);
-  if (!list.length && !strays.length) {
-    return <p className="field-hint" style={{ margin: 0 }}>Setup "{trade.setup}" chưa có checklist đừng vào — thêm ở trang Lỗi theo setup → 🚫 Đừng vào.</p>;
-  }
-  const hitNames = [...list, ...strays].filter((e) => hits.includes(e.id)).map((e) => e.name);
-  return (
-    <div className="nogo-box">
-      <div className="nogo-list">
-        {[...list, ...strays].map((e) => {
-          const on = hits.includes(e.id);
-          return (
-            <label key={e.id} className={`nogo-item ${on ? "is-hit" : ""}`} title={e.note || ""}>
-              <input type="checkbox" checked={on} onChange={() => onChange(toggleTradeNoGo(trade, e.id))} />
-              <span>{e.name}{e.setup ? "" : <small className="err-note"> · chung</small>}{e.note ? <small className="err-note"> — {e.note}</small> : null}</span>
-            </label>
-          );
-        })}
-      </div>
-      {hits.length ? (
-        <p className="nogo-warn">🚫 Dính {hits.length} điều đừng vào: <b>{hitNames.join(", ")}</b> — theo luật thì <b>bỏ lệnh này</b>. Vẫn vào thì lệnh được tính là vào phá luật.</p>
-      ) : (
-        <button type="button" className={`chip-btn err-clean ${trade.noGoClear ? "chip-active" : ""}`} onClick={() => onChange(setTradeNoGoClear(trade, !trade.noGoClear))}>
-          <Check size={13} style={{ verticalAlign: -2, marginRight: 4 }} />Đã soát — không dính điều nào
-        </button>
-      )}
-    </div>
-  );
-}
-
+// Checklist lỗi / đừng vào của setup: dính mục nào thì tick (mục con tick thì mục cha tự tick theo).
+// Dùng được cả lúc vào lệnh (soát: dính thì bỏ lệnh) lẫn lúc xem lại (lỗi đã mắc). Bỏ trống = chưa soát.
 function SetupErrorPicker({ trade, catalog, onChange }) {
-  if (!trade.setup) return <p className="empty-note">Chọn setup ở trên trước, bộ lỗi sẽ hiện ra theo setup đó.</p>;
+  if (!trade.setup) return <p className="empty-note">Chọn setup ở trên trước, checklist sẽ hiện ra theo setup đó.</p>;
   const available = errorsForSetup(catalog, trade.setup);
   const selected = trade.setupErrors || [];
-  // Đổi setup của lệnh thì lỗi đã tick của setup cũ không còn trong danh sách — vẫn phải hiện ra,
+  // Đổi setup của lệnh thì mục đã tick của setup cũ không còn trong danh sách — vẫn phải hiện ra,
   // không thì lệnh mang một cái lỗi vô hình mà không có cách nào bỏ tick.
   const strays = selected
     .filter((id) => !available.some((e) => e.id === id))
     .map((id) => (catalog || []).find((e) => e.id === id))
     .filter(Boolean);
   if (available.length === 0 && strays.length === 0) {
-    return <p className="empty-note">Setup "{trade.setup}" chưa khai lỗi nào — thêm ở tab "Lỗi theo setup".</p>;
+    return <p className="empty-note">Setup "{trade.setup}" chưa có checklist lỗi nào — thêm ở trang Lỗi & Đừng vào.</p>;
   }
+  const toggle = (id) => onChange(toggleTradeError(trade, id, catalog));
+  const box = (e, child) => {
+    const on = selected.includes(e.id);
+    return (
+      <label key={e.id} className={`nogo-item ${child ? "is-child" : ""} ${on ? "is-hit" : ""}`} title={e.note || ""}>
+        <input type="checkbox" checked={on} onChange={() => toggle(e.id)} />
+        <span>{e.name}{!child && !e.setup ? <small className="err-note"> · chung</small> : null}{e.note ? <small className="err-note"> — {e.note}</small> : null}</span>
+      </label>
+    );
+  };
+  // Mục cha tick vì có mục con tick thì chỉ ghi mục con (kèm tên cha) cho gọn.
+  const pool = [...available, ...strays];
+  const hitNames = pool.filter((e) => selected.includes(e.id) && !pool.some((k) => k.parentId === e.id && selected.includes(k.id))).map((e) => errorLabel(catalog, e));
   return (
-    <div className="chip-group">
-      <button type="button" className={`chip-btn err-clean ${trade.setupClean ? "chip-active" : ""}`}
-        onClick={() => onChange(setTradeClean(trade, !trade.setupClean))}>
-        <Check size={13} style={{ verticalAlign: -2, marginRight: 4 }} />Không lỗi
-      </button>
-      {available.map((e) => (
-        <button key={e.id} type="button" title={e.note || ""}
-          className={`chip-btn err-bad ${selected.includes(e.id) ? "chip-active" : ""}`}
-          onClick={() => onChange(toggleTradeError(trade, e.id))}>
-          {e.name}
+    <div className="nogo-box">
+      <div className="nogo-list">
+        {errorTree(available).map(({ item, children }) => (
+          <div key={item.id} className="nogo-group">
+            {box(item, false)}
+            {children.length ? <div className="nogo-kids">{children.map((c) => box(c, true))}</div> : null}
+          </div>
+        ))}
+        {strays.map((e) => (
+          <label key={e.id} className="nogo-item is-hit">
+            <input type="checkbox" checked onChange={() => toggle(e.id)} />
+            <span>{errorLabel(catalog, e)} <small className="err-note">(setup {e.setup || "chung"})</small></span>
+          </label>
+        ))}
+      </div>
+      {selected.length ? (
+        <p className="nogo-warn">🚫 Dính {hitNames.length} điều: <b>{hitNames.join(", ")}</b> — đây là những thứ dính vào thì <b>không nên vào lệnh</b>.</p>
+      ) : (
+        <button type="button" className={`chip-btn err-clean ${trade.setupClean ? "chip-active" : ""}`} onClick={() => onChange(setTradeClean(trade, !trade.setupClean))}>
+          <Check size={13} style={{ verticalAlign: -2, marginRight: 4 }} />Đã soát — không dính điều nào
         </button>
-      ))}
-      {strays.map((e) => (
-        <button key={e.id} type="button" className="chip-btn err-bad chip-active"
-          onClick={() => onChange(toggleTradeError(trade, e.id))}>
-          {e.name} <span className="err-note">(setup {e.setup || "chung"})</span>
-        </button>
-      ))}
+      )}
     </div>
   );
 }
@@ -1202,12 +1186,7 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
               placeholder="Khác mẫu chuẩn ở chỗ nào? (tùy chọn)" />
           ) : null}
         </div>
-        {t.setup ? (
-          <Field label="🚫 Đừng vào nếu…" hint="Soát trước khi vào lệnh: dính điều nào trong đây thì bỏ lệnh. Tick những điều đang dính.">
-            <NoGoPicker trade={t} catalog={setupErrors} onChange={setT} />
-          </Field>
-        ) : null}
-        <Field label="Lỗi của setup" flow="setupCheck" hint="Soi lại lệnh: làm đúng thì chọn 'Không lỗi', mắc lỗi nào thì tick lỗi đó. Bỏ trống = chưa soi.">
+        <Field label="🚫 Lỗi / Đừng vào" flow="setupCheck" hint="Checklist của setup: dính điều nào thì tick (trước khi vào lệnh: dính là bỏ lệnh; xem lại: lỗi đã mắc). Không dính gì thì bấm 'Đã soát'. Bỏ trống = chưa soát.">
           <SetupErrorPicker trade={t} catalog={setupErrors} onChange={setT} />
         </Field>
         <Field label="Lý do vào lệnh">

@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import "./styles.css";
 import { DEFAULT_RESOURCES, DEFAULT_UI_SETTINGS, DEFAULT_PRINCIPLES, THEME_PRESETS, ACCENT_PRESETS, SYMBOL_CATALOG_VERSION } from "./lib/constants.js";
-import {
+import { migrateNoGo,
   safeGet, safeGetStamp, safeSet, normalizeResources, emptyTrade, emptyReminder, emptySlReminderSettings, accountOpenRisk,
   setCurrentUserId, uid, RESOURCE_TRADE_FIELDS, renameInList, renameChecklistKey, renameInArrayField, renameSetupInErrors,
   shouldSnapshot, makeSnapshot, pruneBackups, normalizeSymbolWatch, watchSymbolsNeedFix, writeLocalUi, mergeSetupCheckLog, accountColor, emptyFlow, openAccounts, todayStr } from "./lib/helpers.js";
@@ -412,6 +412,14 @@ function AppShell({ onSignOut, userEmail }) {
   const persistPrinciples = useCallback(async (next) => { setPrinciples(next); noteSave("principles", next, await safeSet("principles", next)); }, []);
   const persistSetupLibrary = useCallback(async (next) => { setSetupLibrary(next); noteSave("setupLibrary", next, await safeSet("setupLibrary", next)); }, []);
   const persistSetupErrors = useCallback(async (next) => { setSetupErrors(next); noteSave("setupErrors", next, await safeSet("setupErrors", next)); }, []);
+  // 30/11: bản tách "Đừng vào" (29/11) gộp lại vào bộ lỗi — chuyển dữ liệu cũ một lần sau khi tải xong.
+  useEffect(() => {
+    if (loading) return;
+    const r = migrateNoGo(setupErrors, trades);
+    if (!r.changed) return;
+    if (r.errors.some((e, i) => e !== setupErrors[i])) persistSetupErrors(r.errors);
+    if (r.trades.some((t, i) => t !== trades[i])) persistTrades(r.trades);
+  }, [loading, setupErrors, trades, persistSetupErrors, persistTrades]);
   const persistUiSettings = useCallback(async (next) => { setUiSettings(next); await safeSet("uiSettings", next); }, []);
   const persistMissedSetups = useCallback(async (next) => { setMissedSetups(next); noteSave("missedSetups", next, await safeSet("missedSetups", next)); }, []);
   const persistSkippedSetups = useCallback(async (next) => { setSkippedSetups(next); noteSave("skippedSetups", next, await safeSet("skippedSetups", next)); }, []);
