@@ -3085,3 +3085,5 @@ button.nt-check:hover { filter: brightness(1.25); }
 @media (hover: none) and (pointer: coarse) {
   .err-tree .drag-handle { display: none; }
 }
+/* Trang Chuỗi: 5 ô số cùng một hàng khi đủ rộng */
+@media (min-width: 641px) { .stat-grid.stat-grid-5 { grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); } }

@@ -2458,6 +2458,38 @@ function sortedByCloseDate(closed) {
     (dateKey(a.t) || "").localeCompare(dateKey(b.t) || "") || (a.t.createdAt || 0) - (b.t.createdAt || 0));
 }
 
+// Sụt sâu nhất theo R (Max DD): đường R cộng dồn tụt từ đỉnh xuống đáy bao nhiêu — lệnh thắng xen giữa
+// vẫn tính chung cả đợt (khác "chuỗi thua tốn nhất" chỉ cộng các lệnh thua liền nhau). Tính trên mọi lệnh
+// đã đóng có R, kể cả lệnh hoà, nên Tổng quan và trang Chuỗi dùng chung hàm này để luôn ra cùng một số.
+// Trả thêm đợt sụt đó: từ ngày nào đến ngày nào, mấy lệnh thắng / thua / hoà, đã gỡ lại đỉnh chưa.
+export function maxDrawdownR(closed) {
+  const list = sortedByCloseDate(closed).filter((x) => x.r.rr !== null && Number.isFinite(x.r.rr));
+  let cum = 0, peak = 0, peakAt = -1, best = null;
+  const cums = list.map((x) => { cum += x.r.rr; return cum; });
+  cums.forEach((c, i) => {
+    if (c > peak) { peak = c; peakAt = i; }
+    const dd = peak - c;
+    if (dd > 1e-9 && (!best || dd > best.r)) best = { r: dd, peakAt, troughAt: i, peak };
+  });
+  const last = cums.length ? cums[cums.length - 1] : 0;
+  const currentPeak = Math.max(0, ...cums);
+  const current = currentPeak - last;
+  if (!best) return { r: 0, current, count: list.length };
+  const seg = list.slice(best.peakAt + 1, best.troughAt + 1);
+  const rec = cums.findIndex((c, i) => i > best.troughAt && c >= best.peak - 1e-9);
+  return {
+    r: best.r, current, count: list.length,
+    from: seg.length ? dateKey(seg[0].t) || "" : "",
+    to: dateKey(list[best.troughAt].t) || "",
+    peakDate: best.peakAt >= 0 ? dateKey(list[best.peakAt].t) || "" : "",
+    trades: seg.length,
+    wins: seg.filter((x) => x.r.outcome === "win").length,
+    losses: seg.filter((x) => x.r.outcome === "loss").length,
+    be: seg.filter((x) => x.r.outcome !== "win" && x.r.outcome !== "loss").length,
+    recovered: rec >= 0, recoveredDate: rec >= 0 ? dateKey(list[rec].t) || "" : "",
+  };
+}
+
 // Đường cong cộng dồn: mỗi lệnh thắng +1, mỗi lệnh thua -1. Mỗi đoạn đi lên hoặc đi
 // xuống liền mạch chính là một chuỗi, nên đỉnh và đáy của đường cong đúng là chỗ chuỗi
 // kết thúc — không cần dò lại lần nữa.
@@ -3994,8 +4026,7 @@ export function computeAdvancedMetrics(closed) {
 
   let cum = 0, peak = 0, maxDD = 0;
   sorted.forEach((x) => { cum += x.r.profit; if (cum > peak) peak = cum; const dd = peak - cum; if (dd > maxDD) maxDD = dd; });
-  let cumR = 0, peakR = 0, maxDDR = 0;
-  withR.forEach((x) => { cumR += x.r.rr; if (cumR > peakR) peakR = cumR; const dd = peakR - cumR; if (dd > maxDDR) maxDDR = dd; });
+  const maxDDR = maxDrawdownR(closed).r;
 
   let curWin = 0, maxWinStreak = 0, curLoss = 0, maxLossStreak = 0;
   sorted.forEach((x) => {

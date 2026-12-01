@@ -4,7 +4,7 @@ import { ResponsiveContainer, ComposedChart, Line, XAxis, YAxis, CartesianGrid, 
 import { DashboardFilters } from "./Dashboard.jsx";
 import { ChartCard, StatCard } from "./ui.jsx";
 import { ACCENT, GRID, LOSS, MUTED, WIN, tooltipStyle } from "../lib/constants.js";
-import { expandAccountFilter, toFilterList, buildStreakCurve, closedOf, closedOfUSD, dateKey, fmt, fmtR, inRange, streakErrorBreakdown, streakLadder } from "../lib/helpers.js";
+import { expandAccountFilter, toFilterList, buildStreakCurve, closedOf, closedOfUSD, dateKey, fmt, fmtR, inRange, maxDrawdownR, streakErrorBreakdown, streakLadder } from "../lib/helpers.js";
 import { useAssetFilter } from "../lib/assetGroups.js";
 
 const THRESHOLDS = [2, 3, 4, 5];
@@ -166,6 +166,9 @@ function ErrorInStreakTable({ data, minLen, hasCatalog }) {
   );
 }
 
+const ddDate = (d) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(2, 4)}` : "");
+const ddRange = (a, b) => (a && b && a !== b ? `${ddDate(a)} → ${ddDate(b)}` : ddDate(b || a));
+
 export function StreakPage({ trades, resources, setupErrors }) {
   const [scope, setScope] = useState("");
   const [range, setRange] = useState("");
@@ -183,6 +186,7 @@ export function StreakPage({ trades, resources, setupErrors }) {
   const closed = singleAccount ? closedOf(scoped) : closedOfUSD(scoped, resources);
   const curve = useMemo(() => buildStreakCurve(closed), [closed]);
   const ladder = useMemo(() => streakLadder(closed), [closed]);
+  const dd = useMemo(() => maxDrawdownR(closed), [closed]);
   const errorSplit = useMemo(() => streakErrorBreakdown(curve, setupErrors, minLen), [curve, setupErrors, minLen]);
 
   // Nhãn gắn vào bản sao, không sửa dữ liệu gốc — đổi ngưỡng là vẽ lại chứ không tích tụ.
@@ -225,7 +229,7 @@ export function StreakPage({ trades, resources, setupErrors }) {
         {curve.beCount ? ` Bỏ qua ${curve.beCount} lệnh hòa (không làm đứt chuỗi).` : ""}
       </p>
 
-      <div className="stat-grid">
+      <div className="stat-grid stat-grid-5">
         <StatCard label="Chuỗi hiện tại"
           value={cur ? `${cur.length} lệnh ${cur.type === "win" ? "thắng" : "thua"}` : "—"}
           tone={cur ? (cur.type === "win" ? "win" : "loss") : ""}
@@ -239,7 +243,18 @@ export function StreakPage({ trades, resources, setupErrors }) {
         <StatCard label="Chuỗi thua tốn nhất"
           value={curve.costliestLoss ? fmtR(curve.costliestLoss.r) : "—"} tone="loss"
           sub={curve.costliestLoss ? `${curve.costliestLoss.length} lệnh · ${curve.costliestLoss.to}` : "chưa lệnh nào ghi rủi ro"} />
+        <StatCard label="Sụt sâu nhất (Max DD)"
+          value={dd.r ? fmtR(-dd.r) : "—"} tone="loss"
+          sub={dd.r ? `${dd.losses} thua${dd.wins ? ` + ${dd.wins} thắng xen giữa` : ""}${dd.be ? ` + ${dd.be} hoà` : ""} · ${ddRange(dd.from, dd.to)}` : (dd.count ? "chưa từng sụt" : "chưa lệnh nào ghi rủi ro")} />
       </div>
+      {dd.r ? (
+        <p className="field-hint" style={{ marginTop: -12, marginBottom: 12 }}>
+          <b>Sụt sâu nhất</b> là đường R cộng dồn tụt từ đỉnh xuống đáy — lệnh thắng xen giữa vẫn tính chung cả đợt, nên luôn ≥ "chuỗi thua tốn nhất"
+          (chỉ cộng các lệnh thua liền nhau). Cùng số với Max Drawdown (R) ở Tổng quan khi chọn cùng bộ lọc.
+          {" "}{dd.recovered ? `Đợt này đã gỡ lại đỉnh ngày ${ddDate(dd.recoveredDate)}.` : "Đợt này chưa gỡ lại đỉnh cũ."}
+          {dd.current > 0.005 && Math.abs(dd.current - dd.r) > 0.005 ? ` Hiện đang cách đỉnh ${fmtR(-dd.current)}.` : ""}
+        </p>
+      ) : null}
 
       <div className="scope-bar" style={{ marginTop: 12 }}>
         <span className="field-label" style={{ marginRight: 4 }}>Chuỗi đáng chú ý từ:</span>
