@@ -3055,3 +3055,33 @@ button.nt-check:hover { filter: brightness(1.25); }
 .err-tree { display: flex; flex-direction: column; }
 .resource-item.err-child { margin-left: 26px; padding-top: 5px; padding-bottom: 5px; font-size: 13px; border-left: 2px solid var(--border); }
 .err-child-add { margin: 4px 0 6px 26px; }
+/* Lỗi & Đừng vào: ảnh minh hoạ + kéo thả */
+.err-edit-box { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; margin: 2px 0; border-radius: 10px; border: 1px solid rgba(var(--accent-rgb), .45); background: rgba(var(--accent-rgb), .04); }
+.err-edit-box.err-child { margin-left: 26px; }
+.err-edit-box .resource-item { border: 0; padding: 0; background: transparent; }
+.err-edit-imgs { display: flex; flex-direction: column; gap: 6px; }
+.err-edit-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.err-edit-actions .btn { padding: 4px 12px; font-size: 12.5px; }
+.err-img-btn { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; color: var(--accent); width: auto; padding: 0 6px; }
+.err-img-btn.is-on { background: rgba(var(--accent-rgb), .14); }
+.err-shots { padding: 6px 0 8px 30px; }
+.err-shots.err-child-shots { padding-left: 56px; }
+.resource-item.is-dragging { opacity: .45; }
+.nogo-img-btn { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--accent); font: inherit; font-size: 11px; cursor: pointer; vertical-align: 1px; }
+.nogo-img-btn.is-on { background: rgba(var(--accent-rgb), .14); border-color: rgba(var(--accent-rgb), .5); }
+.nogo-shots { margin: 2px 0 4px 26px; }
+.nogo-kids .nogo-shots { margin-left: 22px; }
+/* Màn hẹp: tên lỗi chiếm trọn dòng, nút xuống hàng dưới; cảm ứng không kéo thả HTML5 được nên ẩn tay nắm */
+@media (max-width: 640px) {
+  .err-tree .resource-item { flex-wrap: wrap; row-gap: 4px; }
+  .err-tree .resource-item > span[style*="flex: 1"] { flex: 1 1 calc(100% - 40px) !important; }
+  .err-tree .resource-item .err-used { margin-left: 26px; margin-right: auto; }
+  .err-tree .resource-item.err-child .err-used { margin-left: 22px; }
+  .err-shots { padding-left: 8px; }
+  .err-shots.err-child-shots { padding-left: 30px; }
+  .err-edit-box .err-item-edit { flex-wrap: wrap; }
+  .err-edit-box .err-item-edit input { flex: 1 1 100%; }
+}
+@media (hover: none) and (pointer: coarse) {
+  .err-tree .drag-handle { display: none; }
+}

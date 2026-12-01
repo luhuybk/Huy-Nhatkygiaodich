@@ -255,6 +255,22 @@ export function nextOrder(group) {
 
 // Đổi chỗ một mục với hàng xóm trong cùng nhóm, rồi đánh số lại cả nhóm. Phải đánh số lại
 // thì lần sau mới có mốc để so — chỉ ghi `order` cho một mục thì các mục cũ vẫn trôi về cuối.
+// Kéo thả: đưa `id` tới đúng chỗ của `targetId` (cùng nhóm), các mục giữa dồn lại, rồi đánh số lại cả nhóm.
+export function moveByOrderTo(list, id, targetId, groupOf = () => "") {
+  const all = list || [];
+  const a = all.find((x) => x && x.id === id);
+  const b = all.find((x) => x && x.id === targetId);
+  if (!a || !b || id === targetId || groupOf(a) !== groupOf(b)) return { items: all, changed: false };
+  const group = sortedByOrder(all.filter((x) => x && groupOf(x) === groupOf(a)));
+  const from = group.findIndex((x) => x.id === id);
+  const to = group.findIndex((x) => x.id === targetId);
+  const next = [...group];
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved);
+  const orderById = new Map(next.map((x, i) => [x.id, i]));
+  return { items: all.map((x) => (x && orderById.has(x.id) ? { ...x, order: orderById.get(x.id) } : x)), changed: true };
+}
+
 export function moveByOrder(list, id, delta, groupOf = () => "") {
   const all = list || [];
   const target = all.find((x) => x && x.id === id);
@@ -289,6 +305,15 @@ export function sortSetupErrors(list) {
 
 export function moveSetupError(errors, id, delta) {
   return moveByOrder(errors, id, delta, errorGroupOf);
+}
+export function moveSetupErrorTo(errors, id, targetId) {
+  return moveByOrderTo(errors, id, targetId, errorGroupOf);
+}
+export const setupErrorGroupKey = errorGroupOf;
+// Ảnh / link minh hoạ của một mục lỗi (tối đa SETUP_ERROR_MAX_IMAGES) — dạng { link, image } như ảnh lệnh.
+export const SETUP_ERROR_MAX_IMAGES = 3;
+export function setupErrorImages(e) {
+  return ((e && e.images) || []).filter((x) => x && (x.link || x.image));
 }
 
 export function errorsForSetup(errors, setupName) {

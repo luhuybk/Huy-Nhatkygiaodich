@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { useNavTab } from "../lib/useBackNav.js";
-import { ArrowDown, ArrowUp, Bug, Check, CornerDownRight, Pencil, Plus, X } from "lucide-react";
-import { ConfirmButton, StatCard } from "./ui.jsx";
-import { emptySetupError, errorLabel, fmt, fmtR, moveSetupError, nextOrder, setupErrorStats, sortSetupErrors, stripSetupError, uid } from "../lib/helpers.js";
+import { ArrowDown, ArrowUp, Bug, Check, CornerDownRight, GripVertical, Image as ImageIcon, Pencil, Plus, X } from "lucide-react";
+import { ConfirmButton, MultiImageOrLink, ShotGallery, StatCard } from "./ui.jsx";
+import { emptySetupError, errorLabel, fmt, fmtR, moveSetupError, moveSetupErrorTo, nextOrder, SETUP_ERROR_MAX_IMAGES, setupErrorGroupKey, setupErrorImages, setupErrorStats, sortSetupErrors, stripSetupError, uid } from "../lib/helpers.js";
 
 const SHARED = "__chung__";
 const SHARED_LABEL = "Chung (mọi setup)";
@@ -27,56 +27,98 @@ function SetupPicker({ names, value, onChange }) {
   );
 }
 
-function ErrorRow({ item, usedCount, showSetup, rank, canUp, canDown, onMove, onSave, onRemove, onAddChild, child, label }) {
+// Kéo thả dùng chung cho cả danh sách: mục đang kéo + mục đang rê qua. Chỉ thả được trong cùng nhóm
+// (cùng setup, cùng mục cha) — kéo mục con sang mục cha khác thì không làm gì.
+export function errorShots(item) {
+  return setupErrorImages(item).map((x, i) => ({ key: `${item.id}-${i}`, label: item.name, link: x.link || "", image: x.image || "" }));
+}
+
+function ErrorRow({ item, usedCount, showSetup, rank, canUp, canDown, onMove, onSave, onRemove, onAddChild, child, label, drag }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(item.name);
   const [note, setNote] = useState(item.note || "");
-  const start = () => { setName(item.name); setNote(item.note || ""); setEditing(true); };
+  const [images, setImages] = useState(item.images || []);
+  const [showShots, setShowShots] = useState(false);
+  const shots = errorShots(item);
+  const start = () => { setName(item.name); setNote(item.note || ""); setImages(item.images || []); setEditing(true); };
   const save = () => {
     const v = name.trim();
-    if (v) onSave({ ...item, name: v, note: note.trim() });
+    if (v) {
+      const imgs = (images || []).filter((x) => x && (x.link || x.image));
+      const next = { ...item, name: v, note: note.trim() };
+      if (imgs.length) next.images = imgs; else delete next.images;
+      onSave(next);
+    }
     setEditing(false);
   };
 
   if (editing) {
     return (
-      <div className={`resource-item err-item-edit ${child ? "err-child" : ""}`}>
-        <input className="input input-inline" value={name} autoFocus onChange={(e) => setName(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && save()} placeholder="Tên lỗi" />
-        <input className="input input-inline" value={note} onChange={(e) => setNote(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && save()} placeholder="Mô tả ngắn (không bắt buộc)" />
-        <span style={{ display: "flex", gap: 4 }}>
-          <button type="button" className="row-btn" onClick={save} aria-label="Lưu"><Check size={13} /></button>
-          <button type="button" className="row-btn" onClick={() => setEditing(false)} aria-label="Hủy"><X size={13} /></button>
-        </span>
+      <div className={`err-edit-box ${child ? "err-child" : ""}`}>
+        <div className="resource-item err-item-edit">
+          <input className="input input-inline" value={name} autoFocus onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && save()} placeholder="Tên lỗi" />
+          <input className="input input-inline" value={note} onChange={(e) => setNote(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && save()} placeholder="Mô tả ngắn (không bắt buộc)" />
+          <span style={{ display: "flex", gap: 4 }}>
+            <button type="button" className="row-btn" onClick={save} aria-label="Lưu"><Check size={13} /></button>
+            <button type="button" className="row-btn" onClick={() => setEditing(false)} aria-label="Hủy"><X size={13} /></button>
+          </span>
+        </div>
+        <div className="err-edit-imgs">
+          <span className="field-hint" style={{ margin: 0 }}>Ảnh / link minh hoạ — chụp đúng chỗ bị lỗi để lần sau nhìn là nhận ra (link TradingView tự hiện ảnh).</span>
+          <MultiImageOrLink items={images} onChange={setImages} label={`err-${item.id}`} max={SETUP_ERROR_MAX_IMAGES} />
+          <span className="err-edit-actions">
+            <button type="button" className="btn btn-ghost" onClick={() => setEditing(false)}>Huỷ</button>
+            <button type="button" className="btn btn-primary" onClick={save}><Check size={13} /> Lưu</button>
+          </span>
+        </div>
       </div>
     );
   }
+  const groupKey = setupErrorGroupKey(item);
+  const canDrag = !!(drag && onMove);
+  const over = canDrag && drag.over === item.id && drag.dragging && drag.dragging.id !== item.id && drag.dragging.group === groupKey;
   return (
-    <div className={`resource-item ${child ? "err-child" : ""}`}>
-      <span className="err-rank">{child ? <CornerDownRight size={12} /> : rank}</span>
-      <span style={{ flex: 1, cursor: "text", minWidth: 0 }} onClick={start}>
-        <b>{label || item.name}</b>
-        {showSetup ? <span className="err-note"> · {item.setup || "chung"}</span> : null}
-        {item.note ? <span className="err-note"> — {item.note}</span> : null}
-      </span>
-      <span className="err-used">{usedCount ? `${usedCount} lệnh` : "chưa dùng"}</span>
-      <span style={{ display: "flex", gap: 4 }}>
-        {onMove ? (
-          <>
-            <button type="button" className="row-btn" disabled={!canUp} onClick={() => onMove(item.id, -1)}
-              title="Đưa lên trên" aria-label="Đưa lên trên"><ArrowUp size={13} /></button>
-            <button type="button" className="row-btn" disabled={!canDown} onClick={() => onMove(item.id, 1)}
-              title="Đưa xuống dưới" aria-label="Đưa xuống dưới"><ArrowDown size={13} /></button>
-          </>
+    <>
+      <div className={`resource-item ${child ? "err-child" : ""} ${canDrag ? "resource-item-draggable" : ""} ${over ? "resource-item-dragover" : ""} ${drag && drag.dragging && drag.dragging.id === item.id ? "is-dragging" : ""}`}
+        draggable={canDrag}
+        onDragStart={canDrag ? (e) => { e.stopPropagation(); e.dataTransfer.effectAllowed = "move"; drag.start({ id: item.id, group: groupKey }); } : undefined}
+        onDragOver={canDrag ? (e) => { if (drag.dragging && drag.dragging.group === groupKey) { e.preventDefault(); e.stopPropagation(); if (drag.over !== item.id) drag.setOver(item.id); } } : undefined}
+        onDragLeave={canDrag ? () => { if (drag.over === item.id) drag.setOver(null); } : undefined}
+        onDrop={canDrag ? (e) => { e.preventDefault(); e.stopPropagation(); drag.drop(item.id); } : undefined}
+        onDragEnd={canDrag ? () => drag.end() : undefined}>
+        {canDrag ? <span className="drag-handle" title="Kéo để đổi thứ tự"><GripVertical size={14} /></span> : null}
+        <span className="err-rank">{child ? <CornerDownRight size={12} /> : rank}</span>
+        <span style={{ flex: 1, cursor: "text", minWidth: 0 }} onClick={start}>
+          <b>{label || item.name}</b>
+          {showSetup ? <span className="err-note"> · {item.setup || "chung"}</span> : null}
+          {item.note ? <span className="err-note"> — {item.note}</span> : null}
+        </span>
+        {shots.length ? (
+          <button type="button" className={`row-btn err-img-btn ${showShots ? "is-on" : ""}`} onClick={() => setShowShots((v) => !v)} title="Xem ảnh minh hoạ">
+            <ImageIcon size={13} /> {shots.length}
+          </button>
         ) : null}
-        {onAddChild ? (
-          <button type="button" className="row-btn" onClick={() => onAddChild(item)} title="Thêm mục con (VD Sai xu hướng › Ngược D1)" aria-label="Thêm mục con"><Plus size={13} /></button>
-        ) : null}
-        <button type="button" className="row-btn" onClick={start} aria-label="Sửa"><Pencil size={13} /></button>
-        <ConfirmButton onConfirm={() => onRemove(item)} />
-      </span>
-    </div>
+        <span className="err-used">{usedCount ? `${usedCount} lệnh` : "chưa dùng"}</span>
+        <span style={{ display: "flex", gap: 4 }}>
+          {onMove ? (
+            <>
+              <button type="button" className="row-btn" disabled={!canUp} onClick={() => onMove(item.id, -1)}
+                title="Đưa lên trên" aria-label="Đưa lên trên"><ArrowUp size={13} /></button>
+              <button type="button" className="row-btn" disabled={!canDown} onClick={() => onMove(item.id, 1)}
+                title="Đưa xuống dưới" aria-label="Đưa xuống dưới"><ArrowDown size={13} /></button>
+            </>
+          ) : null}
+          {onAddChild ? (
+            <button type="button" className="row-btn" onClick={() => onAddChild(item)} title="Thêm mục con (VD Sai xu hướng › Ngược D1)" aria-label="Thêm mục con"><Plus size={13} /></button>
+          ) : null}
+          <button type="button" className="row-btn" onClick={start} title="Sửa tên, mô tả, ảnh minh hoạ" aria-label="Sửa"><Pencil size={13} /></button>
+          <ConfirmButton onConfirm={() => onRemove(item)} />
+        </span>
+      </div>
+      {showShots && shots.length ? <div className={`err-shots ${child ? "err-child-shots" : ""}`}><ShotGallery shots={shots} compact /></div> : null}
+    </>
   );
 }
 
@@ -101,6 +143,17 @@ function CatalogTab({ errors, trades, resources, setup, onSetup, onChange, onMov
   // Chế độ "thứ tự của bạn" xếp cây: mục cha, các mục con lùi vào dưới. Hai chế độ xếp theo số liệu thì phẳng.
   const own = mode === "manual" ? scoped.filter(isRoot) : scoped;
   const shared = showAll || !target ? [] : all.filter((e) => !e.setup && isRoot(e));
+  const [dragging, setDragging] = useState(null);
+  const [overId, setOverId] = useState(null);
+  const drag = {
+    dragging, over: overId, setOver: setOverId,
+    start: (d) => setDragging(d),
+    end: () => { setDragging(null); setOverId(null); },
+    drop: (targetId) => {
+      if (dragging) { const r = moveSetupErrorTo(errors, dragging.id, targetId); if (r.changed) onChange(r.items); }
+      setDragging(null); setOverId(null);
+    },
+  };
   const [childOf, setChildOf] = useState(null);
   const [childDraft, setChildDraft] = useState("");
   const addChild = () => {
@@ -199,10 +252,11 @@ function CatalogTab({ errors, trades, resources, setup, onSetup, onChange, onMov
                   canUp={i > 0} canDown={i < sec.items.length - 1}
                   onMove={mode === "manual" ? onMove : null}
                   onSave={save} onRemove={onRemove}
-                  onAddChild={mode === "manual" && isRoot(e) ? (it) => { setChildOf(it); setChildDraft(""); } : null} />
+                  onAddChild={mode === "manual" && isRoot(e) ? (it) => { setChildOf(it); setChildDraft(""); } : null}
+                  drag={mode === "manual" ? drag : null} />
                 {kids.map((k, ki) => (
                   <ErrorRow key={k.id} child item={k} usedCount={usage[k.id] || 0} rank=""
-                    canUp={ki > 0} canDown={ki < kids.length - 1} onMove={onMove} onSave={save} onRemove={onRemove} />
+                    canUp={ki > 0} canDown={ki < kids.length - 1} onMove={onMove} onSave={save} onRemove={onRemove} drag={drag} />
                 ))}
                 {childOf && childOf.id === e.id ? (
                   <div className="resource-add err-child-add">

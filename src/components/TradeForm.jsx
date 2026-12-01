@@ -10,7 +10,7 @@ import { fxPairOf, fxScore } from "../lib/fxStrength.js";
 import { marketDrawdown, riskTierOptions } from "../lib/capital.js";
 import { ASSET_GROUPS, assetGroupInfo, assetGroupOf } from "../lib/assetGroups.js";
 import { GRADE_OPTIONS, sortStructureScores, STRUCTURE_SCORES, structureScoreNumber } from "../lib/constants.js";
-import { accountOpenRisk, accountTimeframes, openAccounts, emptyTradeIssue, ISSUE_MAX_IMAGES, ISSUE_STATUS, openTradeIssues, tradeIssues, avgPillarScore, clearBrokerFilled, computeResult, canonicalSymbol, looksTelexed, emptyReviewEntry, migrateReviewFields, REVIEW_MAX_IMAGES, REVIEW_TARGET_SHARE, reviewShare, MISTAKE_MAX_IMAGES, mistakeImages, todayStr, visibleFormSections, computeRiskAlerts, emptyPartialExit, emptyTrade, errorsForSetup, errorTree, errorLabel, fmt, IN_TRADE_MAX_IMAGES, isFieldMissing, isForexSymbol, PARTIAL_MAX, partialExitR, partialExitShareR, partialExitsOf, partialExitStats, sessionFromTime, setTradeClean, toggleTradeError, tradeCompletion, tradeSectionProgress, skillLabel, skillsForSetup, toggleTradeSkill, tradeImageShots } from "../lib/helpers.js";
+import { accountOpenRisk, accountTimeframes, openAccounts, emptyTradeIssue, ISSUE_MAX_IMAGES, ISSUE_STATUS, openTradeIssues, tradeIssues, avgPillarScore, clearBrokerFilled, computeResult, canonicalSymbol, looksTelexed, emptyReviewEntry, migrateReviewFields, REVIEW_MAX_IMAGES, REVIEW_TARGET_SHARE, reviewShare, MISTAKE_MAX_IMAGES, mistakeImages, todayStr, visibleFormSections, computeRiskAlerts, emptyPartialExit, emptyTrade, errorsForSetup, errorTree, errorLabel, setupErrorImages, fmt, IN_TRADE_MAX_IMAGES, isFieldMissing, isForexSymbol, PARTIAL_MAX, partialExitR, partialExitShareR, partialExitsOf, partialExitStats, sessionFromTime, setTradeClean, toggleTradeError, tradeCompletion, tradeSectionProgress, skillLabel, skillsForSetup, toggleTradeSkill, tradeImageShots } from "../lib/helpers.js";
 
 // Mục lục dính bên phải form. Form nhập lệnh dài 11 mục, cuộn từ đầu tới cuối mất phương
 // hướng — cái này vừa là bản đồ vừa là danh sách việc còn thiếu, bấm là nhảy thẳng tới nơi.
@@ -498,6 +498,7 @@ function SkillPicker({ trade, catalog, onChange }) {
 // Checklist lỗi / đừng vào của setup: dính mục nào thì tick (mục con tick thì mục cha tự tick theo).
 // Dùng được cả lúc vào lệnh (soát: dính thì bỏ lệnh) lẫn lúc xem lại (lỗi đã mắc). Bỏ trống = chưa soát.
 function SetupErrorPicker({ trade, catalog, onChange }) {
+  const [shotOpen, setShotOpen] = useState(null);
   if (!trade.setup) return <p className="empty-note">Chọn setup ở trên trước, checklist sẽ hiện ra theo setup đó.</p>;
   const available = errorsForSetup(catalog, trade.setup);
   const selected = trade.setupErrors || [];
@@ -513,11 +514,27 @@ function SetupErrorPicker({ trade, catalog, onChange }) {
   const toggle = (id) => onChange(toggleTradeError(trade, id, catalog));
   const box = (e, child) => {
     const on = selected.includes(e.id);
+    const imgs = setupErrorImages(e);
+    const open = shotOpen === e.id && imgs.length > 0;
     return (
-      <label key={e.id} className={`nogo-item ${child ? "is-child" : ""} ${on ? "is-hit" : ""}`} title={e.note || ""}>
-        <input type="checkbox" checked={on} onChange={() => toggle(e.id)} />
-        <span>{e.name}{!child && !e.setup ? <small className="err-note"> · chung</small> : null}{e.note ? <small className="err-note"> — {e.note}</small> : null}</span>
-      </label>
+      <div key={e.id}>
+        <label className={`nogo-item ${child ? "is-child" : ""} ${on ? "is-hit" : ""}`} title={e.note || ""}>
+          <input type="checkbox" checked={on} onChange={() => toggle(e.id)} />
+          <span>{e.name}{!child && !e.setup ? <small className="err-note"> · chung</small> : null}{e.note ? <small className="err-note"> — {e.note}</small> : null}
+            {imgs.length ? (
+              <button type="button" className={`nogo-img-btn ${open ? "is-on" : ""}`} title="Xem ảnh minh hoạ lỗi này"
+                onClick={(ev) => { ev.preventDefault(); ev.stopPropagation(); setShotOpen(open ? null : e.id); }}>
+                <ImageIcon size={11} /> {imgs.length}
+              </button>
+            ) : null}
+          </span>
+        </label>
+        {open ? (
+          <div className="nogo-shots">
+            <ShotGallery compact shots={imgs.map((x, i) => ({ key: `${e.id}-${i}`, label: e.name, link: x.link || "", image: x.image || "" }))} />
+          </div>
+        ) : null}
+      </div>
     );
   };
   // Mục cha tick vì có mục con tick thì chỉ ghi mục con (kèm tên cha) cho gọn.
