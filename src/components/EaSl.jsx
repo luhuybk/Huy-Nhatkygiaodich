@@ -4,9 +4,10 @@
 //   eaWatch                         cảnh báo "EA chưa báo SL" đang mở, lệnh đã đóng tra từ hộp chờ
 //   slHist:<login>:<ticket>         lịch sử SL từng lệnh (giữ luôn)
 //   thinktraderSl                   bảng SL tài khoản ThinkTrader (không có EA, bot chỉ nhắc dời tay) — scripts/thinktrader-sl.mjs
+//   thinktraderSlDone               ô tick "Đã dời" của bạn trên web: { <ticket>: { key: "<nến>|<SL mới>", at: ms } }
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Bell, BellOff, Eye, EyeOff, HelpCircle, RefreshCw } from "lucide-react";
-import { computeResult, fmtR, readLocalUi, safeGet, safeList, writeLocalUi } from "../lib/helpers.js";
+import { computeResult, fmtR, readLocalUi, safeGet, safeList, safeSet, writeLocalUi } from "../lib/helpers.js";
 import { DetailGroup, Field, Switch } from "./ui.jsx";
 import { isCryptoSymbol, nextRecheck, normTf, sessionRuleOf, vnTime } from "../../supabase/functions/_shared/alertRecheck.ts";
 import { shortSymbol } from "../../supabase/functions/_shared/mt5Fill.ts";
@@ -32,8 +33,8 @@ export function mt5AccountName(login, resources, fallback) {
 export function useEaData(active = true) {
   const [st, setSt] = useState({ rows: null, watch: null, tt: null, at: 0 });
   const load = useCallback(async () => {
-    const [rows, watch, tt] = await Promise.all([safeList("slMove:"), safeGet(EA_WATCH_KEY, null), safeGet(TT_SL_KEY, null)]);
-    setSt({ rows: rows ? rows.map((r) => r.value).filter(Boolean) : null, watch: watch || {}, tt: tt || null, at: Date.now() });
+    const [rows, watch, tt, ttDone] = await Promise.all([safeList("slMove:"), safeGet(EA_WATCH_KEY, null), safeGet(TT_SL_KEY, null), safeGet(TT_DONE_KEY, null)]);
+    setSt({ rows: rows ? rows.map((r) => r.value).filter(Boolean) : null, watch: watch || {}, tt: tt || null, ttDone: ttDone || {}, at: Date.now() });
   }, []);
   useEffect(() => {
     if (!active) return undefined;
@@ -63,6 +64,11 @@ export function eaPositions(data, trades) {
 // Tác vụ định kỳ của Claude đọc lệnh (chỉ đọc) lúc 10:00 + 21:00–23:30 giờ VN, tính SL theo luật EA (khung D) và gửi
 // cả bảng lên — dòng "move" là cần bạn tự dời trên ThinkTrader (bot cũng nhắc qua Telegram).
 export const TT_SL_KEY = "thinktraderSl";
+// Ô tick "Đã dời" — khoá riêng của web (bảng thinktraderSl bị bot ghi đè mỗi lượt). Tick gắn với đúng nến + mức SL
+// được nhắc: nến mới / mức mới thì ô tự trống lại.
+export const TT_DONE_KEY = "thinktraderSlDone";
+const ttMoveKey = (r) => `${r.bar}|${r.newSl}`;
+const ttTicked = (r, done) => r.st === "move" && !!done && !!done[r.ticket] && done[r.ticket].key === ttMoveKey(r);
 const TT_ICON = { move: "📐", wait: "⏳", keep: "⏸", skip: "🆕", few: "…", nobars: "•" };
 const TT_STALE_MS = 26 * 3600 * 1000;
 
@@ -89,37 +95,64 @@ function ttNextRun(now) {
 function ttSummary(data, trades) {
   const rows = ttRows(data, trades);
   if (!rows.length) return "";
-  const move = rows.filter((r) => r.st === "move").length;
-  return ` · ThinkTrader ${rows.length} lệnh${move ? ` · 📐 ${move} lệnh cần dời tay` : ""}`;
+  // Tick rồi mà lượt bot sau đó vẫn đọc SL cũ = chưa dời thật, vẫn tính là cần dời
+  const botAt = (data.tt.at || 0) * 1000;
+  const ok = (r) => ttTicked(r, data.ttDone) && !(botAt > data.ttDone[r.ticket].at + 60 * 1000);
+  const move = rows.filter((r) => r.st === "move" && !ok(r)).length;
+  const ticked = rows.filter(ok).length;
+  return ` · ThinkTrader ${rows.length} lệnh${move ? ` · 📐 ${move} lệnh cần dời tay` : ""}${ticked ? ` · ✅ ${ticked} đã tick dời` : ""}`;
 }
 
-function TtRow({ r, now }) {
+function TtRow({ r, now, botAt, tick, onTick }) {
   const px = (v) => (v > 0 ? Number(v).toFixed(2) : "—");
+  const ticked = ttTicked(r, tick ? { [r.ticket]: tick } : null);
+  // Đã tick mà lượt bot SAU lúc tick vẫn đọc SL cũ → trên ThinkTrader chưa lưu được (hoặc tick nhầm)
+  const unsaved = ticked && botAt > tick.at + 60 * 1000;
   // Nến D ghi giờ đóng 21:00 UTC → ngày phiên = ngày UTC của giờ đóng
   const at = r.bar ? `D ${pad(new Date(r.bar * 1000).getUTCDate())}/${pad(new Date(r.bar * 1000).getUTCMonth() + 1)}` : "";
-  const what = r.st === "move" ? <>cần dời <b className="mono">{px(r.sl)} → {px(r.newSl)}</b> <small>({r.note})</small></>
+  const what = unsaved ? <>⚠️ đã tick nhưng bot đọc lúc {vnTime(botAt, now)} vẫn thấy SL {px(r.sl)} — kiểm lại trên ThinkTrader đã lưu SL {px(r.newSl)} chưa</>
+    : ticked ? <>đã dời tay → <b className="mono">{px(r.newSl)}</b> <small>· chờ bot đọc lại xác nhận (lượt kế)</small></>
+    : r.st === "move" ? <>cần dời <b className="mono">{px(r.sl)} → {px(r.newSl)}</b> <small>({r.note})</small></>
     : r.st === "wait" ? <>mức mới {px(r.newSl)} — {r.note}</>
       : r.st === "keep" ? (String(r.note).startsWith("mức") ? `giữ — mức ${r.n} nến ${px(r.newSl)} chưa tốt hơn SL đang có` : `giữ · ${r.note}`)
         : r.st === "skip" ? "mới vào — bỏ qua nến đầu (như EA)"
           : r.st === "few" ? "chưa đủ nến được tính" : r.note || "chưa tính";
   const tip = `${r.symbol} · ${r.units} CP · vào ${px(r.open)}${r.price > 0 ? ` · giá ${px(r.price)}` : ""}${at ? ` · tính tới nến ${at}` : ""}`;
   return (
-    <div className={`easl-row ${r.st === "move" ? "easl-row-warn" : ""}`} title={tip}>
-      <span className="easl-icon">{TT_ICON[r.st] || "•"}</span>
+    <div className={`easl-row ${(r.st === "move" && !ticked) || unsaved ? "easl-row-warn" : ""}`} title={tip}>
+      <span className="easl-icon">{ticked && !unsaved ? "✅" : TT_ICON[r.st] || "•"}</span>
       <span className="easl-no mono">{String(r.units).replace(".", ",")}</span>
       <span className="easl-sym"><b>{r.ticker || r.symbol}</b> {r.side === "sell" ? "Sell" : "Buy"}</span>
       <span className="easl-sl mono">SL {px(r.sl)}</span>
       <span className={`easl-be ${r.be ? "text-win" : ""}`}>{r.be ? "đã BE" : "chưa BE"}</span>
       <span className="easl-what">{what}</span>
-      <span className="easl-next field-hint">{r.remindedAt && r.st !== "keep" ? `🔔 đã nhắc ${vnTime(r.remindedAt * 1000, now)}` : at ? `nến ${at}` : ""}</span>
+      <span className="easl-next field-hint">
+        {r.st === "move" ? (
+          <label className={`easl-tick ${ticked ? "on" : ""}`} title="Tick khi đã dời SL trên ThinkTrader — để khỏi quên. Lượt bot kế tiếp đọc lại SL để xác nhận.">
+            <input type="checkbox" checked={ticked} onChange={(e) => onTick(r, e.target.checked)} /> Đã dời
+          </label>
+        ) : null}
+        {r.st === "move" && r.remindedAt ? <small> 🔔 {vnTime(r.remindedAt * 1000, now)}</small>
+          : r.st === "move" ? null : r.remindedAt && r.st !== "keep" ? `🔔 đã nhắc ${vnTime(r.remindedAt * 1000, now)}` : at ? `nến ${at}` : ""}
+      </span>
     </div>
   );
 }
 
 function ThinkTraderSl({ data, trades, now }) {
   const tt = data && data.tt;
+  // Tick lưu ngay trên màn (khỏi chờ lần tải lại mỗi phút), rồi ghi lên máy chủ
+  const [done, setDone] = useState(data.ttDone || {});
+  useEffect(() => { setDone(data.ttDone || {}); }, [data.ttDone]);
   if (!tt) return null;
   const rows = ttRows(data, trades).sort((a, b) => (a.ticker || "").localeCompare(b.ticker || ""));
+  const onTick = (r, on) => {
+    const live = new Set(rows.map((x) => String(x.ticket)));
+    const next = Object.fromEntries(Object.entries(done || {}).filter(([k]) => live.has(k) && k !== String(r.ticket)));
+    if (on) next[r.ticket] = { key: ttMoveKey(r), at: Date.now() };
+    setDone(next);
+    safeSet(TT_DONE_KEY, next);
+  };
   const at = (tt.at || 0) * 1000;
   const stale = at && now - at > TT_STALE_MS;
   const next = ttNextRun(now);
@@ -137,7 +170,7 @@ function ThinkTraderSl({ data, trades, now }) {
             ⏭ nến mới tính lúc <b className="mono">{next ? vnTime(next, now) : "—"}</b>
           </span>
         </div>
-        {rows.length ? <div className="easl-rows">{rows.map((r) => <TtRow key={r.ticket} r={r} now={now} />)}</div>
+        {rows.length ? <div className="easl-rows">{rows.map((r) => <TtRow key={r.ticket} r={r} now={now} botAt={at} tick={done[r.ticket]} onTick={onTick} />)}</div>
           : <p className="field-hint">Không có lệnh đang mở.</p>}
       </div>
     </section>

@@ -3092,3 +3092,7 @@ button.nt-check:hover { filter: brightness(1.25); }
 .easl-tt-title { font-size: 14px; margin: 0 0 6px; }
 .easl-tt-title small { color: var(--text-dim); font-weight: 400; font-size: 12px; margin-left: 6px; }
 .easl-tt .easl-head .easl-next { margin-left: auto; }
+.easl-tick { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 6px; border: 1px solid rgba(217, 119, 6, .55);
+  color: #d97706; font-weight: 600; cursor: pointer; font-size: 12px; }
+.easl-tick input { margin: 0; cursor: pointer; }
+.easl-tick.on { border-color: var(--border); color: var(--win); font-weight: 500; }
