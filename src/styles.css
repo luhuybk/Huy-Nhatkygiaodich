@@ -3087,3 +3087,8 @@ button.nt-check:hover { filter: brightness(1.25); }
 }
 /* Trang Chuỗi: 5 ô số cùng một hàng khi đủ rộng */
 @media (min-width: 641px) { .stat-grid.stat-grid-5 { grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); } }
+/* SL hiện tại — mục ThinkMarkets (ThinkTrader, dời tay) */
+.easl-tt { margin-top: 16px; }
+.easl-tt-title { font-size: 14px; margin: 0 0 6px; }
+.easl-tt-title small { color: var(--text-dim); font-weight: 400; font-size: 12px; margin-left: 6px; }
+.easl-tt .easl-head .easl-next { margin-left: auto; }

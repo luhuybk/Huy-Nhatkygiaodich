@@ -3,6 +3,7 @@
 //   slMove:<login>:<ticket>:<nến>  dòng bảng SL mỗi lệnh mỗi nến (giữ 3 ngày); :0 = mốc khớp / đóng lệnh
 //   eaWatch                         cảnh báo "EA chưa báo SL" đang mở, lệnh đã đóng tra từ hộp chờ
 //   slHist:<login>:<ticket>         lịch sử SL từng lệnh (giữ luôn)
+//   thinktraderSl                   bảng SL tài khoản ThinkTrader (không có EA, bot chỉ nhắc dời tay) — scripts/thinktrader-sl.mjs
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Bell, BellOff, Eye, EyeOff, HelpCircle, RefreshCw } from "lucide-react";
 import { computeResult, fmtR, readLocalUi, safeGet, safeList, writeLocalUi } from "../lib/helpers.js";
@@ -29,10 +30,10 @@ export function mt5AccountName(login, resources, fallback) {
 
 // Tải dòng bảng SL + trạng thái canh chừng; tải lại mỗi phút khi tab đang mở
 export function useEaData(active = true) {
-  const [st, setSt] = useState({ rows: null, watch: null, at: 0 });
+  const [st, setSt] = useState({ rows: null, watch: null, tt: null, at: 0 });
   const load = useCallback(async () => {
-    const [rows, watch] = await Promise.all([safeList("slMove:"), safeGet(EA_WATCH_KEY, null)]);
-    setSt({ rows: rows ? rows.map((r) => r.value).filter(Boolean) : null, watch: watch || {}, at: Date.now() });
+    const [rows, watch, tt] = await Promise.all([safeList("slMove:"), safeGet(EA_WATCH_KEY, null), safeGet(TT_SL_KEY, null)]);
+    setSt({ rows: rows ? rows.map((r) => r.value).filter(Boolean) : null, watch: watch || {}, tt: tt || null, at: Date.now() });
   }, []);
   useEffect(() => {
     if (!active) return undefined;
@@ -46,12 +47,101 @@ export function useEaData(active = true) {
   return { ...st, load };
 }
 
-// Lệnh đang mở theo EA; lệnh trong nhật ký đã có ngày thoát (EA báo đóng / tự điền) thì bỏ
+const closedTickets = (trades) => new Set((trades || []).filter((t) => t && t.ticket && (t.exitDate || t.mt5Closed)).map((t) => String(t.ticket)));
+
+// Lệnh đang mở theo EA; lệnh trong nhật ký đã có ngày thoát (EA báo đóng / tự điền) thì bỏ.
+// Tài khoản ThinkTrader (không có EA, chỉ có mốc khớp lệnh) nằm ở mục riêng — bỏ khỏi đây.
 export function eaPositions(data, trades) {
   if (!data || !data.rows) return null;
-  const closed = new Set((trades || []).filter((t) => t && t.ticket && (t.exitDate || t.mt5Closed)).map((t) => String(t.ticket)));
+  const closed = closedTickets(trades);
   const gone = (data.watch && data.watch.closed) || {};
-  return openPositions(data.rows, (login, ticket) => closed.has(String(ticket)) || !!gone[`${login}:${ticket}`]);
+  const tt = data.tt && data.tt.login;
+  return openPositions(data.rows, (login, ticket) => login === tt || closed.has(String(ticket)) || !!gone[`${login}:${ticket}`]);
+}
+
+// ───────────── ThinkTrader: nhắc dời SL tay ─────────────
+// Tác vụ định kỳ của Claude đọc lệnh (chỉ đọc) lúc 10:00 + 21:00–23:30 giờ VN, tính SL theo luật EA (khung D) và gửi
+// cả bảng lên — dòng "move" là cần bạn tự dời trên ThinkTrader (bot cũng nhắc qua Telegram).
+export const TT_SL_KEY = "thinktraderSl";
+const TT_ICON = { move: "📐", wait: "⏳", keep: "⏸", skip: "🆕", few: "…", nobars: "•" };
+const TT_STALE_MS = 26 * 3600 * 1000;
+
+export function ttRows(data, trades) {
+  const tt = data && data.tt;
+  if (!tt || !Array.isArray(tt.rows)) return [];
+  const closed = closedTickets(trades);
+  return tt.rows.filter((r) => r && !closed.has(String(r.ticket)));
+}
+
+// Lần tác vụ kế tiếp tính với nến D mới: nến cổ phiếu Mỹ đóng 21:00 UTC (T2–T6, mùa hè 20:00), tác vụ chạy 10:00 VN
+function ttNextRun(now) {
+  const d = new Date(now);
+  for (let i = -1; i < 8; i++) {
+    const c = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + i, 21, 0);
+    const dow = new Date(c).getUTCDay();
+    if (dow === 0 || dow === 6) continue;
+    const run = c + 6 * 3600 * 1000; // 03:00 UTC = 10:00 VN
+    if (run > now) return run;
+  }
+  return 0;
+}
+
+function ttSummary(data, trades) {
+  const rows = ttRows(data, trades);
+  if (!rows.length) return "";
+  const move = rows.filter((r) => r.st === "move").length;
+  return ` · ThinkTrader ${rows.length} lệnh${move ? ` · 📐 ${move} lệnh cần dời tay` : ""}`;
+}
+
+function TtRow({ r, now }) {
+  const px = (v) => (v > 0 ? Number(v).toFixed(2) : "—");
+  // Nến D ghi giờ đóng 21:00 UTC → ngày phiên = ngày UTC của giờ đóng
+  const at = r.bar ? `D ${pad(new Date(r.bar * 1000).getUTCDate())}/${pad(new Date(r.bar * 1000).getUTCMonth() + 1)}` : "";
+  const what = r.st === "move" ? <>cần dời <b className="mono">{px(r.sl)} → {px(r.newSl)}</b> <small>({r.note})</small></>
+    : r.st === "wait" ? <>mức mới {px(r.newSl)} — {r.note}</>
+      : r.st === "keep" ? (String(r.note).startsWith("mức") ? `giữ — mức ${r.n} nến ${px(r.newSl)} chưa tốt hơn SL đang có` : `giữ · ${r.note}`)
+        : r.st === "skip" ? "mới vào — bỏ qua nến đầu (như EA)"
+          : r.st === "few" ? "chưa đủ nến được tính" : r.note || "chưa tính";
+  const tip = `${r.symbol} · ${r.units} CP · vào ${px(r.open)}${r.price > 0 ? ` · giá ${px(r.price)}` : ""}${at ? ` · tính tới nến ${at}` : ""}`;
+  return (
+    <div className={`easl-row ${r.st === "move" ? "easl-row-warn" : ""}`} title={tip}>
+      <span className="easl-icon">{TT_ICON[r.st] || "•"}</span>
+      <span className="easl-no mono">{String(r.units).replace(".", ",")}</span>
+      <span className="easl-sym"><b>{r.ticker || r.symbol}</b> {r.side === "sell" ? "Sell" : "Buy"}</span>
+      <span className="easl-sl mono">SL {px(r.sl)}</span>
+      <span className={`easl-be ${r.be ? "text-win" : ""}`}>{r.be ? "đã BE" : "chưa BE"}</span>
+      <span className="easl-what">{what}</span>
+      <span className="easl-next field-hint">{r.remindedAt && r.st !== "keep" ? `🔔 đã nhắc ${vnTime(r.remindedAt * 1000, now)}` : at ? `nến ${at}` : ""}</span>
+    </div>
+  );
+}
+
+function ThinkTraderSl({ data, trades, now }) {
+  const tt = data && data.tt;
+  if (!tt) return null;
+  const rows = ttRows(data, trades).sort((a, b) => (a.ticker || "").localeCompare(b.ticker || ""));
+  const at = (tt.at || 0) * 1000;
+  const stale = at && now - at > TT_STALE_MS;
+  const next = ttNextRun(now);
+  return (
+    <section className="easl-tt">
+      <h3 className="easl-tt-title">ThinkMarkets · ThinkTrader <small>dời SL tay</small></h3>
+      <div className={`easl-acc ${stale ? "easl-alarm" : ""}`}>
+        <div className="easl-head">
+          <b>{tt.accountName || "ThinkTrader"}</b>
+          <span className="easl-meta">
+            khung D · luật EA · bot tính lúc {at ? vnTime(at, now) : "—"} · đã BE {rows.filter((r) => r.be).length}/{rows.length}
+          </span>
+          {stale ? <span className="easl-warn">⚠️ bot chưa chạy từ {vnTime(at, now)} — máy Mac tắt hoặc connector Thinktrader mất kết nối</span> : null}
+          <span className="easl-next field-hint" title="Tác vụ định kỳ của Claude chạy 10:00 và 21:00–23:30 giờ VN khi máy Mac mở; nến D mới đóng lúc ~04:00 VN được tính ở lần 10:00.">
+            ⏭ nến mới tính lúc <b className="mono">{next ? vnTime(next, now) : "—"}</b>
+          </span>
+        </div>
+        {rows.length ? <div className="easl-rows">{rows.map((r) => <TtRow key={r.ticket} r={r} now={now} />)}</div>
+          : <p className="field-hint">Không có lệnh đang mở.</p>}
+      </div>
+    </section>
+  );
 }
 
 const activeAlarms = (data) => Object.entries((data && data.watch && data.watch.alarms) || {}).filter(([, a]) => a && !a.okAt);
@@ -60,14 +150,15 @@ export function eaSummary(data, trades, resources, settings) {
   const hide = watchCfg(settings && settings.eaWatch).hide;
   const all = eaPositions(data, trades);
   if (!all) return data && data.at ? "Không tải được dữ liệu EA" : "Đang tải…";
+  const tt = ttSummary(data, trades);
   const pos = all.filter((p) => !hide.includes(p.login));
   const alarms = activeAlarms(data).filter(([login]) => !hide.includes(login));
   const warn = alarms.length ? ` · ⚠️ EA ${alarms.map(([login]) => mt5AccountName(login, resources, (pos.find((p) => p.login === login) || {}).accountName)).join(", ")} chưa báo` : "";
   const off = watchCfg(settings && settings.eaWatch).enabled ? "" : " · đang tắt canh EA";
-  if (!pos.length) return `Không có lệnh đang mở${warn}${off}`;
+  if (!pos.length) return `Không có lệnh EA đang mở${warn}${off}${tt}`;
   const accs = new Set(pos.map((p) => p.login)).size;
   const noSl = pos.filter((p) => !p.marker && !(p.sl > 0)).length;
-  return `${accs} tài khoản · ${pos.length} lệnh · đã BE ${pos.filter((p) => p.be).length}/${pos.length}${noSl ? ` · ⚠️ ${noSl} lệnh chưa có SL` : ""}${warn}${off}`;
+  return `${accs} tài khoản · ${pos.length} lệnh · đã BE ${pos.filter((p) => p.be).length}/${pos.length}${noSl ? ` · ⚠️ ${noSl} lệnh chưa có SL` : ""}${warn}${off}${tt}`;
 }
 
 function groupByAccount(pos, resources) {
@@ -240,7 +331,7 @@ export function EaSlBody({ settings, onChange, resources, trades, data }) {
         </div>
       ))}
       {!pos ? <p className="field-hint">{data.at ? "Không tải được dữ liệu EA — thử Tải lại." : "Đang tải…"}</p>
-        : !groups.length ? <p className="field-hint">Không có lệnh đang mở (EA chỉ báo khi có lệnh; dữ liệu 3 ngày gần nhất).</p>
+        : !groups.length ? <p className="field-hint">Không có lệnh EA đang mở (EA chỉ báo khi có lệnh; dữ liệu 3 ngày gần nhất).</p>
           : groups.map((g) => (
             <EaAccount key={g.login} g={g} alarm={alarms[g.login]} muted={raw.includes(g.login)} onMute={() => toggleMute(g.login)}
               onHide={() => hideAcc(g.login)} watchOn={cfg.enabled} now={now} graceMin={cfg.graceMin} />
@@ -252,6 +343,7 @@ export function EaSlBody({ settings, onChange, resources, trades, data }) {
           ))}
         </p>
       ) : null}
+      <ThinkTraderSl data={data} trades={trades} now={now} />
       <EaStats trades={trades} resources={resources} />
     </>
   );

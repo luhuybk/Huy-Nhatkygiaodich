@@ -29,6 +29,9 @@
 // thành một tin Telegram — xem _shared/slBoard.ts. Gói khớp mới / gói đóng còn ghi mốc slMove:<login>:<ticket>:0
 // ("open" / "gone") cho canh chừng EA + lịch sử SL (_shared/eaWatch.ts).
 //
+// Bảng SL ThinkTrader (scripts/thinktrader-sl.mjs, nhắc dời tay): "event": "ttsl", {login, accountName, tf, at, rows: [...]}
+// → ghi đè cả bảng vào app_data "thinktraderSl"; trang "SL hiện tại" trên web hiện thành mục riêng.
+//
 // Deploy: supabase functions deploy mt5-journal --no-verify-jwt
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
@@ -78,6 +81,7 @@ Deno.serve(async (req) => {
   let body: Record<string, unknown> = {};
   try { body = await req.json(); } catch (_e) { return json({ ok: false, error: "bad json" }, 400); }
   if (body.event === "sl") return await slEvent(body);
+  if (body.event === "ttsl") return await ttslEvent(body);
   const login = clean(body.login).replace(/\D/g, "");
   const ticket = clean(body.ticket).replace(/\D/g, "");
   const symbol = clean(body.symbol, 32);
@@ -267,4 +271,33 @@ async function slEvent(body: Record<string, unknown>) {
   );
   if (error) return json({ ok: false, error: error.message }, 500);
   return json({ ok: true, key });
+}
+
+// Bảng SL ThinkTrader: chỉ giữ các ô đã biết, số là số, chữ cắt ngắn
+const TT_STATES = ["move", "wait", "keep", "skip", "few", "nobars"];
+async function ttslEvent(body: Record<string, unknown>) {
+  const n = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  const login = clean(body.login).replace(/\D/g, "");
+  if (!login || !Array.isArray(body.rows)) return json({ ok: false, error: "bad ttsl" }, 400);
+  const rows = (body.rows as Record<string, unknown>[]).slice(0, 60).filter((r) => r && typeof r === "object").map((r) => ({
+    ticket: clean(r.ticket).replace(/\D/g, ""), ticker: clean(r.ticker, 16), symbol: clean(r.symbol, 32),
+    side: clean(r.side).toLowerCase() === "sell" ? "sell" : "buy", units: n(r.units), open: n(r.open), sl: n(r.sl),
+    price: n(r.price), openTime: Math.round(n(r.openTime)), be: r.be === true,
+    st: TT_STATES.includes(clean(r.st)) ? clean(r.st) : "nobars", newSl: n(r.newSl), n: Math.round(n(r.n)),
+    extreme: n(r.extreme), note: clean(r.note, 160), bar: Math.round(n(r.bar)), remindedAt: Math.round(n(r.remindedAt)),
+  }));
+  const value = {
+    login, accountName: clean(body.accountName, 60) || "ThinkTrader", tf: clean(body.tf, 8).toUpperCase() || "D1",
+    at: Math.round(n(body.at)) || Math.round(Date.now() / 1000), receivedAt: new Date().toISOString(), rows,
+  };
+  if (body.test === true) return json({ ok: true, test: true, rows: rows.length });
+  const supabase = createClient(SUPABASE_URL, SERVICE_ROLE_KEY);
+  const userId = await ownerId(supabase);
+  if (!userId) return json({ ok: false, error: "no owner" }, 500);
+  const { error } = await supabase.from("app_data").upsert(
+    { user_id: userId, key: "thinktraderSl", value, updated_at: value.receivedAt },
+    { onConflict: "user_id,key" },
+  );
+  if (error) return json({ ok: false, error: error.message }, 500);
+  return json({ ok: true, rows: rows.length });
 }
