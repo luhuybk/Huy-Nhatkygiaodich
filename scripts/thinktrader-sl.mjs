@@ -3,7 +3,10 @@
 // bạn tự dời trên ThinkTrader. (Máy chủ MCP của ThinkTrader chặn kết nối không qua nền tảng AI, và Claude không
 // sửa lệnh, nên không tự dời.)
 //
-// Tác vụ định kỳ "thinktrader-nhat-ky" chạy 2 bước sau khi ghi nhật ký:
+// Hai tác vụ định kỳ của Claude:
+//   - "thinktrader-sang" 10:30 T3–T7: chép lệnh đã đóng vào nhật ký + "run --no-tg" với sl-input rỗng (chỉ làm mới bảng web).
+//   - "thinktrader-nhat-ky" tối T2–T6, cron 20:00–23:30 mỗi 30 phút: "phase" trước — chỉ làm khi đã tới 9:00 New York
+//     (30 phút trước giờ mở cửa: 20:00 VN mùa hè, 21:00 VN mùa đông, tự theo giờ mùa Mỹ), rồi ghi nhật ký + 2 bước sau:
 //   node scripts/thinktrader-sl.mjs need <input.json>
 //       → in JSON {"bars":[mã cần nến D1], "prices":[mã cần giá]} (mã theo ô symbol của ThinkTrader, vd ROPERTECH)
 //   node scripts/thinktrader-sl.mjs run <input.json> <sl-input.json> [--dry] [--test]
@@ -52,30 +55,61 @@ state.spreads ||= {};
 state.sent ||= {};
 const saveState = () => { mkdirSync(STATE_DIR, { recursive: true }); writeFileSync(STATE_FILE, JSON.stringify(state, null, 1)); };
 
+// ───────────── Giờ New York (tự theo giờ mùa hè / mùa đông của Mỹ) ─────────────
+const NY_FMT = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/New_York", hourCycle: "h23", weekday: "short",
+  year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+});
+const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+function nyParts(t) {
+  const o = {};
+  for (const x of NY_FMT.formatToParts(new Date(t))) o[x.type] = x.value;
+  return { y: +o.year, m: +o.month, d: +o.day, h: +o.hour, mi: +o.minute, dow: DOW.indexOf(o.weekday) };
+}
+// Giờ UTC (ms) của giờ treo tường New York y-m-d h:mi
+function nyToUtc(y, m, d, h, mi) {
+  const guess = Date.UTC(y, m - 1, d, h, mi);
+  const p = nyParts(guess);
+  return guess - (Date.UTC(p.y, p.m - 1, p.d, p.h, p.mi) - guess);
+}
+// Giờ chợ Mỹ chính (9:35–15:55 New York, T2–T6) — chỉ đo spread lúc này, ngoài giờ spread giãn không đúng
+function marketOpen(t) {
+  const p = nyParts(t);
+  const m = p.h * 60 + p.mi;
+  return p.dow >= 1 && p.dow <= 5 && m >= 9 * 60 + 35 && m < 15 * 60 + 55;
+}
+// Nến D1 mới nhất đã đóng tính tới lúc này: nến đóng 16:00 New York (= nhãn 21:00 UTC mùa đông, 20:00 UTC mùa hè)
+function lastCloseLabel(t) {
+  const p = nyParts(t);
+  for (let i = 0; i < 10; i++) {
+    const day = new Date(Date.UTC(p.y, p.m - 1, p.d - i));
+    const c = nyToUtc(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), 16, 0);
+    if (c <= t && ![0, 6].includes(nyParts(c).dow)) return c;
+  }
+  return t;
+}
+
+// phase: tác vụ buổi tối hỏi trước có làm không — tính SL + nhắc từ 30 phút trước giờ mở cửa (9:00 New York = 20:00 VN
+// mùa hè / 21:00 VN mùa đông) tới lúc đóng cửa, T2–T6. Sớm hơn thì "skip": dừng luôn, khỏi gọi ThinkTrader.
+if (cmd === "phase") {
+  const p = nyParts(NOW);
+  const m = p.h * 60 + p.mi;
+  const open = nyToUtc(p.y, p.m, p.d, 9, 30);
+  const vn = (t) => { const d = new Date(t + 7 * HOUR); return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`; };
+  const full = p.dow >= 1 && p.dow <= 5 && m >= 9 * 60 && m < 16 * 60;
+  console.log(JSON.stringify({ mode: full ? "full" : "skip", marketOpenVN: vn(open), remindVN: vn(open - 30 * 60 * 1000) }));
+  process.exit(0);
+}
+
+const NO_TG = process.argv.includes("--no-tg"); // lượt sáng: chỉ làm mới bảng web, không nhắn Telegram
 const input = loadJson(inFile, null);
 if (!input || !["need", "run"].includes(cmd)) {
-  console.error("Cách dùng: thinktrader-sl.mjs need <input.json> | run <input.json> <sl-input.json> [--dry] [--test]");
+  console.error("Cách dùng: thinktrader-sl.mjs phase | need <input.json> | run <input.json> <sl-input.json> [--dry] [--test] [--no-tg]");
   process.exit(2);
 }
 const positions = (input.open || []).filter((p) => num(p.openTime) > 0 && p.symbol);
 const ticketOf = (p) => String(Math.round(num(p.openTime)));
 const isBuy = (p) => String(p.positionSide || p.side || "").toLowerCase() !== "sell";
-
-// Giờ chợ Mỹ chính (UTC 14:30–21:00, T2–T6) — chỉ đo spread lúc này, ngoài giờ spread giãn không đúng
-function marketOpen(t) {
-  const d = new Date(t);
-  const dow = d.getUTCDay();
-  const m = d.getUTCHours() * 60 + d.getUTCMinutes();
-  return dow >= 1 && dow <= 5 && m >= 14 * 60 + 35 && m < 20 * 60 + 55;
-}
-// Nến D1 mới nhất đã đóng (giờ đóng UTC 21:00) tính tới lúc này
-function lastCloseLabel(t) {
-  const d = new Date(t);
-  let c = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 21, 0);
-  if (c > t) c -= 24 * HOUR;
-  while ([0, 6].includes(new Date(c).getUTCDay())) c -= 24 * HOUR;
-  return c;
-}
 
 if (cmd === "need") {
   const syms = [...new Set(positions.map((p) => p.symbol))];
@@ -170,6 +204,8 @@ for (const [sym, p] of Object.entries(prices)) if (num(p.bid) > 0) state.prices[
 
 const lines = [];
 const notes = [];
+const prevSent = JSON.parse(JSON.stringify(state.sent)); // --no-tg: hoàn lại dấu "đã nhắc" của dòng không gửi
+const remindKeys = {};
 const rows = []; // bảng cho web (mục ThinkMarkets ở trang SL hiện tại)
 const label = (p) => `${p.ticker || p.symbol} ${isBuy(p) ? "🟢 Buy" : "🔴 Sell"}`;
 for (const p of positions) {
@@ -243,7 +279,7 @@ for (const p of positions) {
   } else if (state.sent[t]?.key !== key) {
     lines.push(`${label(p)}: SL ${cur > 0 ? f2(cur) : "—"} → ${f2(newSL)}\n   (${what} · đệm ${SPREAD_MULT}×spread ${f2(pad)}${est})`);
   } else notes.push(`${label(p)}: đã nhắc ${f2(newSL)}`);
-  if (state.sent[t]?.key !== key) state.sent[t] = { ...(state.sent[t] || {}), key, at: Math.round(NOW / 1000) };
+  if (state.sent[t]?.key !== key) { remindKeys[t] = key; state.sent[t] = { ...(state.sent[t] || {}), key, at: Math.round(NOW / 1000) }; }
   row.remindedAt = state.sent[t]?.at || 0;
   done();
 }
@@ -257,7 +293,10 @@ for (const s of Object.keys(state.bars)) if (!liveSyms.has(s)) delete state.bars
 const ROOT_KEY = () => readFileSync(join(ROOT, ".alert-relay-key"), "utf8").trim();
 const fnUrl = (name) => `https://${readFileSync(join(ROOT, "supabase/.temp/project-ref"), "utf8").trim()}.supabase.co/functions/v1/${name}?key=${encodeURIComponent(ROOT_KEY())}`;
 
-if (lines.length) {
+if (lines.length && NO_TG) {
+  console.log(`Có ${lines.length} dòng nhắc — lượt này không nhắn (để lượt tối trước giờ mở cửa)`);
+  for (const t of Object.keys(remindKeys)) { if (prevSent[t]) state.sent[t] = prevSent[t]; else delete state.sent[t]; }
+} else if (lines.length) {
   const text = [`${TEST ? "🧪 THỬ · " : ""}📐 DỜI SL TAY · ThinkTrader ${TF}`, ...lines, "→ Dời trên ThinkTrader trước giờ mở cửa"].join("\n");
   if (DRY) console.log(text);
   else {

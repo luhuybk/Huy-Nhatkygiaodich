@@ -61,8 +61,9 @@ export function eaPositions(data, trades) {
 }
 
 // ───────────── ThinkTrader: nhắc dời SL tay ─────────────
-// Tác vụ định kỳ của Claude đọc lệnh (chỉ đọc) lúc 10:00 + 21:00–23:30 giờ VN, tính SL theo luật EA (khung D) và gửi
-// cả bảng lên — dòng "move" là cần bạn tự dời trên ThinkTrader (bot cũng nhắc qua Telegram).
+// Tác vụ định kỳ của Claude đọc lệnh (chỉ đọc): 10:30 sáng T3–T7 chép lệnh + làm mới bảng (không nhắn); tối T2–T6 từ
+// 30 phút trước giờ mở cửa Mỹ (20:00 VN mùa hè / 21:00 mùa đông) tới 23:30 tính SL theo luật EA (khung D), nhắc Telegram
+// và gửi cả bảng lên — dòng "move" là cần bạn tự dời trên ThinkTrader.
 export const TT_SL_KEY = "thinktraderSl";
 // Ô tick "Đã dời" — khoá riêng của web (bảng thinktraderSl bị bot ghi đè mỗi lượt). Tick gắn với đúng nến + mức SL
 // được nhắc: nến mới / mức mới thì ô tự trống lại.
@@ -70,7 +71,8 @@ export const TT_DONE_KEY = "thinktraderSlDone";
 const ttMoveKey = (r) => `${r.bar}|${r.newSl}`;
 const ttTicked = (r, done) => r.st === "move" && !!done && !!done[r.ticket] && done[r.ticket].key === ttMoveKey(r);
 const TT_ICON = { move: "📐", wait: "⏳", keep: "⏸", skip: "🆕", few: "…", nobars: "•" };
-const TT_STALE_MS = 26 * 3600 * 1000;
+// Bot quá lâu không gửi bảng: thường 26 giờ; CN + T2 (trước lượt tối) thì 62 giờ — từ 10:30 T7 tới tối T2 không có lượt nào
+const ttStaleMs = (now) => ([0, 1].includes(new Date(now + 7 * 3600 * 1000).getUTCDay()) ? 62 : 26) * 3600 * 1000;
 
 export function ttRows(data, trades) {
   const tt = data && data.tt;
@@ -79,15 +81,24 @@ export function ttRows(data, trades) {
   return tt.rows.filter((r) => r && !closed.has(String(r.ticket)));
 }
 
-// Lần tác vụ kế tiếp tính với nến D mới: nến cổ phiếu Mỹ đóng 21:00 UTC (T2–T6, mùa hè 20:00), tác vụ chạy 10:00 VN
+// Lượt nhắc dời SL kế tiếp: 9:00 New York (30 phút trước giờ mở cửa) ngày T2–T6 — 20:00 VN mùa hè, 21:00 VN mùa đông
+const NY_FMT = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hourCycle: "h23", weekday: "short", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+function nyParts(t) {
+  const o = {};
+  for (const x of NY_FMT.formatToParts(new Date(t))) o[x.type] = x.value;
+  return { y: +o.year, m: +o.month, d: +o.day, h: +o.hour, mi: +o.minute, dow: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(o.weekday) };
+}
+function nyToUtc(y, m, d, h, mi) {
+  const guess = Date.UTC(y, m - 1, d, h, mi);
+  const p = nyParts(guess);
+  return guess - (Date.UTC(p.y, p.m - 1, p.d, p.h, p.mi) - guess);
+}
 function ttNextRun(now) {
-  const d = new Date(now);
-  for (let i = -1; i < 8; i++) {
-    const c = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + i, 21, 0);
-    const dow = new Date(c).getUTCDay();
-    if (dow === 0 || dow === 6) continue;
-    const run = c + 6 * 3600 * 1000; // 03:00 UTC = 10:00 VN
-    if (run > now) return run;
+  const p = nyParts(now);
+  for (let i = 0; i < 8; i++) {
+    const day = new Date(Date.UTC(p.y, p.m - 1, p.d + i));
+    const run = nyToUtc(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), 9, 0);
+    if (run > now && ![0, 6].includes(nyParts(run).dow)) return run;
   }
   return 0;
 }
@@ -154,7 +165,7 @@ function ThinkTraderSl({ data, trades, now }) {
     safeSet(TT_DONE_KEY, next);
   };
   const at = (tt.at || 0) * 1000;
-  const stale = at && now - at > TT_STALE_MS;
+  const stale = at && now - at > ttStaleMs(now);
   const next = ttNextRun(now);
   return (
     <section className="easl-tt">
@@ -166,8 +177,8 @@ function ThinkTraderSl({ data, trades, now }) {
             khung D · luật EA · bot tính lúc {at ? vnTime(at, now) : "—"} · đã BE {rows.filter((r) => r.be).length}/{rows.length}
           </span>
           {stale ? <span className="easl-warn">⚠️ bot chưa chạy từ {vnTime(at, now)} — máy Mac tắt hoặc connector Thinktrader mất kết nối</span> : null}
-          <span className="easl-next field-hint" title="Tác vụ định kỳ của Claude chạy 10:00 và 21:00–23:30 giờ VN khi máy Mac mở; nến D mới đóng lúc ~04:00 VN được tính ở lần 10:00.">
-            ⏭ nến mới tính lúc <b className="mono">{next ? vnTime(next, now) : "—"}</b>
+          <span className="easl-next field-hint" title="Bot tính SL theo nến D mới và nhắc 30 phút trước giờ mở cửa Mỹ (20:00 VN mùa hè, 21:00 VN mùa đông), T2–T6, rồi xem lại mỗi 30 phút tới 23:30. 10:30 sáng chỉ chép lệnh đã đóng. Chỉ chạy khi máy Mac mở.">
+            ⏭ nhắc dời SL lúc <b className="mono">{next ? vnTime(next, now) : "—"}</b>
           </span>
         </div>
         {rows.length ? <div className="easl-rows">{rows.map((r) => <TtRow key={r.ticket} r={r} now={now} botAt={at} tick={done[r.ticket]} onTick={onTick} />)}</div>
