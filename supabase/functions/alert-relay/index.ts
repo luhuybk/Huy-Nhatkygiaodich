@@ -61,6 +61,7 @@ import {
 } from "../_shared/newsCalendar.ts";
 import { flushSlBoards, slStatus } from "../_shared/slBoard.ts";
 import { EA_WATCH_KEY, eaTick, type EaWatchCfg } from "../_shared/eaWatch.ts";
+import { vnSlRun } from "../_shared/vnSl.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -168,6 +169,14 @@ async function writeRepeats(supabase: ReturnType<typeof createClient>, userId: s
 
 // Gửi lại các tin chưa bấm "Đã thấy" đã tới hạn. Mỗi lần là một tin mới (có chuông), tin trước
 // bỏ nút để chỉ còn một nút bấm ở tin mới nhất.
+// Gửi tin qua chính alert-relay (POST có khoá, nhắc lại + nút ✅) — dùng cho lượt tự chạy trong tick
+async function relaySelf(text: string) {
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/alert-relay?key=${encodeURIComponent(RELAY_KEY)}`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, repeat: true, from: "bot" }),
+  });
+  if (!res.ok) throw new Error(`relay ${res.status} ${(await res.text()).slice(0, 200)}`);
+}
+
 async function tick(supabase: ReturnType<typeof createClient>) {
   const owner = await loadOwner(supabase);
   if (!owner) return json({ ok: true, skipped: "no settings" });
@@ -210,8 +219,11 @@ async function tick(supabase: ReturnType<typeof createClient>) {
     sl = board.result;
     try { ea = await eaTick(supabase, owner.userId, owner.settings.telegramBotToken!, owner.settings, board.raw, now); } catch (e) { ea = String((e as Error).message || e); }
   } catch (e) { sl = String((e as Error).message || e); }
+  // Cổ phiếu VN: mỗi ngày giao dịch 1 lượt từ 15:05 — tính SL theo luật EA D1, nhắn qua chính relay (_shared/vnSl.ts)
+  let vn: unknown;
+  try { vn = await vnSlRun(supabase, owner.userId, now, { send: relaySelf }); } catch (e) { vn = String((e as Error).message || e); }
   const due = list.filter((r) => !r.ackedAt && !r.doneAt && Date.parse(r.nextAt) <= now);
-  if (!due.length && !changed.length) return json({ ok: true, due: 0, sl, ea });
+  if (!due.length && !changed.length) return json({ ok: true, due: 0, sl, ea, vn });
 
   const token = owner.settings.telegramBotToken!;
   const hot = hotList(owner.settings);
@@ -440,6 +452,14 @@ Deno.serve(async (req) => {
   const supabase = createClient(SUPABASE_URL, SERVICE_ROLE_KEY);
   if (url.searchParams.get("tick")) return await tick(supabase);
   if (url.searchParams.get("news")) return await newsApi(req, url, supabase);
+  // Thử / chạy tay phần cổ phiếu VN: ?vnsl=1&key=…[&dry=1] — dry chỉ trả kết quả, không ghi, không nhắn
+  if (url.searchParams.get("vnsl")) {
+    if (!RELAY_KEY || url.searchParams.get("key") !== RELAY_KEY) return json({ error: "Sai khoá" }, 401);
+    const owner = await loadOwner(supabase);
+    if (!owner) return json({ error: "no settings" }, 500);
+    const dry = truthy(url.searchParams.get("dry"));
+    return json({ ok: true, ...(await vnSlRun(supabase, owner.userId, Date.now(), { force: true, dry, send: dry ? undefined : relaySelf })) });
+  }
   if (url.searchParams.get("slstat")) {
     if (!RELAY_KEY || url.searchParams.get("key") !== RELAY_KEY) return json({ error: "Sai khoá" }, 401);
     const owner = await loadOwner(supabase);
@@ -470,7 +490,9 @@ Deno.serve(async (req) => {
   // bí mật. IP lấy từ cf-connecting-ip do Cloudflare tự đặt — gửi kèm header giả thì bị ghi đè hoặc chặn.
   const fromTvServer = fromTv && TV_WEBHOOK_IPS.includes(req.headers.get("cf-connecting-ip") || "");
   if (!fromTvServer && (!RELAY_KEY || String(pick("key")) !== RELAY_KEY)) return json({ error: "Sai khoá" }, 401);
-  if (!fromTv && EA_OFF) return json({ ok: true, muted: true }); // EA coi là gửi xong, khỏi báo lỗi
+  // Tin của bot nhắc (scripts/thinktrader-sl.mjs, cổ phiếu VN — gửi "from":"bot") không bị tắt theo ALERT_RELAY_EA
+  const fromBot = String(pick("from")).toLowerCase() === "bot";
+  if (!fromTv && !fromBot && EA_OFF) return json({ ok: true, muted: true }); // EA coi là gửi xong, khỏi báo lỗi
 
   let text = String("text" in body ? body.text ?? "" : raw).trim();
   if (!text) return json({ error: "Tin nhắn trống" }, 400);

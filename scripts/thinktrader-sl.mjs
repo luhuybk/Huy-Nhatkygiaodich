@@ -30,6 +30,9 @@
 //    (hoà vốn = giá vào + 1 spread + phí qua đêm chia số CP). Mức 3 nến mà giá đã vượt thì về hoà vốn.
 //  - Không bao giờ nới SL. Giá đã vượt mức mới thì báo "chưa dời được", chờ.
 //  - Mỗi lệnh nhắc một lần cho mỗi nến mới (đổi mức thì nhắc lại).
+//
+// Chống quên SL: lệnh đang mở mà KHÔNG có SL → tin "🚨 LỆNH KHÔNG CÓ SL" riêng (có nút ✅ Đã thấy, nhắc lại tới khi
+// bấm), gửi cả ở lượt sáng --no-tg vì đây là việc gấp. Mỗi lệnh báo 1 lần, còn thiếu SL thì 6 tiếng sau báo lại.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -293,6 +296,37 @@ for (const s of Object.keys(state.bars)) if (!liveSyms.has(s)) delete state.bars
 const ROOT_KEY = () => readFileSync(join(ROOT, ".alert-relay-key"), "utf8").trim();
 const fnUrl = (name) => `https://${readFileSync(join(ROOT, "supabase/.temp/project-ref"), "utf8").trim()}.supabase.co/functions/v1/${name}?key=${encodeURIComponent(ROOT_KEY())}`;
 
+// ───────────── 🚨 Lệnh không có SL ─────────────
+state.nosl ||= {};
+const NOSL_AGAIN = 6 * HOUR;
+const nosl = positions.filter((p) => !(num(p.stopLoss) > 0));
+const noslLines = [];
+for (const p of nosl) {
+  const t = ticketOf(p);
+  const last = num(state.nosl[t]);
+  const row = rows.find((r) => r.ticket === t);
+  if (row) row.nosl = true;
+  if (last && NOW - last < NOSL_AGAIN) { notes.push(`${label(p)}: vẫn chưa có SL (đã báo)`); continue; }
+  const units = num(p.units), open = num(p.price);
+  const age = Math.max(0, Math.round((NOW - num(p.openTime)) / 60000));
+  noslLines.push(`${label(p)} · ${units} CP @ ${f2(open)} — vào ${age >= 60 ? `${Math.round(age / 60)} giờ` : `${age} phút`} trước${last ? " (nhắc lại)" : ""}`);
+  state.nosl[t] = NOW;
+}
+for (const k of Object.keys(state.nosl)) if (!nosl.some((p) => ticketOf(p) === k)) delete state.nosl[k];
+if (noslLines.length) {
+  const text = [`${TEST ? "🧪 THỬ · " : ""}🚨 LỆNH KHÔNG CÓ SL · ThinkTrader`, ...noslLines, "→ Đặt SL ngay trên ThinkTrader (1R theo bậc vốn)"].join("\n");
+  if (DRY) console.log(text);
+  else {
+    const res = await fetch(fnUrl("alert-relay"), {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, repeat: !TEST, from: "bot" }),
+    }).catch((e) => ({ ok: false, status: 0, text: async () => e.message }));
+    const body = await res.text().catch(() => "");
+    const ok = res.ok && !/"muted":\s*true/.test(body);
+    console.log(ok ? `🚨 Đã báo ${noslLines.length} lệnh không có SL` : `LỖI báo lệnh không SL ${res.status} ${body.slice(0, 200)}`);
+    if (!ok) { process.exitCode = 1; for (const p of nosl) delete state.nosl[ticketOf(p)]; }
+  }
+}
+
 if (lines.length && NO_TG) {
   console.log(`Có ${lines.length} dòng nhắc — lượt này không nhắn (để lượt tối trước giờ mở cửa)`);
   for (const t of Object.keys(remindKeys)) { if (prevSent[t]) state.sent[t] = prevSent[t]; else delete state.sent[t]; }
@@ -301,10 +335,12 @@ if (lines.length && NO_TG) {
   if (DRY) console.log(text);
   else {
     const res = await fetch(fnUrl("alert-relay"), {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, repeat: !TEST }),
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, repeat: !TEST, from: "bot" }),
     });
     const body = await res.text().catch(() => "");
-    console.log(res.ok ? `Đã gửi tin nhắc ${lines.length} lệnh` : `LỖI gửi Telegram ${res.status} ${body.slice(0, 200)}`);
+    const muted = res.ok && /"muted":\s*true/.test(body);
+    console.log(muted ? "LỖI tin bị relay tắt tiếng (máy chủ alert-relay chưa deploy bản nhận from=bot)" : res.ok ? `Đã gửi tin nhắc ${lines.length} lệnh` : `LỖI gửi Telegram ${res.status} ${body.slice(0, 200)}`);
+    if (muted) process.exitCode = 1;
     if (!res.ok) process.exitCode = 1;
   }
 } else console.log("Không có lệnh cần dời SL");

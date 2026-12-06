@@ -3118,3 +3118,19 @@ button.nt-check:hover { filter: brightness(1.25); }
 .cap-dual-key { display: inline-block; width: 10px; height: 8px; border-radius: 2px; vertical-align: 0; margin-right: 3px; }
 .cap-dual-key.is-expect { width: 2px; height: 11px; background: var(--text); vertical-align: -2px; }
 .cap-dual-key.is-dep { background: #5b8def; }
+/* SL hiện tại · Cổ phiếu VN */
+.vnsl-rows { display: flex; flex-direction: column; }
+.vnsl-row { display: grid; grid-template-columns: 20px minmax(64px, 80px) 92px 92px minmax(160px, 1fr) auto; gap: 8px; align-items: center; padding: 5px 4px; border-top: 1px dashed var(--border); font-size: 12.5px; }
+.vnsl-sym { display: flex; flex-direction: column; line-height: 1.2; }
+.vnsl-sym small, .vnsl-f small { color: var(--text-dim); font-size: 10.5px; }
+.vnsl-f { display: flex; flex-direction: column; gap: 1px; }
+.vnsl-in { padding: 3px 6px; font-size: 12.5px; height: 28px; width: 100%; }
+.vnsl-what small { color: var(--text-dim); }
+.vnsl-done { padding: 3px 8px; font-size: 12px; white-space: nowrap; }
+@media (max-width: 640px) {
+  .vnsl-row { grid-template-columns: 20px 1fr 1fr 1fr; }
+  .vnsl-what, .vnsl-done { grid-column: 2 / -1; }
+}
+.vnsl-row.easl-row-warn .vnsl-what { color: #d97706; font-weight: 600; }
+@keyframes vnsl-spin { to { transform: rotate(360deg); } }
+.spin { animation: vnsl-spin 1s linear infinite; }

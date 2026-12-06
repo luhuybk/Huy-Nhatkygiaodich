@@ -1,0 +1,199 @@
+// Nhắc dời SL tay cho cổ phiếu Việt Nam (DNSE) — giống ThinkTrader: bot CHỈ NHẮC, bạn tự sửa lệnh điều kiện trên EntradeX.
+//
+// Lệnh đang mở = lệnh trong nhật ký thuộc tài khoản tiền VND, chưa có ngày thoát. Giá vào + SL hiện tại bạn ghi trên web
+// (trang SL hiện tại → mục Cổ phiếu VN), lưu ở app_data "vnSlPos" = { <id lệnh>: { entry, sl } } — giá theo nghìn đồng
+// như bảng điện (13.45 = 13.450đ). Bấm "Đã dời" trên web thì SL hiện tại đổi thành mức được nhắc.
+// Nến D1 lấy ở dchart-api.vndirect.com.vn (công khai, không cần khoá). Mỗi ngày giao dịch chạy 1 lần sau giờ đóng cửa
+// (từ 15:05 VN, trong lượt tick mỗi phút của alert-relay), ghi bảng vào app_data "vnSl" cho web, tin Telegram gửi qua
+// chính alert-relay (có nút ✅ Đã thấy + nhắc lại).
+//
+// Luật = luật EA khung D1 (như scripts/thinktrader-sl.mjs): bỏ 1 nến đóng đầu sau ngày mua; đếm nến kiểu Inside Bar
+// Tracker V10; chưa BE = đáy thấp nhất 2 nến được tính, đã BE (SL ≥ giá vào) = 3 nến; mức 2 nến vượt giá vào thì lấy
+// mức 3 nến nếu tốt hơn hoà vốn + phí, không thì về hoà vốn + phí. Đệm = 2 bước giá (cổ phiếu không có spread như CFD).
+// Không bao giờ nới SL. Chỉ lệnh Mua (cổ phiếu cơ sở không bán khống).
+// Lệnh chưa ghi SL → dòng 🚨 trong cùng tin (mỗi ngày nhắc lại tới khi ghi).
+
+type Sb = { from: (t: string) => any };
+
+export const VN_POS_KEY = "vnSlPos";
+export const VN_SL_KEY = "vnSl";
+const BARS_BEFORE_BE = 2, BARS_AFTER_BE = 3, SKIP_BARS = 1, COMBO_BARS = 3, PAD_TICKS = 2;
+const BE_FEE = 0.002; // ~0,1% thuế bán + phí hai chiều
+
+export type VnPos = { entry?: number; sl?: number };
+export type VnBar = { t: number; open: number; high: number; low: number; close: number }; // t = 00:00 UTC ngày phiên
+export type VnRow = {
+  id: string; symbol: string; account: string; date: string; entry: number; sl: number; price: number;
+  st: "move" | "keep" | "skip" | "few" | "nobars" | "nosl" | "noentry" | "wait"; newSl: number; n: number; extreme: number;
+  be: boolean; bar: string; note: string; remindedAt?: number;
+};
+
+const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+// Bước giá HOSE (nghìn đồng): < 10 → 0,01; 10–< 50 → 0,05; ≥ 50 → 0,1. HNX/UPCoM bước 0,1 — mức nhắc lẻ 0,05 thì làm tròn xuống.
+export const tickOf = (p: number) => (p < 10 ? 0.01 : p < 50 ? 0.05 : 0.1);
+const r3 = (x: number) => Math.round(x * 1000) / 1000;
+const floorT = (x: number, t: number) => r3(Math.floor(x / t + 1e-7) * t);
+const ceilT = (x: number, t: number) => r3(Math.ceil(x / t - 1e-7) * t);
+const vnDay = (ms: number) => new Date(ms + 7 * 3600 * 1000).toISOString().slice(0, 10);
+const vnMin = (ms: number) => { const d = new Date(ms + 7 * 3600 * 1000); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
+const vnDow = (ms: number) => new Date(ms + 7 * 3600 * 1000).getUTCDay();
+const f2 = (x: number) => (x > 0 ? String(Number(x.toFixed(3))).replace(".", ",") : "—");
+
+// Đếm nến giống Advanced Inside Bar Tracker V10 / CountedCandles của EA (bản JS: scripts/thinktrader-sl.mjs)
+export function countedCandles(c: VnBar[]) {
+  const fHigh: number[] = [], fLow: number[] = [], fIdx: number[] = [], fStart: number[] = [];
+  let ch: number[] = [], lv = 0;
+  const counted: number[] = [];
+  const push = (high: number, low: number, idx: number, start: number) => { fHigh[lv] = high; fLow[lv] = low; fIdx[lv] = idx; fStart[lv] = start; lv++; };
+  for (let i = 0; i < c.length; i++) {
+    const inside = i > 0 && c[i].high <= c[i - 1].high && c[i].low >= c[i - 1].low;
+    let ended = false;
+    if (lv === 0) {
+      if (inside) { push(c[i - 1].high, c[i - 1].low, i - 1, 0); ch = [i]; }
+      else counted.push(i);
+    } else {
+      let broken = -1;
+      for (let k = 0; k < lv; k++) if (c[i].high > fHigh[k] || c[i].low < fLow[k]) { broken = k; break; }
+      if (broken === 0) { counted.push(i); ended = true; }
+      else {
+        if (broken > 0) {
+          const mother = fIdx[broken];
+          ch = ch.slice(0, fStart[broken]);
+          lv = broken;
+          ch.push(mother, i);
+        } else if (inside) {
+          const prev = ch.pop()!;
+          push(c[i - 1].high, c[i - 1].low, prev, ch.length);
+          ch.push(i);
+        } else ch.push(i);
+        const top = fStart[lv - 1];
+        if (ch.length - top >= COMBO_BARS) {
+          for (let j = top; j < ch.length; j++) counted.push(ch[j]);
+          ended = true;
+        }
+      }
+    }
+    if (ended) { lv = 0; ch = []; }
+  }
+  return counted;
+}
+
+// Lệnh cổ phiếu VN đang mở: tài khoản tiền VND, chưa có ngày thoát, lệnh Mua (web dùng chung)
+export function vnOpenTrades(trades: Record<string, unknown>[], accounts: { name?: string; currency?: string }[]) {
+  const vnd = new Set((accounts || []).filter((a) => a && String(a.currency || "").toUpperCase() === "VND").map((a) => a.name));
+  return (trades || []).filter((t) => t && t.id && t.symbol && !t.exitDate && vnd.has(t.account as string) && t.direction !== "sell" && (!t.type || t.type === "trade"));
+}
+
+export function vnSlRow(base: { id: string; symbol: string; account: string; date: string }, pos: VnPos | undefined, bars: VnBar[]): VnRow {
+  const entry = num(pos?.entry), sl = num(pos?.sl);
+  const last = bars[bars.length - 1];
+  const row: VnRow = {
+    ...base, entry, sl, price: last ? last.close : 0, st: "nobars", newSl: 0, n: 0, extreme: 0,
+    be: sl > 0 && entry > 0 && sl >= entry, bar: last ? new Date(last.t).toISOString().slice(0, 10) : "", note: "",
+  };
+  if (!(entry > 0)) { row.st = "noentry"; row.note = "chưa ghi giá vào"; return row; }
+  if (!bars.length) { row.note = "không lấy được nến"; return row; }
+  const closedSince = bars.filter((b) => new Date(b.t).toISOString().slice(0, 10) > base.date).length;
+  if (closedSince <= SKIP_BARS) { row.st = sl > 0 ? "skip" : "nosl"; row.note = "mới mua, bỏ qua nến đầu"; return row; }
+  let n = row.be ? BARS_AFTER_BE : BARS_BEFORE_BE;
+  const counted = countedCandles(bars);
+  if (counted.length < n) { row.st = sl > 0 ? "few" : "nosl"; row.note = "chưa đủ nến được tính"; return row; }
+  const ext = (k: number) => counted.slice(-k).reduce((m, i) => Math.min(m, bars[i].low), Infinity);
+  const tk = tickOf(row.price || entry);
+  const lvl = (x: number) => floorT(x - PAD_TICKS * tickOf(x), tickOf(x));
+  let extreme = ext(n);
+  let newSl = lvl(extreme);
+  let kind = row.be ? "đã BE" : "chưa BE";
+  let toBE = false;
+  if (!row.be && newSl > entry) {
+    const beSl = Math.max(ceilT(entry * (1 + BE_FEE), tickOf(entry)), r3(entry + tickOf(entry)));
+    newSl = beSl; toBE = true; kind = "về hoà vốn + phí";
+    if (counted.length >= BARS_AFTER_BE) {
+      const e3 = ext(BARS_AFTER_BE), j = lvl(e3);
+      if (j > beSl) { newSl = j; extreme = e3; n = BARS_AFTER_BE; toBE = false; kind = "qua giá vào, tính như đã BE"; }
+    }
+  }
+  Object.assign(row, { newSl, n, extreme: toBE ? 0 : extreme });
+  const what = toBE ? kind : `đáy thấp nhất ${n} nến D ${f2(extreme)}, ${kind}`;
+  if (!(sl > 0)) { row.st = "nosl"; row.note = `chưa ghi SL · mức theo luật ${f2(newSl)} (${what})`; return row; }
+  if (!(newSl >= sl + tk / 2)) { row.st = "keep"; row.note = `mức ${n} nến ${f2(newSl)} chưa tốt hơn SL đang có`; return row; }
+  if (row.price > 0 && newSl >= row.price) { row.st = "wait"; row.note = `giá ${f2(row.price)} đã dưới mức mới ${f2(newSl)} — chờ`; return row; }
+  row.st = "move";
+  row.note = `${what} · đệm ${PAD_TICKS} bước giá`;
+  return row;
+}
+
+// browser = true: gọi từ trang web (VNDirect cho phép CORS), không đặt User-Agent
+export async function fetchVnBars(symbol: string, nowMs: number, browser = false): Promise<VnBar[]> {
+  const to = Math.floor(nowMs / 1000), from = to - 120 * 86400;
+  const res = await fetch(`https://dchart-api.vndirect.com.vn/dchart/history?resolution=D&symbol=${encodeURIComponent(symbol)}&from=${from}&to=${to}`, {
+    headers: browser ? {} : { "User-Agent": "Mozilla/5.0", Accept: "application/json" }, signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) throw new Error(`VNDirect ${res.status}`);
+  const d = await res.json();
+  const t: number[] = d.t || [];
+  const today = vnDay(nowMs);
+  const closedToday = vnMin(nowMs) >= 15 * 60; // phiên đóng 14:45 (ATC) — trước 15:00 cây hôm nay còn đang chạy
+  return t.map((x, i) => ({ t: x * 1000, open: num(d.o[i]), high: num(d.h[i]), low: num(d.l[i]), close: num(d.c[i]) }))
+    .filter((b) => b.high > 0 && (closedToday || new Date(b.t).toISOString().slice(0, 10) < today));
+}
+
+type VnState = { at?: number; day?: string; rows?: VnRow[]; sent?: Record<string, string>; nosl?: Record<string, string>; err?: string };
+
+// Lượt tính: force = chạy ngay bất kể giờ (nút "Tính lại" trên web / thử); dry = không ghi, không nhắn.
+export async function vnSlRun(supabase: Sb, userId: string, nowMs: number, opts: { force?: boolean; dry?: boolean; send?: (text: string) => Promise<unknown> } = {}) {
+  const day = vnDay(nowMs);
+  const { data: st0 } = await supabase.from("app_data").select("value").eq("user_id", userId).eq("key", VN_SL_KEY).maybeSingle();
+  const state: VnState = (st0?.value as VnState) || {};
+  if (!opts.force) {
+    const dow = vnDow(nowMs), m = vnMin(nowMs);
+    if (dow === 0 || dow === 6 || m < 15 * 60 + 5 || m >= 17 * 60) return { skipped: "ngoài giờ" };
+    if (state.day === day) return { skipped: "đã chạy hôm nay" };
+  }
+  const [{ data: tr }, { data: rs }, { data: ps }] = await Promise.all([
+    supabase.from("app_data").select("value").eq("user_id", userId).eq("key", "trades").maybeSingle(),
+    supabase.from("app_data").select("value").eq("user_id", userId).eq("key", "resources").maybeSingle(),
+    supabase.from("app_data").select("value").eq("user_id", userId).eq("key", VN_POS_KEY).maybeSingle(),
+  ]);
+  const pos = (ps?.value || {}) as Record<string, VnPos>;
+  const open = vnOpenTrades((tr?.value || []) as Record<string, unknown>[], (rs?.value?.accounts || []) as { name?: string; currency?: string }[]);
+  const bySym = new Map<string, VnBar[]>();
+  const errs: string[] = [];
+  for (const sym of [...new Set(open.map((t) => String(t.symbol).toUpperCase().trim()))]) {
+    try { bySym.set(sym, await fetchVnBars(sym, nowMs)); } catch (e) { errs.push(`${sym}: ${(e as Error).message}`); bySym.set(sym, []); }
+  }
+  const rows = open.map((t) => vnSlRow(
+    { id: String(t.id), symbol: String(t.symbol).toUpperCase().trim(), account: String(t.account || ""), date: String(t.entryDate || "") },
+    pos[String(t.id)], bySym.get(String(t.symbol).toUpperCase().trim()) || [],
+  )).sort((a, b) => a.symbol.localeCompare(b.symbol));
+
+  const sent = { ...(state.sent || {}) }, nosl = { ...(state.nosl || {}) };
+  const lines: string[] = [], alarm: string[] = [];
+  for (const r of rows) {
+    const key = `${r.bar}|${r.newSl}`;
+    if (r.st === "move" && sent[r.id] !== key) {
+      lines.push(`${r.symbol} · ${r.account}: SL ${f2(r.sl)} → ${f2(r.newSl)}\n   (${r.note})`);
+      sent[r.id] = key;
+    }
+    if ((r.st === "nosl" || r.st === "noentry") && nosl[r.id] !== day) {
+      alarm.push(`${r.symbol} · ${r.account} — ${r.st === "noentry" ? "chưa ghi giá vào + SL" : `chưa ghi SL${r.newSl > 0 ? ` (luật: ${f2(r.newSl)})` : ""}`}`);
+      nosl[r.id] = day;
+    }
+    if (sent[r.id]) r.remindedAt = Math.round(nowMs / 1000);
+  }
+  const live = new Set(rows.map((r) => r.id));
+  for (const k of Object.keys(sent)) if (!live.has(k)) delete sent[k];
+  for (const k of Object.keys(nosl)) if (!live.has(k)) delete nosl[k];
+
+  const parts: string[] = [];
+  if (alarm.length) parts.push("🚨 CHƯA CÓ SL · Cổ phiếu VN", ...alarm, "→ Đặt lệnh điều kiện (cắt lỗ) trên EntradeX rồi ghi SL ở trang SL hiện tại");
+  if (lines.length) parts.push(`${parts.length ? "\n" : ""}📐 DỜI SL TAY · Cổ phiếu VN D1`, ...lines, "→ Sửa lệnh điều kiện trên EntradeX, rồi bấm \"Đã dời\" ở trang SL hiện tại");
+  const text = parts.join("\n");
+  const out = { rows: rows.length, move: lines.length, nosl: alarm.length, errs, text: opts.dry ? text : undefined };
+  if (opts.dry) return { ...out, table: rows };
+  if (text && opts.send) await opts.send(text);
+  // Lượt bấm tay (force) không tính là lượt của ngày — lượt 15:05 vẫn chạy với nến hôm nay
+  const next: VnState = { at: Math.round(nowMs / 1000), day: opts.force ? state.day : day, rows, sent, nosl, err: errs.join("; ") || undefined };
+  await supabase.from("app_data").upsert({ user_id: userId, key: VN_SL_KEY, value: next, updated_at: new Date().toISOString() }, { onConflict: "user_id,key" });
+  return out;
+}

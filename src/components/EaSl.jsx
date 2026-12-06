@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Bell, BellOff, Eye, EyeOff, HelpCircle, RefreshCw } from "lucide-react";
 import { computeResult, fmtR, readLocalUi, safeGet, safeList, safeSet, writeLocalUi } from "../lib/helpers.js";
 import { DetailGroup, Field, Switch } from "./ui.jsx";
+import { VnSlSection } from "./VnSl.jsx";
 import { isCryptoSymbol, nextRecheck, normTf, sessionRuleOf, vnTime } from "../../supabase/functions/_shared/alertRecheck.ts";
 import { shortSymbol } from "../../supabase/functions/_shared/mt5Fill.ts";
 import { openPositions, slAfter, SL_ICON } from "../../supabase/functions/_shared/slBoard.ts";
@@ -111,7 +112,8 @@ function ttSummary(data, trades) {
   const ok = (r) => ttTicked(r, data.ttDone) && !(botAt > data.ttDone[r.ticket].at + 60 * 1000);
   const move = rows.filter((r) => r.st === "move" && !ok(r)).length;
   const ticked = rows.filter(ok).length;
-  return ` · ThinkTrader ${rows.length} lệnh${move ? ` · 📐 ${move} lệnh cần dời tay` : ""}${ticked ? ` · ✅ ${ticked} đã tick dời` : ""}`;
+  const nosl = rows.filter((r) => !(r.sl > 0)).length;
+  return ` · ThinkTrader ${rows.length} lệnh${nosl ? ` · 🚨 ${nosl} lệnh CHƯA CÓ SL` : ""}${move ? ` · 📐 ${move} lệnh cần dời tay` : ""}${ticked ? ` · ✅ ${ticked} đã tick dời` : ""}`;
 }
 
 function TtRow({ r, now, botAt, tick, onTick }) {
@@ -121,7 +123,9 @@ function TtRow({ r, now, botAt, tick, onTick }) {
   const unsaved = ticked && botAt > tick.at + 60 * 1000;
   // Nến D ghi giờ đóng 21:00 UTC → ngày phiên = ngày UTC của giờ đóng
   const at = r.bar ? `D ${pad(new Date(r.bar * 1000).getUTCDate())}/${pad(new Date(r.bar * 1000).getUTCMonth() + 1)}` : "";
-  const what = unsaved ? <>⚠️ đã tick nhưng bot đọc lúc {vnTime(botAt, now)} vẫn thấy SL {px(r.sl)} — kiểm lại trên ThinkTrader đã lưu SL {px(r.newSl)} chưa</>
+  const nosl = !(r.sl > 0);
+  const what = nosl ? <b className="text-loss">🚨 CHƯA CÓ SL — đặt ngay trên ThinkTrader{r.newSl > 0 ? ` (mức theo luật: ${px(r.newSl)})` : ""}</b>
+    : unsaved ? <>⚠️ đã tick nhưng bot đọc lúc {vnTime(botAt, now)} vẫn thấy SL {px(r.sl)} — kiểm lại trên ThinkTrader đã lưu SL {px(r.newSl)} chưa</>
     : ticked ? <>đã dời tay → <b className="mono">{px(r.newSl)}</b> <small>· chờ bot đọc lại xác nhận (lượt kế)</small></>
     : r.st === "move" ? <>cần dời <b className="mono">{px(r.sl)} → {px(r.newSl)}</b> <small>({r.note})</small></>
     : r.st === "wait" ? <>mức mới {px(r.newSl)} — {r.note}</>
@@ -130,8 +134,8 @@ function TtRow({ r, now, botAt, tick, onTick }) {
           : r.st === "few" ? "chưa đủ nến được tính" : r.note || "chưa tính";
   const tip = `${r.symbol} · ${r.units} CP · vào ${px(r.open)}${r.price > 0 ? ` · giá ${px(r.price)}` : ""}${at ? ` · tính tới nến ${at}` : ""}`;
   return (
-    <div className={`easl-row ${(r.st === "move" && !ticked) || unsaved ? "easl-row-warn" : ""}`} title={tip}>
-      <span className="easl-icon">{ticked && !unsaved ? "✅" : TT_ICON[r.st] || "•"}</span>
+    <div className={`easl-row ${(r.st === "move" && !ticked) || unsaved || nosl ? "easl-row-warn" : ""}`} title={tip}>
+      <span className="easl-icon">{nosl ? "🚨" : ticked && !unsaved ? "✅" : TT_ICON[r.st] || "•"}</span>
       <span className="easl-no mono">{String(r.units).replace(".", ",")}</span>
       <span className="easl-sym"><b>{r.ticker || r.symbol}</b> {r.side === "sell" ? "Sell" : "Buy"}</span>
       <span className="easl-sl mono">SL {px(r.sl)}</span>
@@ -388,6 +392,7 @@ export function EaSlBody({ settings, onChange, resources, trades, data }) {
         </p>
       ) : null}
       <ThinkTraderSl data={data} trades={trades} now={now} />
+      <VnSlSection trades={trades} resources={resources} now={now} />
       <EaStats trades={trades} resources={resources} />
     </>
   );
