@@ -2,7 +2,7 @@
 // lệnh. Sinh trong bộ nhớ, KHÔNG BAO GIỜ được lưu: không đi qua onSave/persist nào cả.
 // Hạt giống cố định để mỗi lần bật đều ra cùng một bộ số, dễ so khi đổi bộ lọc.
 import { emptyTrade } from "./helpers.js";
-import { activeStates, stateRiskBand } from "./marketRegime.js";
+import { activeStates, MACRO_KINDS, regimeMacro, stateRiskBand } from "./marketRegime.js";
 import { FX_MAJORS } from "./fxStrength.js";
 
 function rng(seed) {
@@ -57,10 +57,20 @@ export function buildDemoTrades(regimes) {
       const dir = r() < 0.85 ? "buy" : "sell";
       const base = toneWin[st.tone] ?? 0.45;
       const risk = demoRisk(r, st);
-      const winP = (dir === "buy" ? base : 0.9 - base) - (risk.over ? 0.1 : 0);
+      // Vĩ mô 2 món (nếu chỉ số có luật vĩ mô): ~85% lệnh có ghi, mỗi món thuận cộng chút winrate.
+      const kind = regimeMacro(reg);
+      let macroCond;
+      let macroAdj = 0;
+      if (kind && r() < 0.85) {
+        macroCond = { regimeId: reg.id, kind };
+        let n = 0;
+        MACRO_KINDS[kind].items.forEach((x) => { macroCond[x.id] = r() < 0.6; if (macroCond[x.id]) n += 1; });
+        macroAdj = (n - 1) * 0.08;
+      }
+      const winP = (dir === "buy" ? base + macroAdj : 0.9 - base) - (risk.over ? 0.1 : 0);
       out.push(demoTrade(r, `r${ri}-${i}`, {
         symbol: `MẪU${ri + 1}`, account: `Mẫu · ${reg.name || "Chỉ số"}`, direction: dir, riskPercent: String(risk.pct),
-        marketCond: { regimeId: reg.id, stateId: st.id }, ...result(r, winP),
+        marketCond: { regimeId: reg.id, stateId: st.id }, ...(macroCond ? { macroCond } : {}), ...result(r, winP),
       }));
     }
     for (let i = 0; i < 6; i++) {

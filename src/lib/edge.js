@@ -4,7 +4,7 @@
 // tới đâu (bỏ 10% lệnh tốt nhất còn lãi không), dời SL sớm giữ lại bao nhiêu R, và cách chia vốn đã giúp hay hại.
 // Mọi con số tính theo R của từng lệnh (computeResult: lãi lỗ sau phí ÷ Rủi ro (tiền)) — không phụ thuộc tiền tệ.
 import { computeResult, dateKey } from "./helpers.js";
-import { activeStates, marketRegimesOf, regimeGroupsOf, stateRiskBand, tradeRegime, tradeState } from "./marketRegime.js";
+import { activeStates, marketRegimesOf, regimeGroupsOf, stateRiskBand, tradeRegime, tradeRiskBand, tradeState } from "./marketRegime.js";
 
 // Dưới mức này kỳ vọng nhảy mạnh chỉ vì thêm một lệnh lớn — bảng tách nhóm làm mờ dòng ít lệnh.
 export const EDGE_MIN_SAMPLE = 20;
@@ -142,7 +142,7 @@ export function regimeSizing(list, resources) {
     const reg = tradeRegime(x.t, regimes, accounts);
     if (!reg || !activeStates(reg).length) continue;
     const st = tradeState(x.t, reg);
-    const band = st ? stateRiskBand(st) : null;
+    const band = st && stateRiskBand(st) ? tradeRiskBand(x.t, st) : null;
     if (!band) { untagged += 1; continue; }
     const plan = band.max === 0 ? 0 : band.min !== null && band.max !== null ? (band.min + band.max) / 2 : band.max !== null ? band.max : band.min;
     rows.push({ ...x, plan, tone: st.tone || "neutral" });

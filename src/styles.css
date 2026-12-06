@@ -2303,6 +2303,22 @@ button.nt-check:hover { filter: brightness(1.25); }
 .regime-band-tag { font-size: 11px; color: var(--text-dim); border: 1px solid var(--border); border-radius: 5px; padding: 1px 6px; flex-shrink: 0; }
 .regime-band-out { color: var(--loss); border-color: rgba(224,97,90,0.4); }
 .regime-state-on .regime-band-tag { color: var(--text); border-color: rgba(var(--tone-rgb), 0.55); }
+/* Vĩ mô 2 món ngoài Ghost (form lệnh) + bảng Ghost × Vĩ mô */
+.macro-picker { margin-top: 12px; padding: 10px 12px; border-radius: 10px; border: 1px dashed var(--border); }
+.macro-picker-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.macro-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 0; flex-wrap: wrap; }
+.macro-row-label { font-size: 13px; }
+.macro-row-label small { color: var(--text-dim); margin-left: 4px; }
+.macro-seg .seg-btn { padding: 4px 10px; font-size: 12.5px; }
+.macro-seg .seg-btn.macro-yes { background: rgba(76, 175, 125, 0.18); color: var(--win); border-color: var(--win); }
+.macro-seg .seg-btn.macro-no { background: rgba(224, 97, 90, 0.16); color: var(--loss); border-color: var(--loss); }
+.macro-missing { margin: 4px 0 0; }
+.regime-macro-set { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 12px; }
+.regime-macro-set select { width: auto; min-width: 240px; }
+.macro-grid td, .macro-grid th { text-align: left; vertical-align: top; }
+.macro-cell-band { font-size: 11.5px; color: var(--text-dim); }
+.macro-cell-stat { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; margin-top: 2px; }
+.macro-grid-total td { border-top: 2px solid var(--border); font-weight: 600; }
 .regime-risk-hint { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; font-size: 12.5px; color: var(--text-dim); }
 .regime-risk-hint.regime-fit-in { color: var(--win); }
 .regime-risk-hint.regime-fit-over { color: var(--loss); }

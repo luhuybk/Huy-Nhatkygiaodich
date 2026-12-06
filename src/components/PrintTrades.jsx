@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { AlertTriangle, Download, ImageOff, Printer, X } from "lucide-react";
 import { accountRTotals, avgPillarScore, closedOfUSD, computeResult, fmtHold, fmtMoney, fmtR, holdHours, mistakeImages, partialExitsOf, partialExitStats, periodAccountReport, reviewEntries, skillLabel, tradeCurrency } from "../lib/helpers.js";
 import { GRADE_OPTIONS } from "../lib/constants.js";
-import { marketRegimesOf, regimeGroupsOf, riskBandText, riskFit, stateName, stateRiskBand, tradeRegime, tradeState } from "../lib/marketRegime.js";
+import { marketRegimesOf, regimeGroupsOf, riskBandText, riskFit, stateName, stateRiskBand, tradeRegime, tradeRiskBand, tradeState } from "../lib/marketRegime.js";
 import { fxDetailText } from "./FxStrength.jsx";
 import { errorFrequency, errorTradesToPrint, fmtDateVN, hasAnyError, homeRunTradesToPrint, printableImage, reviewTradesToPrint, setupErrorNames, tradesToPrint, weekdayVN } from "../lib/printTrades.js";
 import { entriesInRange, logRangeLabel, moodMeta, normalizeJourneyLog } from "../lib/journeyLog.js";
@@ -128,7 +128,7 @@ function DetailSheet({ trade: t, index, total, resources, book, errors, skills }
   const score = avgPillarScore(t);
   const regime = resources ? tradeRegime(t, marketRegimesOf(resources), resources.accounts) : null;
   const regimeState = regime ? tradeState(t, regime) : null;
-  const band = regimeState ? stateRiskBand(regimeState) : null;
+  const band = regimeState && stateRiskBand(regimeState) ? tradeRiskBand(t, regimeState) : null;
   const fit = band ? riskFit(t, regimeState) : null;
   const errorNames = setupErrorNames(t, errors);
   const skillNames = (t.skills || []).map((id) => skillLabel((skills || []).find((x) => x.id === id))).filter(Boolean);

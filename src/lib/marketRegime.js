@@ -14,6 +14,7 @@
 // riskMax = 0 là "đứng ngoài". Có khung thì form lệnh báo khi đi vốn lệch, trang thống kê so kết quả
 // lệnh đi đúng khung với lệnh vượt khung.
 // Lệnh ghi ở trade.marketCond = { regimeId, stateId }; regimeId = "none" là "không áp dụng".
+// Vĩ mô 2 món ngoài trạng thái (US / VN) ở trade.macroCond — xem MACRO_KINDS bên dưới.
 // Trạng thái khoá theo id, không theo chữ: sửa chữ không mất dữ liệu cũ.
 import { closedOfUSD, uid } from "./helpers.js";
 
@@ -171,8 +172,97 @@ export const RISK_FIT = [
   { id: "over", label: "Vượt khung" },
   { id: "under", label: "Dưới khung" },
 ];
-export function riskFit(t, state) {
+// ── Vĩ mô 2 món ngoài Ghost ─────────────────────────────────────────────────────────────────
+// Trạng thái Ghost (giá chỉ số so với EMA21, range, EMA9) quyết định KHUNG; hai món vĩ mô bên ngoài
+// quyết định có được dùng đủ khung không. US: Nhiệt kế tín dụng (HYG/IEF) EMA21 dốc lên + DXY EMA21
+// dốc xuống. VN: S&P 500 EMA21 dốc lên + DXY EMA21 dốc xuống. Dốc = EMA21 ngày so với 12 phiên trước.
+// Kiểm 2007–2026: Ghost "dốc lên" mà 0 xác nhận ≈ −0,15%/tháng ở cả hai thị trường; VN chỉ 1 xác nhận
+// −0,44%, đủ 2 thì +1,66% — nên VN chặt hơn US (xem Sổ tay Vĩ Mô 3 Món, mục "Luật gộp Ghost + Vĩ mô").
+// Lệnh ghi ở trade.macroCond = { regimeId, kind, <id món>: true | false }; thiếu một món là "chưa ghi".
+export const MACRO_KINDS = {
+  us: {
+    label: "US",
+    items: [
+      { id: "credit", label: "Nhiệt kế tín dụng (HYG/IEF)", want: "EMA21 dốc lên" },
+      { id: "dxy", label: "DXY", want: "EMA21 dốc xuống" },
+    ],
+  },
+  vn: {
+    label: "VN",
+    items: [
+      { id: "spx", label: "S&P 500 xu hướng", want: "EMA21 dốc lên" },
+      { id: "dxy", label: "DXY", want: "EMA21 dốc xuống" },
+    ],
+  },
+};
+
+// Chỉ số này dùng luật vĩ mô nào: đặt tay ở Cài đặt (regime.macro = "us" | "vn" | "off"), không thì đoán.
+export function regimeMacro(regime) {
+  if (!regime) return null;
+  if (regime.macro === "off") return null;
+  if (MACRO_KINDS[regime.macro]) return regime.macro;
+  const id = String(regime.id || "");
+  const name = String(regime.name || "");
+  if (id === "sp500" || /S&P|SPX|SP500|Nasdaq|\bUS\b/i.test(name)) return "us";
+  if (id === "vnindex" || /VN|Việt/i.test(name)) return "vn";
+  return null;
+}
+
+// { kind, n, items } khi lệnh đã tick đủ hai món cho đúng chỉ số đang ghi trạng thái; còn lại null.
+export function tradeMacro(t) {
+  const m = t && t.macroCond;
+  const mc = t && t.marketCond;
+  if (!m || !mc || m.regimeId !== mc.regimeId || !MACRO_KINDS[m.kind]) return null;
+  const items = MACRO_KINDS[m.kind].items;
+  if (items.some((x) => typeof m[x.id] !== "boolean")) return null;
+  return { kind: m.kind, n: items.filter((x) => m[x.id]).length, items: items.map((x) => ({ ...x, ok: m[x.id] })) };
+}
+
+// Bậc khung Ghost: 4 = 1.2–1.6%, 3 = 0.6–1.2%, 2 = 0.6%, 1 = 0.3%, 0 = đứng ngoài.
+export const MACRO_LADDER = [
+  { min: 0, max: 0 },
+  { min: 0.3, max: 0.3 },
+  { min: 0.6, max: 0.6 },
+  { min: 0.6, max: 1.2 },
+  { min: 1.2, max: 1.6 },
+];
+export function bandLevel(band) {
+  if (!band) return null;
+  const top = band.max !== null ? band.max : band.min;
+  if (!top) return 0;
+  if (top >= 1.5) return 4;
+  if (top >= 1) return 3;
+  if (top >= 0.5) return 2;
+  return 1;
+}
+
+// Bảng điều chỉnh (chốt 06/12/2026). Chỉ hạ, không bao giờ nâng khung của Ghost.
+//            US 2 · US 1          · US 0          | VN 2 · VN 1         · VN 0
+// 1.2–1.6%:  giữ  · 0.6–1.2%     · 0.3%          | giữ · 0.3%          · đứng ngoài
+// 0.6–1.2%:  giữ  · 0.6%         · 0.3%          | giữ · 0.3%          · đứng ngoài
+// 0.6%:      giữ  · 0.3%         · đứng ngoài    | giữ · 0.3%          · đứng ngoài
+// 0.3%:      giữ  · 0.3%         · đứng ngoài    | giữ · đứng ngoài    · đứng ngoài
+export function macroLevel(level, kind, n) {
+  if (level === null || !MACRO_KINDS[kind] || n >= 2) return level;
+  if (kind === "us") return n === 1 ? (level === 0 ? 0 : Math.max(1, level - 1)) : level >= 3 ? 1 : 0;
+  return n === 1 ? (level >= 2 ? 1 : 0) : 0;
+}
+export function macroAdjustBand(band, kind, n) {
+  if (!band || !MACRO_KINDS[kind] || n === null || n === undefined || n >= 2) return band;
+  const from = bandLevel(band);
+  const to = macroLevel(from, kind, n);
+  return to >= from ? band : { ...MACRO_LADDER[to] };
+}
+
+// Khung vốn cuối của lệnh: khung trạng thái Ghost, hạ theo vĩ mô nếu đã tick đủ hai món.
+export function tradeRiskBand(t, state) {
   const band = stateRiskBand(state);
+  const m = tradeMacro(t);
+  return m ? macroAdjustBand(band, m.kind, m.n) : band;
+}
+
+export function riskFit(t, state) {
+  const band = tradeRiskBand(t, state);
   const pct = pctOrNull(t && t.riskPercent);
   if (!band || pct === null) return null;
   const v = Math.round(pct * 100) / 100;
@@ -214,6 +304,9 @@ export function regimeStats(trades, regime, resources, opts = {}) {
   const fitTrades = { over: [], under: [] };
   let noBand = 0;
   let noRisk = 0;
+  // Ô bảng gộp: [bậc khung Ghost][số xác nhận 2/1/0 | 3 = chưa ghi vĩ mô].
+  const kind = regimeMacro(regime);
+  const macro = MACRO_LADDER.map(() => [0, 1, 2, 3].map(() => emptyBucket()));
 
   closedOfUSD(trades || [], resources).forEach(({ t, r }) => {
     if (opts.direction && t.direction !== opts.direction) return;
@@ -225,6 +318,11 @@ export function regimeStats(trades, regime, resources, opts = {}) {
     const tone = REGIME_TONES.some((x) => x.id === st.tone) ? st.tone : "neutral";
     addTo(tones.find((x) => x.id === tone), r);
     addTo(tone === "good" ? good : rest, r);
+    const lv = bandLevel(stateRiskBand(st));
+    if (kind && lv !== null) {
+      const m = tradeMacro(t);
+      addTo(macro[lv][m && m.kind === kind ? 2 - m.n : 3], r);
+    }
     const f = riskFit(t, st);
     if (f) {
       addTo(fit.find((x) => x.id === f), r);
@@ -244,5 +342,7 @@ export function regimeStats(trades, regime, resources, opts = {}) {
     fitTrades,
     noBand,
     noRisk,
+    macroKind: kind,
+    macro: macro.map((row) => row.map(finish)),
   };
 }

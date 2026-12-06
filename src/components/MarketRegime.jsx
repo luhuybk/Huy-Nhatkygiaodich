@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { useNavTab } from "../lib/useBackNav.js";
 import { Globe2, Plus, Trash2, Settings2, ChevronUp, ChevronDown, Info, FlaskConical, Scale, Copy } from "lucide-react";
 import { DashboardFilters } from "./Dashboard.jsx";
@@ -11,6 +11,7 @@ import { useAssetFilter } from "../lib/assetGroups.js";
 import {
   activeStates, cloneStates, emptyRegime, emptyState, GROUP_COLORS, groupOf, marketRegimesOf, REGIME_MIN_SAMPLE, REGIME_NONE, REGIME_TONES,
   regimeForAccount, regimeGroupsOf, regimeStats, riskBandText, riskFit, sameDayState, stateName, stateRiskBand, toneVars, tradeRegime, tradeState,
+  MACRO_KINDS, MACRO_LADDER, bandLevel, macroLevel, regimeMacro, tradeMacro, tradeRiskBand,
 } from "../lib/marketRegime.js";
 
 const fmtPct = (v) => (v === null || v === undefined ? "—" : `${v.toFixed(1)}%`);
@@ -36,7 +37,12 @@ export function MarketCondPicker({ t, setT, resources, trades }) {
   const regime = tradeRegime(t, regimes, resources.accounts);
   const picked = (t.marketCond && t.marketCond.regimeId) || "";
   const current = tradeState(t, regime);
+  const kind = regimeMacro(regime);
   const sameDay = regime && !current ? sameDayState(trades, t, regime) : null;
+  // Vĩ mô là của cả ngày, không của riêng lệnh — lệnh cùng ngày đã tick thì chép sang được.
+  const sameDayMacro = regime && kind && !tradeMacro(t)
+    ? (trades || []).find((x) => x && x.id !== t.id && x.entryDate && x.entryDate === t.entryDate && tradeMacro(x) && x.macroCond.regimeId === regime.id && x.macroCond.kind === kind)
+    : null;
 
   const pickRegime = (id) => setT((prev) => {
     if (!id) return { ...prev, marketCond: null };
@@ -47,6 +53,17 @@ export function MarketCondPicker({ t, setT, resources, trades }) {
     const same = prev.marketCond && prev.marketCond.regimeId === regime.id && prev.marketCond.stateId === stateId;
     return { ...prev, marketCond: { regimeId: regime.id, stateId: same ? "" : stateId } };
   });
+  const setMacro = (id, val) => setT((prev) => {
+    const cur = prev.macroCond && prev.macroCond.regimeId === regime.id && prev.macroCond.kind === kind ? prev.macroCond : { regimeId: regime.id, kind };
+    const next = { ...cur };
+    if (next[id] === val) delete next[id]; else next[id] = val;
+    return { ...prev, macroCond: next };
+  });
+  const copyDay = (src) => setT((prev) => ({
+    ...prev,
+    marketCond: src.state ? { regimeId: regime.id, stateId: src.state.id } : prev.marketCond,
+    macroCond: src.macro ? { ...src.macro } : prev.macroCond,
+  }));
   const states = regime ? activeStates(regime) : [];
   // Cặp FX đã có bảng sức mạnh đồng tiền riêng — khỏi hiện thêm khung "không có chỉ số".
   if (!regime && !picked && fxPairOf(t.symbol)) return null;
@@ -96,6 +113,7 @@ export function MarketCondPicker({ t, setT, resources, trades }) {
               );
             })}
           </div>
+          {kind ? <MacroPicker t={t} regime={regime} kind={kind} onSet={setMacro} /> : null}
           {current ? (
             <div className="regime-current" style={toneVars(curGroup)}>
               <div className="regime-current-head">
@@ -103,12 +121,18 @@ export function MarketCondPicker({ t, setT, resources, trades }) {
                 <span>{current.label}</span>
               </div>
               {current.note ? <div className="regime-current-note"><NoteText text={current.note} /></div> : null}
-              <RegimeRiskHint t={t} state={current} />
+              <RegimeRiskHint t={t} state={current} kind={kind} />
             </div>
           ) : null}
           {sameDay ? (
-            <button type="button" className="btn btn-ghost btn-xs regime-copy" onClick={() => pickState(sameDay.state.id)}>
+            <button type="button" className="btn btn-ghost btn-xs regime-copy"
+              onClick={() => copyDay({ state: sameDay.state, macro: kind && !tradeMacro(t) && tradeMacro(sameDay.trade) && sameDay.trade.macroCond.kind === kind ? sameDay.trade.macroCond : null })}>
               Giống lệnh {sameDay.trade.symbol || "khác"} cùng ngày: {stateName(sameDay.state, groups)} · {sameDay.state.label}
+              {kind && !tradeMacro(t) && tradeMacro(sameDay.trade) && sameDay.trade.macroCond.kind === kind ? ` · vĩ mô ${tradeMacro(sameDay.trade).n}/2` : ""}
+            </button>
+          ) : sameDayMacro ? (
+            <button type="button" className="btn btn-ghost btn-xs regime-copy" onClick={() => copyDay({ macro: sameDayMacro.macroCond })}>
+              Vĩ mô giống lệnh {sameDayMacro.symbol || "khác"} cùng ngày: {tradeMacro(sameDayMacro).items.map((x) => `${x.ok ? "✔" : "✘"} ${x.label}`).join(" · ")}
             </button>
           ) : null}
         </>
@@ -119,17 +143,57 @@ export function MarketCondPicker({ t, setT, resources, trades }) {
 
 const FIT_TEXT = { in: "đúng khung", over: "vượt khung", under: "dưới khung" };
 
+// Hai món vĩ mô ngoài trạng thái Ghost — mỗi món bấm ✔ (thuận) hoặc ✘ (không thuận), bấm lại là bỏ.
+function MacroPicker({ t, regime, kind, onSet }) {
+  const def = MACRO_KINDS[kind];
+  const m = t.macroCond && t.macroCond.regimeId === regime.id && t.macroCond.kind === kind ? t.macroCond : {};
+  const done = tradeMacro(t);
+  return (
+    <div className="macro-picker">
+      <div className="macro-picker-head">
+        <span className="field-label">Vĩ mô {def.label}</span>
+        <span className="field-hint">EMA21 khung ngày, so 12 phiên trước · {done ? <b>{done.n}/2 xác nhận</b> : "tick cả 2 món"}</span>
+      </div>
+      {def.items.map((x) => (
+        <div key={x.id} className="macro-row">
+          <span className="macro-row-label">{x.label} <small>{x.want}</small></span>
+          <div className="seg macro-seg">
+            <button type="button" className={`seg-btn ${m[x.id] === true ? "seg-active macro-yes" : ""}`} onClick={() => onSet(x.id, true)}>✔ Đúng</button>
+            <button type="button" className={`seg-btn ${m[x.id] === false ? "seg-active macro-no" : ""}`} onClick={() => onSet(x.id, false)}>✘ Không</button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 // Dòng nhắc khung vốn của trạng thái đang tick — hiện cả ở mục 1 (cạnh trạng thái) lẫn mục 2
-// (cạnh ô Rủi ro %), vì lúc gõ % rủi ro thì mục 1 đã cuộn khuất.
-function RegimeRiskHint({ t, state }) {
-  const band = stateRiskBand(state);
-  if (!band) return null;
+// (cạnh ô Rủi ro %), vì lúc gõ % rủi ro thì mục 1 đã cuộn khuất. Có vĩ mô thì báo khung CUỐI.
+function RegimeRiskHint({ t, state, kind }) {
+  const ghost = stateRiskBand(state);
+  if (!ghost) return null;
+  const band = tradeRiskBand(t, state);
+  const m = tradeMacro(t);
   const fit = riskFit(t, state);
   const pct = String(t.riskPercent || "").trim();
+  const lowered = m && band !== ghost && riskBandText(band) !== riskBandText(ghost);
+  const why = m ? ` (Ghost ${riskBandText(ghost)}, vĩ mô ${m.n}/2 → ${lowered ? "hạ khung" : "giữ nguyên"})` : "";
+  const prep = m && m.n === 2 && ghost.max === 0 ? " Vĩ mô ủng hộ — lọc sẵn mã, chờ chỉ số lên EMA21." : "";
   const text = band.max === 0
-    ? `Trạng thái này khuyến nghị đứng ngoài${fit === "over" ? ` — lệnh đang đi ${pct}%.` : "."}`
-    : `Khung vốn: ${riskBandText(band)}${fit ? ` — lệnh đang đi ${pct}%, ${FIT_TEXT[fit]}.` : " — chưa điền Rủi ro (%) ở mục 2."}`;
-  return <p className={`regime-risk-hint regime-fit-${fit || "none"}`}><Scale size={13} /> {text}</p>;
+    ? `Khuyến nghị đứng ngoài${why}${fit === "over" ? ` — lệnh đang đi ${pct}%.` : "."}${prep}`
+    : `Khung vốn${m ? " cuối" : ""}: ${riskBandText(band)}${why}${fit ? ` — lệnh đang đi ${pct}%, ${FIT_TEXT[fit]}.` : " — chưa điền Rủi ro (%) ở mục 2."}`;
+  return (
+    <>
+      <p className={`regime-risk-hint regime-fit-${fit || "none"}`}><Scale size={13} /> {text}</p>
+      {!m && kind ? <MacroMissingHint t={t} kind={kind} /> : null}
+    </>
+  );
+}
+
+function MacroMissingHint({ t, kind }) {
+  const m = t.macroCond && t.marketCond && t.macroCond.regimeId === t.marketCond.regimeId && t.macroCond.kind === kind ? t.macroCond : {};
+  const left = MACRO_KINDS[kind].items.filter((x) => typeof m[x.id] !== "boolean").map((x) => x.label);
+  return <p className="field-hint macro-missing">Chưa tick vĩ mô ({left.join(", ")}) — khung đang theo Ghost, chưa trừ vĩ mô.</p>;
 }
 
 // Bản dùng ở mục 2 của form lệnh: tự tìm trạng thái đã tick ở mục 1.
@@ -138,7 +202,7 @@ export function RegimeRiskNote({ t, resources }) {
   const regime = tradeRegime(t, regimes, resources.accounts);
   const state = tradeState(t, regime);
   if (!state || !stateRiskBand(state)) return null;
-  return <RegimeRiskHint t={t} state={state} />;
+  return <RegimeRiskHint t={t} state={state} kind={regimeMacro(regime)} />;
 }
 
 // Ô chữ chỉ lưu khi rời ô / Enter — lưu theo từng phím là mỗi chữ một lần ghi lên Supabase.
@@ -271,6 +335,16 @@ function RegimeSettings({ regimes, groups, accounts, onChange, onGroupsChange })
             <ConfirmButton onConfirm={() => onChange(regimes.filter((x) => x.id !== r.id))} className="btn btn-ghost" icon={Trash2} label="Xoá chỉ số" />
           </div>
           <CloneStates regime={r} regimes={regimes} onClone={(src) => setStates(r, cloneStates(src, r))} />
+          <div className="regime-macro-set">
+            <span className="field-label">Vĩ mô 2 món</span>
+            <select className="input" value={r.macro || ""} onChange={(e) => update(r.id, { macro: e.target.value })}>
+              <option value="">Tự nhận theo tên{regimeMacro({ ...r, macro: "" }) ? ` — ${MACRO_KINDS[regimeMacro({ ...r, macro: "" })].label}` : " — không dùng"}</option>
+              <option value="us">US — Nhiệt kế tín dụng + DXY</option>
+              <option value="vn">VN — S&P 500 xu hướng + DXY</option>
+              <option value="off">Không dùng</option>
+            </select>
+            <span className="field-hint">Form lệnh hỏi thêm 2 món, khung vốn cuối = khung trạng thái hạ theo số xác nhận.</span>
+          </div>
           <span className="field-label">Tài khoản dùng chỉ số này</span>
           <div className="regime-accounts">
             {list.length === 0 ? <span className="field-hint">Chưa có tài khoản nào.</span> : list.map((a) => {
@@ -392,7 +466,7 @@ function RiskDiscipline({ st, groups, onOpenTrade }) {
                     <b className="mc-worst-sym">{t.symbol || "—"}</b>
                     <span className={`mono regime-fit-${kind}`}>{t.riskPercent}%</span>
                     <RegimeMark state={state} groups={groups} short />
-                    <span className="mc-worst-note">khung {riskBandText(stateRiskBand(state))} · {state.label}</span>
+                    <span className="mc-worst-note">khung {riskBandText(tradeRiskBand(t, state))}{tradeMacro(t) ? ` (vĩ mô ${tradeMacro(t).n}/2)` : ""} · {state.label}</span>
                   </button>
                 ))}
               </div>
@@ -400,6 +474,69 @@ function RiskDiscipline({ st, groups, onOpenTrade }) {
           ) : null}
         </>
       )}
+    </>
+  );
+}
+
+// Bảng gộp Ghost × vĩ mô: mỗi ô = lệnh vào ở bậc khung Ghost đó với 2 / 1 / 0 xác nhận vĩ mô. Trong ô
+// ghi khung cuối theo luật, để thấy luật hạ khung có đúng chỗ không (ô bị hạ mà R vẫn dương → luật quá chặt).
+const MACRO_COLS = [
+  { n: 2, label: "2 xác nhận" },
+  { n: 1, label: "1 xác nhận" },
+  { n: 0, label: "0 xác nhận" },
+  { n: null, label: "Chưa ghi vĩ mô" },
+];
+function MacroGrid({ st, regime }) {
+  const kind = st.macroKind;
+  if (!kind) return null;
+  const present = new Set(activeStates(regime).map((s) => bandLevel(stateRiskBand(s))).filter((x) => x !== null));
+  const levels = [4, 3, 2, 1, 0].filter((lv) => present.has(lv) || st.macro[lv].some((c) => c.count));
+  if (!levels.length) return null;
+  const total = MACRO_COLS.map((_, ci) => {
+    const b = { count: 0, wins: 0, rCount: 0, totalR: 0 };
+    levels.forEach((lv) => { const c = st.macro[lv][ci]; b.count += c.count; b.wins += c.wins; b.rCount += c.rCount; b.totalR += c.totalR; });
+    return { ...b, winRate: b.count ? (b.wins / b.count) * 100 : null, avgR: b.rCount ? b.totalR / b.rCount : null };
+  });
+  const recorded = total.slice(0, 3).reduce((n, c) => n + c.count, 0);
+  const cell = (c, finalText) => (
+    <td className={`macro-cell ${c.count ? "" : "regime-row-dim"}`}>
+      <div className="macro-cell-band mono">{finalText}</div>
+      {c.count ? (
+        <div className="macro-cell-stat mono">
+          <span>{c.count} lệnh · {fmtPct(c.winRate)}</span>
+          <b className={toneR(c.avgR)}>{fmtR(c.avgR)}</b>
+        </div>
+      ) : <div className="macro-cell-stat field-hint">—</div>}
+    </td>
+  );
+  return (
+    <>
+      <h3 className="block-title" style={{ marginTop: 22 }}>Ghost × Vĩ mô {MACRO_KINDS[kind].label}</h3>
+      <p className="field-hint">
+        Hàng = khung vốn của trạng thái Ghost, cột = số món vĩ mô thuận ({MACRO_KINDS[kind].items.map((x) => `${x.label} ${x.want}`).join(" · ")}).
+        Dòng trên của ô là khung cuối theo luật gộp. {recorded ? `${recorded} lệnh đã ghi đủ vĩ mô.` : "Chưa lệnh nào ghi đủ 2 món vĩ mô — tick ở mục 1 form lệnh."}
+      </p>
+      <div className="table-wrap">
+        <table className="table macro-grid">
+          <thead><tr><th>Ghost</th>{MACRO_COLS.map((c) => <th key={c.label}>{c.label}</th>)}</tr></thead>
+          <tbody>
+            {levels.map((lv) => (
+              <tr key={lv}>
+                <td className="mono"><b>{riskBandText(MACRO_LADDER[lv])}</b></td>
+                {MACRO_COLS.map((c, ci) => (
+                  <Fragment key={c.label}>
+                    {cell(st.macro[lv][ci], c.n === null ? "theo Ghost" : `→ ${riskBandText(MACRO_LADDER[macroLevel(lv, kind, c.n)])}${lv === 0 && c.n === 2 ? " · lọc mã chờ" : ""}`)}
+                  </Fragment>
+                ))}
+              </tr>
+            ))}
+            <tr className="macro-grid-total">
+              <td>Cộng</td>
+              {total.map((c, ci) => <Fragment key={ci}>{cell(c, "")}</Fragment>)}
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </>
   );
 }
@@ -574,6 +711,8 @@ export function MarketRegimePage({ trades: realTrades, resources, onResourcesCha
               </tbody>
             </table>
           </div>
+
+          <MacroGrid st={st} regime={regime} />
 
           <RiskDiscipline st={st} groups={groups} onOpenTrade={onOpenTrade} />
         </>
