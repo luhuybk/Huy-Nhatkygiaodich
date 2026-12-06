@@ -192,10 +192,14 @@ export function applyDnseInbox(inbox, seen, trades, resources) {
 // Rủi ro của lệnh cổ phiếu VN khi ghi SL ban đầu: (giá vào − SL) × khối lượng, đồng. % quy theo gốc vốn của
 // mảng trong bảng Đi vốn (cùng gốc với nút mức % trong form, như lệnh MT5); chưa vào bảng thì theo số dư.
 // Giá vào / SL theo nghìn đồng như bảng điện.
-export function vnRiskOf(trade, entry, sl, qty, ctx = {}) {
+// Rủi ro thật nếu dính SL: (giá vào − SL) × khối lượng + phí mua + phí bán + thuế bán 0,1% (giá theo nghìn đồng).
+// fee = tỉ lệ phí mỗi chiều (vnPosOf tính từ lệnh mua); không truyền thì chỉ tính chênh giá như trước.
+export function vnRiskOf(trade, entry, sl, qty, ctx = {}, fee = 0) {
   const e = Number(entry), s = Number(sl), q = Number(qty);
   if (!(e > 0 && s > 0 && q > 0 && s < e)) return null;
-  const amount = Math.round((e - s) * 1000 * q);
+  const f = Number(fee) > 0 ? Number(fee) : 0;
+  const cost = f > 0 ? Math.round((e * f + s * (f + 0.001)) * 1000 * q) : 0;
+  const amount = Math.round((e - s) * 1000 * q) + cost;
   const accounts = ctx.accounts || [];
   const acc = accounts.find((a) => a && a.name === trade.account);
   let base = 0;
@@ -204,5 +208,5 @@ export function vnRiskOf(trade, entry, sl, qty, ctx = {}) {
     const cur = acc.currency || "VND";
     base = m && m.currency === cur ? marketUnitBase(m) : accountBalance(acc, ctx.ledger || [], ctx.trades || []);
   }
-  return { amount, pct: base > 0 ? (amount / base) * 100 : null, base };
+  return { amount, cost, pct: base > 0 ? (amount / base) * 100 : null, base };
 }

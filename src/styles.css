@@ -3160,6 +3160,9 @@ button.nt-check:hover { filter: brightness(1.25); }
 .vnsl-in { padding: 3px 6px; font-size: 12.5px; height: 28px; width: 100%; }
 .vnsl-what small { color: var(--text-dim); }
 .vnsl-what small.vnsl-risk { display: block; font-weight: 400; color: var(--text-dim); margin-top: 1px; }
+.vnsl-dnse { display: block; font-weight: 500; margin-top: 1px; color: var(--win); }
+.vnsl-dnse.is-diff, .vnsl-dnse.is-qty { color: var(--warn, #e0a030); }
+.vnsl-dnse.is-none { color: var(--loss); }
 .vnsl-log { display: flex; flex-wrap: wrap; gap: 2px 8px; font-weight: 400; color: var(--text-dim); margin-top: 1px; }
 .vnsl-log span { font-family: var(--mono, ui-monospace, monospace); font-size: 10.5px; }
 .vnsl-done { padding: 3px 8px; font-size: 12px; white-space: nowrap; }

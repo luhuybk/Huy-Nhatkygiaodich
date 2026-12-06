@@ -20,18 +20,25 @@ type Sb = { from: (t: string) => any };
 export const VN_POS_KEY = "vnSlPos";
 export const VN_SL_KEY = "vnSl";
 const BARS_BEFORE_BE = 2, BARS_AFTER_BE = 3, SKIP_BARS = 1, COMBO_BARS = 3, PAD_TICKS = 2;
-const BE_FEE = 0.002; // ~0,1% thuế bán + phí hai chiều
+// Hoà vốn THẬT của cổ phiếu VN: bán phải trả phí giao dịch + thuế TNCN 0,1% trên giá trị bán, mua cũng mất phí.
+// Giá hoà vốn = giá vào × (1 + phí) / (1 − phí − thuế). Phí lấy từ chính lệnh mua (email DNSE: phí trả sở + phí DNSE);
+// chưa có thì dùng mức của DNSE thấy trong email: 0,027% (chỉ phí trả sở, DNSE thu 0đ).
+export const SELL_TAX = 0.001;
+export const DEFAULT_FEE = 0.00027;
+export const beOf = (entry: number, fee = DEFAULT_FEE) => (entry > 0 ? entry * (1 + fee) / (1 - fee - SELL_TAX) : 0);
 
 export type VnSlLog = { d: string; from: number; to: number };
-export type VnPos = { entry?: number; sl0?: number; sl?: number; log?: VnSlLog[] };
+export type VnPos = { entry?: number; sl0?: number; sl?: number; log?: VnSlLog[]; fee?: number; qtyLeft?: number };
 export type VnBar = { t: number; open: number; high: number; low: number; close: number }; // t = 00:00 UTC ngày phiên
 export type VnRow = {
   id: string; symbol: string; account: string; date: string; entry: number; sl: number; price: number;
   st: "move" | "keep" | "skip" | "few" | "nobars" | "nosl" | "noentry" | "wait"; newSl: number; n: number; extreme: number;
   be: boolean; bar: string; note: string; remindedAt?: number; floor?: string; tick?: number;
+  beLevel?: number; fee?: number; qtyLeft?: number;
 };
 
 const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+const p2 = (n: number) => String(n).padStart(2, "0");
 // Bước giá (nghìn đồng): HOSE < 10 → 0,01 (10đ); 10–< 50 → 0,05 (50đ); ≥ 50 → 0,1 (100đ). HNX / UPCoM mọi giá 0,1 (100đ).
 export const tickOf = (p: number, floor = "HOSE") => (floor && floor !== "HOSE" ? 0.1 : p < 10 ? 0.01 : p < 50 ? 0.05 : 0.1);
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
@@ -98,16 +105,27 @@ export function vnPosOf(t: Record<string, unknown>, saved: VnPos | undefined): V
   const de = num(t.dnseEntry);
   const auto = !(num(p.entry) > 0) && de > 0;
   if (auto) p.entry = Math.round(de) / 1000;
-  return { ...p, qty: num(t.dnseQty), auto };
+  // Tỉ lệ phí của lệnh mua (ô Phí do email DNSE điền, chưa bán phần nào) — lệ phí gói mỗi người có thể khác nhau
+  const q = num(t.dnseQty), fees = num(t.fees);
+  const sold = Array.isArray(t.partialExits) && (t.partialExits as unknown[]).length > 0;
+  const rate = de > 0 && q > 0 && fees > 0 && !sold ? fees / (de * q) : 0;
+  p.fee = rate > 0 && rate < 0.005 ? rate : DEFAULT_FEE;
+  // Khối lượng còn giữ = khối lượng mua − các lần chốt bớt (percent tính trên khối lượng mua)
+  const soldPct = sold ? (t.partialExits as { percent?: unknown }[]).reduce((a, x) => a + num(x?.percent), 0) : 0;
+  p.qtyLeft = q > 0 ? Math.max(0, Math.round(q * (1 - Math.min(100, soldPct) / 100))) : 0;
+  return { ...p, qty: q, auto };
 }
 
 export function vnSlRow(base: { id: string; symbol: string; account: string; date: string }, pos: VnPos | undefined, bars: VnBar[], floor = "HOSE"): VnRow {
   const tickOfF = (p: number) => tickOf(p, floor);
   const entry = num(pos?.entry), sl = num(pos?.sl);
+  const fee = num(pos?.fee) > 0 ? num(pos?.fee) : DEFAULT_FEE;
+  // Mức hoà vốn gồm phí + thuế, làm tròn LÊN bước giá — SL từ mức này trở lên mới là "đã BE" (bán ở đó không lỗ)
+  const beLevel = entry > 0 ? Math.max(ceilT(beOf(entry, fee), tickOf(entry, floor)), r3(entry + tickOf(entry, floor))) : 0;
   const last = bars[bars.length - 1];
   const row: VnRow = {
     ...base, entry, sl, price: last ? last.close : 0, st: "nobars", newSl: 0, n: 0, extreme: 0,
-    be: sl > 0 && entry > 0 && sl >= entry, bar: last ? new Date(last.t).toISOString().slice(0, 10) : "", note: "",
+    be: sl > 0 && beLevel > 0 && sl >= beLevel - 1e-6, beLevel, fee, qtyLeft: num(pos?.qtyLeft), bar: last ? new Date(last.t).toISOString().slice(0, 10) : "", note: "",
     floor, tick: tickOfF(last ? last.close : entry || 1),
   };
   if (!(entry > 0)) { row.st = "noentry"; row.note = "chưa ghi giá vào"; return row; }
@@ -125,8 +143,9 @@ export function vnSlRow(base: { id: string; symbol: string; account: string; dat
   let kind = row.be ? "đã BE" : "chưa BE";
   let toBE = false;
   if (!row.be && newSl > entry) {
-    const beSl = Math.max(ceilT(entry * (1 + BE_FEE), tickOfF(entry)), r3(entry + tickOfF(entry)));
-    newSl = beSl; toBE = true; kind = "về hoà vốn + phí";
+    // Mức 2 nến đã qua giá vào: dời về HOÀ VỐN THẬT (gồm phí mua + phí bán + thuế 0,1%), không phải đúng giá vào
+    const beSl = beLevel;
+    newSl = beSl; toBE = true; kind = `về hoà vốn gồm phí + thuế (giá vào ${f2(entry)})`;
     if (counted.length >= BARS_AFTER_BE) {
       const e3 = ext(BARS_AFTER_BE), j = lvl(e3);
       if (j > beSl) { newSl = j; extreme = e3; n = BARS_AFTER_BE; toBE = false; kind = "qua giá vào, tính như đã BE"; }
@@ -229,4 +248,55 @@ export async function vnSlRun(supabase: Sb, userId: string, nowMs: number, opts:
   const next: VnState = { at: Math.round(nowMs / 1000), day: opts.force ? state.day : day, rows, sent, nosl, err: errs.join("; ") || undefined };
   await supabase.from("app_data").upsert({ user_id: userId, key: VN_SL_KEY, value: next, updated_at: new Date().toISOString() }, { onConflict: "user_id,key" });
   return out;
+}
+
+// ───────────── Kiểm SL trên DNSE (lệnh điều kiện) ─────────────
+// DNSE Open API chặn IP nước ngoài nên máy chủ không tự hỏi được. Máy Mac (tắt VPN) chạy scripts/dnse-sl-check.mjs buổi
+// tối: đọc sổ lệnh điều kiện → gửi lên alert-relay ?vnsl=1&dnse=1 → so với SL hiện tại trong nhật ký, nhắn Telegram và
+// cất vào app_data vnSlDnse để trang SL hiện tại hiện ✅ / ⚠️ cạnh từng lệnh.
+export const VN_DNSE_KEY = "vnSlDnse";
+export type DnseCond = { acc?: string; symbol: string; stop: number; qty: number; status?: string; id?: string };
+export type DnseState = { at?: number; orders?: DnseCond[]; err?: string; vpn?: boolean };
+export type DnseMark = { st: "ok" | "diff" | "none" | "qty"; text: string; stop?: number };
+
+// Mỗi lệnh trong nhật ký tìm một lệnh điều kiện cùng mã có giá kích hoạt = SL hiện tại (lệch < nửa bước giá).
+// Hai lệnh cùng mã thì mỗi lệnh điều kiện chỉ ghép được một lần. Không có giá trùng → báo giá DNSE đang đặt.
+export function vnDnseMatch(rows: { id: string; symbol: string; sl: number; qtyLeft?: number; floor?: string }[], orders: DnseCond[]) {
+  const out: Record<string, DnseMark> = {};
+  const used = new Set<number>();
+  const list = orders.map((o, i) => ({ ...o, i, symbol: String(o.symbol || "").toUpperCase().trim() }));
+  const sorted = [...rows].sort((a, b) => (b.sl || 0) - (a.sl || 0));
+  // Lượt 1: giá khớp; lượt 2: lệnh còn lại so lệch
+  for (const r of sorted) {
+    if (!(r.sl > 0)) continue;
+    const half = tickOf(r.sl, r.floor) / 2;
+    const o = list.find((x) => !used.has(x.i) && x.symbol === r.symbol && Math.abs(x.stop - r.sl) < half);
+    if (!o) continue;
+    used.add(o.i);
+    const q = num(r.qtyLeft);
+    out[r.id] = q > 0 && o.qty > 0 && o.qty < q
+      ? { st: "qty", stop: o.stop, text: `DNSE ${f2(o.stop)} nhưng chỉ ${o.qty.toLocaleString("vi-VN")}/${q.toLocaleString("vi-VN")} CP` }
+      : { st: "ok", stop: o.stop, text: `DNSE ${f2(o.stop)} khớp` };
+  }
+  for (const r of sorted) {
+    if (out[r.id]) continue;
+    const o = list.find((x) => !used.has(x.i) && x.symbol === r.symbol);
+    if (o) { used.add(o.i); out[r.id] = { st: "diff", stop: o.stop, text: `DNSE đặt ${f2(o.stop)} ≠ nhật ký ${f2(r.sl)}` }; }
+    else out[r.id] = { st: "none", text: r.sl > 0 ? `DNSE chưa có lệnh điều kiện (nhật ký ${f2(r.sl)})` : "DNSE chưa có lệnh điều kiện" };
+  }
+  return out;
+}
+
+// Tin Telegram buổi tối: kết quả so DNSE + mức cần dời (nếu có) — một tin gộp
+export function vnDnseText(rows: VnRow[], marks: Record<string, DnseMark>, nowMs: number) {
+  const d = new Date(nowMs + 7 * 3600000);
+  const head = `🔎 KIỂM SL TRÊN DNSE · ${p2(d.getUTCDate())}/${p2(d.getUTCMonth() + 1)} ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`;
+  const icon = { ok: "✅", diff: "⚠️", none: "🚨", qty: "⚠️" } as const;
+  const lines = rows.map((r) => {
+    const m = marks[r.id];
+    const mv = r.st === "move" ? `\n   📐 luật mới ${f2(r.newSl)} → cần dời` : "";
+    return `${m ? icon[m.st] : "•"} ${r.symbol} · ${r.account}: ${m ? m.text : "—"}${mv}`;
+  });
+  const bad = Object.values(marks).filter((m) => m.st !== "ok").length;
+  return [head, ...lines, bad ? "→ Sửa lệnh điều kiện trên EntradeX hoặc sửa SL hiện tại trên web cho khớp" : "→ Mọi lệnh khớp với nhật ký"].join("\n");
 }

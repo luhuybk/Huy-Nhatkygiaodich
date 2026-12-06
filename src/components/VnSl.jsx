@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { safeGet, safeSet } from "../lib/helpers.js";
 import { vnTime } from "../../supabase/functions/_shared/alertRecheck.ts";
-import { fetchVnBars, fetchVnFloor, vnd, VN_POS_KEY, VN_SL_KEY, vnOpenTrades, vnPosOf, vnSlRow } from "../../supabase/functions/_shared/vnSl.ts";
+import { fetchVnBars, fetchVnFloor, vnd, VN_DNSE_KEY, VN_POS_KEY, VN_SL_KEY, vnDnseMatch, vnOpenTrades, vnPosOf, vnSlRow } from "../../supabase/functions/_shared/vnSl.ts";
 import { vnRiskOf } from "../lib/dnseInbox.js";
 
 // Cổ phiếu VN (DNSE) ở trang SL hiện tại: không có EA / API sàn, nên bạn ghi giá vào + SL hiện tại cho từng lệnh đang mở
@@ -39,13 +39,14 @@ export function VnSlSection({ trades, resources, now, capitalPlan, ledger, onPat
   const open = useMemo(() => vnOpenTrades(trades || [], (resources && resources.accounts) || []), [trades, resources]);
   const [pos, setPos] = useState(null);
   const [server, setServer] = useState(null);
+  const [dnse, setDnse] = useState(null); // kết quả máy Mac đọc lệnh điều kiện DNSE (scripts/dnse-sl-check.mjs)
   const [bars, setBars] = useState({});
   const [floors, setFloors] = useState({});
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
   useEffect(() => {
     let live = true;
-    Promise.all([safeGet(VN_POS_KEY, {}), safeGet(VN_SL_KEY, null)]).then(([p, s]) => { if (live) { setPos(p || {}); setServer(s); } });
+    Promise.all([safeGet(VN_POS_KEY, {}), safeGet(VN_SL_KEY, null), safeGet(VN_DNSE_KEY, null)]).then(([p, s, d]) => { if (live) { setPos(p || {}); setServer(s); setDnse(d); } });
     return () => { live = false; };
   }, []);
   const syms = useMemo(() => [...new Set(open.map((t) => String(t.symbol).toUpperCase().trim()))].sort(), [open]);
@@ -87,6 +88,9 @@ export function VnSlSection({ trades, resources, now, capitalPlan, ledger, onPat
     const sl0 = Number(raw.sl0) > 0 ? Number(raw.sl0) : Number(raw.sl) > 0 && !(raw.log || []).length ? Number(raw.sl) : 0;
     return { ...row, qty: p.qty, auto: p.auto, trade: t, sl0, log: raw.log || [], raw };
   }).sort((a, b) => a.symbol.localeCompare(b.symbol));
+  // So SL hiện tại với lệnh điều kiện đang đặt trên DNSE (lần kiểm gần nhất) — so lại ngay khi bạn sửa SL trên web
+  const dnseAt = dnse && dnse.at ? dnse.at * 1000 : 0;
+  const marks = dnseAt ? vnDnseMatch(rows, dnse.orders || []) : {};
   // SL ban đầu → rủi ro = (giá vào − SL ban đầu) × khối lượng, điền vào lệnh. Lệnh đã có rủi ro ghi tay thì để
   // nguyên; riskFromSl = SL ban đầu đã dùng để tính — sửa lại SL ban đầu (gõ nhầm) thì tính lại. Chưa dời lần nào
   // thì SL hiện tại đi theo SL ban đầu.
@@ -98,7 +102,7 @@ export function VnSlSection({ trades, resources, now, capitalPlan, ledger, onPat
     const t = r.trade;
     if (!onPatchTrade || !t || !(r.qty > 0)) return;
     if (String(t.riskAmount ?? "").trim() && !(Number(t.riskFromSl) > 0 && Number(t.riskFromSl) === Number(r.sl0))) return;
-    const k = vnRiskOf(t, r.entry, v, r.qty, ctx);
+    const k = vnRiskOf(t, r.entry, v, r.qty, ctx, r.fee);
     if (!k) return;
     onPatchTrade(t.id, { riskAmount: String(k.amount), riskPercent: k.pct === null ? t.riskPercent : String(Number(k.pct.toFixed(2))), riskFromSl: v });
   };
@@ -119,7 +123,7 @@ export function VnSlSection({ trades, resources, now, capitalPlan, ledger, onPat
           <b>{open.length} lệnh đang mở</b>
           <span className="easl-meta">khung D · luật EA · đệm 2 bước giá{nosl ? ` · 🚨 ${nosl} lệnh chưa ghi SL` : ""}{move ? ` · 📐 ${move} cần dời` : ""}</span>
           <span className="easl-next field-hint" title="Máy chủ tính lại và nhắn Telegram mỗi ngày giao dịch lúc 15:05 (sau giờ đóng cửa). Bảng dưới đây trang tự tính ngay khi bạn sửa giá vào / SL.">
-            bot nhắc 15:05 T2–T6{at ? ` · lần cuối ${vnTime(at, now)}` : ""}
+            bot nhắc 15:05 T2–T6{at ? ` · lần cuối ${vnTime(at, now)}` : ""}{dnseAt ? ` · DNSE kiểm ${vnTime(dnseAt, now)}` : ""}
           </span>
           <button type="button" className="row-btn" title="Lấy lại nến" onClick={() => load(true)} disabled={loading}><RefreshCw size={13} className={loading ? "spin" : ""} /></button>
         </div>
@@ -129,12 +133,13 @@ export function VnSlSection({ trades, resources, now, capitalPlan, ledger, onPat
             {rows.map((r) => {
               const warn = r.st === "move" || r.st === "nosl" || r.st === "noentry";
               // Rủi ro ban đầu: % giá = (giá vào − SL ban đầu) / giá vào; × khối lượng = tiền; ÷ vốn = % tài khoản
-              const rk = r.qty > 0 && r.sl0 > 0 ? vnRiskOf(r.trade, r.entry, r.sl0, r.qty, ctx) : null;
+              const rk = r.qty > 0 && r.sl0 > 0 ? vnRiskOf(r.trade, r.entry, r.sl0, r.qty, ctx, r.fee) : null;
               const pricePct = r.entry > 0 && r.sl0 > 0 && r.sl0 < r.entry ? ((r.entry - r.sl0) / r.entry) * 100 : null;
               const risk = [
-                r.qty > 0 ? `${r.qty.toLocaleString("vi-VN")} CP${r.auto ? " (giá vào từ sàn)" : ""}` : "",
+                r.qty > 0 ? `${r.qtyLeft > 0 && r.qtyLeft < r.qty ? `còn ${r.qtyLeft.toLocaleString("vi-VN")}/` : ""}${r.qty.toLocaleString("vi-VN")} CP${r.auto ? " (giá vào từ sàn)" : ""}` : "",
                 pricePct !== null ? `rủi ro ban đầu ${pctVN(pricePct, 1)}% giá` : "",
-                rk ? `${rk.amount.toLocaleString("vi-VN")}đ${rk.pct !== null ? ` = ${pctVN(rk.pct)}% TK` : ""}` : "",
+                rk ? `${rk.amount.toLocaleString("vi-VN")}đ${rk.pct !== null ? ` = ${pctVN(rk.pct)}% TK` : ""} (gồm phí + thuế)` : "",
+                r.beLevel > 0 ? `hoà vốn ${px(r.beLevel)}${r.be ? " ✓ SL đã qua" : ""}` : "",
                 r.log.length ? `dời ${r.log.length} lần` : "",
               ].filter(Boolean).join(" · ");
               const logTitle = r.log.map((x) => `${ddmm(x.d)}: ${px(x.from)} → ${px(x.to)}`).join("\n");
@@ -151,7 +156,8 @@ export function VnSlSection({ trades, resources, now, capitalPlan, ledger, onPat
                   <label className="vnsl-f"><small>Giá vào</small><PxInput value={r.entry} placeholder="13.450" onCommit={(v) => save(r.id, { entry: v })} /></label>
                   <label className="vnsl-f"><small>SL ban đầu</small><PxInput value={r.sl0} placeholder="12.800" onCommit={(v) => commitSl0(r, v)} /></label>
                   <label className="vnsl-f"><small>SL hiện tại</small><PxInput value={r.log.length ? r.sl : 0} placeholder={r.sl0 > 0 ? px(r.sl0) : "—"} onCommit={(v) => moveSl(r, v)} /></label>
-                  <span className="vnsl-what">{what}{risk ? <small className="vnsl-risk">{risk}</small> : null}
+                  <span className="vnsl-what">{what}{risk ? <small className="vnsl-risk" title={`Hoà vốn = giá vào × (1 + phí ${pctVN((r.fee || 0) * 100, 3)}%) ÷ (1 − phí − thuế bán 0,1%), làm tròn lên bước giá`}>{risk}</small> : null}
+                    {marks[r.id] ? <small className={`vnsl-dnse is-${marks[r.id].st}`} title={`Lệnh điều kiện trên DNSE, máy Mac kiểm lúc ${vnTime(dnseAt, now)}`}>{marks[r.id].st === "ok" ? "" : marks[r.id].st === "none" ? "🚨 " : "⚠️ "}{marks[r.id].text}</small> : null}
                     {r.log.length ? (
                       <small className="vnsl-log" title={logTitle}>
                         {r.log.slice(-3).map((x, i) => <span key={i}>{ddmm(x.d)} {px(x.from)}→{px(x.to)}</span>)}

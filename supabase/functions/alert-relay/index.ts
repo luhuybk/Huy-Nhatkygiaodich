@@ -61,7 +61,7 @@ import {
 } from "../_shared/newsCalendar.ts";
 import { flushSlBoards, slStatus } from "../_shared/slBoard.ts";
 import { EA_WATCH_KEY, eaTick, type EaWatchCfg } from "../_shared/eaWatch.ts";
-import { vnSlRun } from "../_shared/vnSl.ts";
+import { type DnseCond, VN_DNSE_KEY, vnDnseMatch, vnDnseText, vnSlRun } from "../_shared/vnSl.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -458,6 +458,31 @@ Deno.serve(async (req) => {
     const owner = await loadOwner(supabase);
     if (!owner) return json({ error: "no settings" }, 500);
     const dry = truthy(url.searchParams.get("dry"));
+    // Kết quả kiểm lệnh điều kiện DNSE từ máy Mac (scripts/dnse-sl-check.mjs): body { orders } hoặc { vpn, retry } / { err }
+    if (url.searchParams.get("dnse")) {
+      const body = await req.json().catch(() => ({})) as { orders?: DnseCond[]; vpn?: boolean; retry?: string; err?: string };
+      const now = Date.now();
+      const saveDnse = (value: unknown) => supabase.from("app_data").upsert({ user_id: owner.userId, key: VN_DNSE_KEY, value, updated_at: new Date().toISOString() }, { onConflict: "user_id,key" });
+      if (body.vpn || body.err) {
+        const text = body.vpn
+          ? `🔌 Máy Mac không vào được DNSE — có thể đang bật VPN.\n→ Tắt VPN; ${body.retry ? `Claude kiểm SL lại lúc ${body.retry}` : "hôm nay bỏ qua kiểm SL DNSE"}`
+          : `⚠️ Kiểm SL trên DNSE lỗi: ${String(body.err).slice(0, 300)}`;
+        const { data: old } = await supabase.from("app_data").select("value").eq("user_id", owner.userId).eq("key", VN_DNSE_KEY).maybeSingle();
+        if (!dry) { await relaySelf(text); await saveDnse({ ...(old?.value || {}), err: text, errAt: Math.round(now / 1000) }); }
+        return json({ ok: true, text });
+      }
+      const orders = (Array.isArray(body.orders) ? body.orders : []).filter((o) => o && o.symbol && Number(o.stop) > 0)
+        .map((o) => ({ acc: String(o.acc || ""), symbol: String(o.symbol).toUpperCase().trim(), stop: Number(o.stop), qty: Number(o.qty) || 0, status: String(o.status || ""), id: String(o.id || "") }));
+      const run = await vnSlRun(supabase, owner.userId, now, { force: true, dry: true }) as { table?: Parameters<typeof vnDnseText>[0] };
+      const rows = run.table || [];
+      const marks = vnDnseMatch(rows, orders);
+      const text = rows.length ? vnDnseText(rows, marks, now) : "";
+      if (!dry) {
+        if (text) await relaySelf(text);
+        await saveDnse({ at: Math.round(now / 1000), orders });
+      }
+      return json({ ok: true, rows: rows.length, orders: orders.length, marks, text });
+    }
     return json({ ok: true, ...(await vnSlRun(supabase, owner.userId, Date.now(), { force: true, dry, send: dry ? undefined : relaySelf })) });
   }
   if (url.searchParams.get("slstat")) {

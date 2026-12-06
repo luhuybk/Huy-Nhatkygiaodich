@@ -6,3 +6,5 @@ dist
 supabase/.temp/
 .env.deploy
 .alert-relay-key
+.dnse-key
+.dnse-sl-state.json
