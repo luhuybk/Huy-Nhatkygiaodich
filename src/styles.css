@@ -3193,3 +3193,10 @@ button.nt-check:hover { filter: brightness(1.25); }
 .vnsl-row.easl-row-warn .vnsl-what { color: #d97706; font-weight: 600; }
 @keyframes vnsl-spin { to { transform: rotate(360deg); } }
 .spin { animation: vnsl-spin 1s linear infinite; }
+
+/* Lưới an toàn khi một trang lỗi / không tải được (PageErrorBoundary) */
+.page-error { display: flex; gap: 12px; align-items: flex-start; margin: 24px 0; padding: 16px 18px; border-radius: 12px; border: 1px solid rgba(224, 97, 90, 0.45); background: rgba(224, 97, 90, 0.08); color: var(--text); }
+.page-error > svg { color: var(--loss); flex-shrink: 0; margin-top: 2px; }
+.page-error-text p { margin: 6px 0 0; color: var(--text-dim); font-size: 13px; }
+.page-error-msg { display: block; margin-top: 8px; padding: 6px 8px; border-radius: 6px; background: rgba(0, 0, 0, 0.25); font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+.page-error-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }

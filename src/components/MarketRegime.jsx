@@ -147,12 +147,14 @@ const FIT_TEXT = { in: "đúng khung", over: "vượt khung", under: "dưới kh
 function MacroPicker({ t, regime, kind, onSet }) {
   const def = MACRO_KINDS[kind];
   const m = t.macroCond && t.macroCond.regimeId === regime.id && t.macroCond.kind === kind ? t.macroCond : {};
-  const done = tradeMacro(t);
+  // Đếm thẳng từ ô đã tick — chưa chọn trạng thái Ghost thì tradeMacro chưa nhận, nhưng số món vẫn phải hiện đúng.
+  const full = def.items.every((x) => typeof m[x.id] === "boolean");
+  const n = def.items.filter((x) => m[x.id] === true).length;
   return (
     <div className="macro-picker">
       <div className="macro-picker-head">
         <span className="field-label">Vĩ mô {def.label}</span>
-        <span className="field-hint">EMA21 khung ngày, so 12 phiên trước · {done ? <b>{done.n}/2 xác nhận</b> : "tick cả 2 món"}</span>
+        <span className="field-hint">EMA21 khung ngày, so 12 phiên trước · {full ? <b>{n}/2 xác nhận</b> : "tick cả 2 món"}</span>
       </div>
       {def.items.map((x) => (
         <div key={x.id} className="macro-row">

@@ -3,6 +3,7 @@ import { supabase } from "./supabaseClient.js";
 import { openNavTab, useBackNav } from "./lib/useBackNav.js";
 import { AssetMatrixPage } from "./components/AssetMatrix.jsx";
 import { QuickJump } from "./components/QuickJump.jsx";
+import { PageErrorBoundary } from "./components/PageErrorBoundary.jsx";
 import { UpdateNotice } from "./components/UpdateNotice.jsx";
 import { discardActiveDraft } from "./lib/tradeDraft.js";
 import {
@@ -1017,6 +1018,7 @@ function AppShell({ onSignOut, userEmail }) {
           <div className="body">
             {loading ? null : <PageHelp view={view} />}
             {loading ? <p className="empty-note">Đang tải dữ liệu...</p> : (
+            <PageErrorBoundary resetKey={view}>
             <Suspense fallback={<LazyFallback />}>
               {view === "dashboard" ? <Dashboard trades={trades} resources={resources} ledger={ledger} account={activeAccount} onAccountChange={setActiveAccount} onViewTrade={startEdit} lessons={lessons} onGoToLessons={() => { writeLocalUi("journeyTab", "lessons"); goTo("lessons"); }}
                 tradingPlans={tradingPlans} onGoToPlans={() => { writeLocalUi("journeyTab", "plan"); goTo("lessons"); }}
@@ -1101,6 +1103,7 @@ function AppShell({ onSignOut, userEmail }) {
                 onImportAll={handleImportAll} onReset={handleResetAll} />
               }
             </Suspense>
+            </PageErrorBoundary>
             )}
           </div>
         </div>
@@ -1145,6 +1148,7 @@ function AppShell({ onSignOut, userEmail }) {
         </div>
       ) : null}
       {viewingTrade ? (
+        <PageErrorBoundary resetKey={viewingTrade.id} onClose={() => setViewingTrade(null)}>
         <Suspense fallback={null}>
           <TradeDetailModal
             trade={viewingTrade}
@@ -1159,6 +1163,7 @@ function AppShell({ onSignOut, userEmail }) {
             onUpdate={(t) => { handleUpdateTrades([t]); setViewingTrade(t); }}
           />
         </Suspense>
+        </PageErrorBoundary>
       ) : null}
       {quickOpen ? (
         <QuickJump navGroups={NAV_GROUPS} trades={trades} newTradeKey={NEW_TRADE_KEY} onClose={() => setQuickOpen(false)}
