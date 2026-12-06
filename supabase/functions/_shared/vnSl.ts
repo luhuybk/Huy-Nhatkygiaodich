@@ -255,8 +255,14 @@ export async function vnSlRun(supabase: Sb, userId: string, nowMs: number, opts:
 // tối: đọc sổ lệnh điều kiện → gửi lên alert-relay ?vnsl=1&dnse=1 → so với SL hiện tại trong nhật ký, nhắn Telegram và
 // cất vào app_data vnSlDnse để trang SL hiện tại hiện ✅ / ⚠️ cạnh từng lệnh.
 export const VN_DNSE_KEY = "vnSlDnse";
-export type DnseCond = { acc?: string; symbol: string; stop: number; qty: number; status?: string; id?: string };
-export type DnseState = { at?: number; orders?: DnseCond[]; err?: string; vpn?: boolean };
+export type DnseCond = { acc?: string; symbol: string; stop: number; qty: number; status?: string; id?: string; pkg?: number; pkgName?: string };
+// Vị thế DNSE theo GÓI VAY (tiền mặt / ký quỹ): CP mua gói nào thì lệnh bán (kể cả lệnh điều kiện) phải chọn đúng gói đó
+export type DnsePos = { acc?: string; symbol: string; pkg?: number; pkgName?: string; qty: number; tradeQty?: number; cost?: number; be?: number };
+export type DnsePending = { acc?: string; symbol: string; qty: number; pkg?: number; pkgName?: string; price?: number; cond?: boolean };
+export type DnseState = {
+  at?: number; orders?: DnseCond[]; positions?: DnsePos[]; pending?: DnsePending[]; confirmed?: boolean;
+  err?: string; errAt?: number; vpn?: boolean;
+};
 export type DnseMark = { st: "ok" | "diff" | "none" | "qty"; text: string; stop?: number };
 
 // Mỗi lệnh trong nhật ký tìm một lệnh điều kiện cùng mã có giá kích hoạt = SL hiện tại (lệch < nửa bước giá).
@@ -287,16 +293,58 @@ export function vnDnseMatch(rows: { id: string; symbol: string; sl: number; qtyL
   return out;
 }
 
-// Tin Telegram buổi tối: kết quả so DNSE + mức cần dời (nếu có) — một tin gộp
-export function vnDnseText(rows: VnRow[], marks: Record<string, DnseMark>, nowMs: number) {
-  const d = new Date(nowMs + 7 * 3600000);
-  const head = `🔎 KIỂM SL TRÊN DNSE · ${p2(d.getUTCDate())}/${p2(d.getUTCMonth() + 1)} ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`;
-  const icon = { ok: "✅", diff: "⚠️", none: "🚨", qty: "⚠️" } as const;
-  const lines = rows.map((r) => {
-    const m = marks[r.id];
-    const mv = r.st === "move" ? `\n   📐 luật mới ${f2(r.newSl)} → cần dời` : "";
-    return `${m ? icon[m.st] : "•"} ${r.symbol} · ${r.account}: ${m ? m.text : "—"}${mv}`;
-  });
-  const bad = Object.values(marks).filter((m) => m.st !== "ok").length;
-  return [head, ...lines, bad ? "→ Sửa lệnh điều kiện trên EntradeX hoặc sửa SL hiện tại trên web cho khớp" : "→ Mọi lệnh khớp với nhật ký"].join("\n");
+// Báo cáo kiểm DNSE theo MÃ: khối lượng nhật ký vs DNSE, gói vay, lệnh bán chờ / lệnh điều kiện sai gói hoặc thiếu
+// khối lượng (lỗi hay gặp: SL 500 trong khi giữ 1.000 CP; mua gói Tiền mặt mà lệnh bán chọn gói ký quỹ).
+// bySym[mã] = các dòng ⚠️ / ✅ để trang web hiện cạnh lệnh; text = tin Telegram.
+export function vnDnseReport(rows: VnRow[], d: DnseState, nowMs: number) {
+  const fmt = (n: number) => Math.round(n).toLocaleString("vi-VN");
+  const nm = (x: { pkg?: number; pkgName?: string }) => x.pkgName || (x.pkg ? `gói #${x.pkg}` : "gói ?");
+  const positions = d.positions || [], pending = d.pending || [], orders = d.orders || [];
+  const syms = [...new Set([...rows.map((r) => r.symbol), ...positions.map((p) => p.symbol)])].sort();
+  const marks = d.confirmed ? vnDnseMatch(rows, orders) : {};
+  const bySym: Record<string, { warn: boolean; text: string }[]> = {};
+  let bad = 0, needSl = false;
+  for (const sym of syms) {
+    const J = rows.filter((r) => r.symbol === sym), P = positions.filter((p) => p.symbol === sym);
+    const jq = J.reduce((a, r) => a + num(r.qtyLeft), 0), pq = P.reduce((a, p) => a + num(p.qty), 0);
+    const pkgs = new Set(P.map((p) => p.pkg).filter(Boolean));
+    const out: { warn: boolean; text: string }[] = [];
+    const add = (warn: boolean, text: string) => { out.push({ warn, text }); if (warn) bad++; };
+    if (P.length) {
+      const tq = P.reduce((a, p) => a + num(p.tradeQty ?? p.qty), 0);
+      add(false, `DNSE giữ ${P.map((p) => `${fmt(p.qty)} CP · ${nm(p)}`).join(" + ")}${tq < pq ? ` (bán được ${fmt(tq)}, phần còn lại chưa về T+2)` : ""}`);
+    }
+    if (J.length && !P.length && d.positions) add(true, "nhật ký còn mở nhưng DNSE không còn CP này — đã bán? đóng lệnh trong nhật ký");
+    if (P.length && !J.length) add(true, `DNSE có ${fmt(pq)} CP nhưng nhật ký không có lệnh mở`);
+    if (jq > 0 && pq > 0 && jq !== pq) add(true, `khối lượng lệch: nhật ký còn ${fmt(jq)}, DNSE ${fmt(pq)} CP`);
+    for (const o of pending.filter((x) => x.symbol === sym)) {
+      const kind = o.cond ? "lệnh điều kiện" : "lệnh bán chờ";
+      if (o.pkg && pkgs.size && !pkgs.has(o.pkg)) add(true, `${kind} ${fmt(o.qty)} CP chọn ${nm(o)} — nhưng CP nằm ở ${P.map(nm).join(" + ")} → sẽ không bán được`);
+    }
+    if (d.confirmed && P.length) {
+      const C = orders.filter((o) => o.symbol === sym);
+      const cq = C.reduce((a, o) => a + num(o.qty), 0);
+      if (!C.length) { add(true, `🚨 chưa có lệnh điều kiện (SL) cho ${fmt(pq)} CP`); needSl = true; }
+      else {
+        if (cq < pq) add(true, `SL chỉ đặt ${fmt(cq)}/${fmt(pq)} CP — thiếu ${fmt(pq - cq)} CP`);
+        for (const o of C) if (o.pkg && pkgs.size && !pkgs.has(o.pkg)) add(true, `SL chọn ${nm(o)} nhưng CP nằm ở ${P.map(nm).join(" + ")}`);
+      }
+    } else if (P.length) {
+      add(false, `khi đặt SL trên EntradeX: bán ĐỦ ${P.map((p) => `${fmt(p.qty)} CP chọn ${nm(p)}`).join(" và ")}`);
+      needSl = true;
+    }
+    for (const r of J) {
+      const m = marks[r.id];
+      if (m && m.st !== "qty") add(m.st !== "ok", m.text); // thiếu khối lượng đã báo ở dòng "SL chỉ đặt …"
+      if (r.st === "move") add(true, `📐 luật mới ${f2(r.newSl)} → cần dời (đang ${f2(r.sl)})`);
+    }
+    if (out.length) bySym[sym] = out;
+  }
+  const dd = new Date(nowMs + 7 * 3600000);
+  const head = `🔎 KIỂM CP VN TRÊN DNSE · ${p2(dd.getUTCDate())}/${p2(dd.getUTCMonth() + 1)} ${p2(dd.getUTCHours())}:${p2(dd.getUTCMinutes())}`;
+  const body = Object.entries(bySym).map(([sym, l]) => [`${l.some((x) => x.warn) ? "⚠️" : "✅"} ${sym}`, ...l.map((x) => `   ${x.warn ? "• " : "· "}${x.text}`)].join("\n"));
+  const foot = !d.confirmed && needSl
+    ? "⚪ Chưa đọc được lệnh điều kiện qua API — đặt SL trên EntradeX xong, nhắn Claude \"đã đặt SL DNSE\" để dò lại"
+    : bad ? "→ Sửa lệnh trên EntradeX hoặc nhật ký cho khớp" : "→ Mọi thứ khớp";
+  return { text: body.length ? [head, ...body, foot].join("\n") : "", bySym, bad };
 }

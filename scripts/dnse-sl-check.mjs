@@ -130,27 +130,55 @@ async function main() {
   }
 
   // Dò 06/12/2026: DNSE BỎ QUA orderCategory (giá trị bừa cũng trả y hệt) và lệnh trả về không có giá kích hoạt.
-  // Nên hỏi sổ lệnh hôm nay một lần, chỉ giữ lệnh có giá kích hoạt (stopPrice / triggerPrice / condition…). Chưa từng
-  // thấy lệnh nào như vậy = CHƯA XÁC NHẬN API đọc được lệnh điều kiện → không gửi so khớp (tránh báo 🚨 "chưa có lệnh
-  // điều kiện" sai), chỉ in ra. Lần đầu thấy được thì nhớ confirmed và từ đó so khớp thật.
-  const orders = [];
+  // Nên hỏi sổ lệnh hôm nay một lần, lệnh có giá kích hoạt (stopPrice / triggerPrice / condition…) = lệnh điều kiện.
+  // Chưa từng thấy lệnh như vậy = CHƯA XÁC NHẬN API đọc được lệnh điều kiện → máy chủ không so giá SL / không báo 🚨
+  // "chưa có SL", chỉ nhắc đặt đủ khối lượng + đúng gói. Lần đầu thấy được thì nhớ confirmed.
+  const fmt = (n) => Math.round(n).toLocaleString("vi-VN");
+  const pkgNames = { ...(state.pkgNames || {}) };
+  const nameOf = async (acc, symbol, id) => {
+    if (!id) return "";
+    if (!pkgNames[id]) {
+      const r = await dnseGet(`/accounts/${acc}/loan-packages`, { marketType: "STOCK", symbol });
+      for (const g of r.data?.loanPackages || []) pkgNames[g.id] = String(g.name || "").trim();
+    }
+    return pkgNames[id] || "";
+  };
+  const orders = [], positions = [], pending = [];
   for (const acc of accs) {
+    // Vị thế theo gói vay (tiền mặt / ký quỹ): khối lượng mở, bán được (đã về T+2), giá vốn, giá hoà vốn DNSE
+    const rp = await dnseGet(`/accounts/${acc}/positions`, { marketType: "STOCK" });
+    if (rp.status !== 200) throw new Error(`DNSE ${rp.status} khi đọc vị thế: ${rp.text.slice(0, 200)}`);
+    for (const p of rp.data?.positions || []) {
+      const qty = Number(p.openQuantity) || 0;
+      if (!(qty > 0) || /CLOSE/i.test(String(p.status || ""))) continue;
+      const symbol = String(p.symbol || "").toUpperCase();
+      positions.push({
+        acc, symbol, qty, tradeQty: Number(p.tradeQuantity ?? qty) || 0, cost: toK(p.costPrice), be: toK(p.breakEvenPrice),
+        pkg: Number(p.loanPackageId) || undefined, pkgName: await nameOf(acc, symbol, p.loanPackageId),
+      });
+    }
+    // Sổ lệnh hôm nay: lệnh điều kiện (nếu API trả) + lệnh BÁN còn chờ khớp — kiểm gói vay
     const r = await dnseGet(`/accounts/${acc}/orders`, { marketType: "STOCK", orderCategory: "CONDITIONAL" });
     if (r.status !== 200) throw new Error(`DNSE ${r.status} khi đọc sổ lệnh: ${r.text.slice(0, 200)}`);
-    orders.push(...listOf(r.data).map((o) => condOf(o, acc)));
+    for (const o of listOf(r.data)) {
+      const c = condOf(o, acc);
+      const pkg = Number(pick(o, "loanPackageId", "targetOrder.loanPackageId")) || undefined;
+      const pkgName = await nameOf(acc, c.symbol, pkg);
+      if (c.stop > 0) { orders.push({ ...c, pkg, pkgName }); continue; }
+      const left = Number(pick(o, "leaveQuantity")) ?? 0;
+      const sell = /^(NS|S|SELL)$/.test(c.side);
+      if (sell && left > 0 && !DEAD.test(c.status)) pending.push({ acc, symbol: c.symbol, qty: left, pkg, pkgName, price: toK(o.price), cond: false });
+    }
   }
-  const withStop = orders.filter((o) => o.stop > 0 && o.symbol);
-  const live = withStop.filter((o) => !DEAD.test(o.status) && !/^(NB|B|BUY)$/.test(o.side));
-  const confirmed = state.confirmed || withStop.length > 0;
-  live.forEach((o) => console.log(`  ${o.symbol} · cắt lỗ ${Math.round(o.stop * 1000).toLocaleString("vi-VN")} · ${o.qty.toLocaleString("vi-VN")} CP · ${o.status || "?"}`));
-  if (!confirmed) {
-    console.log(`Đọc được sổ lệnh DNSE (${orders.length} lệnh hôm nay) nhưng CHƯA thấy lệnh điều kiện nào có giá kích hoạt — chưa xác nhận API đọc được SL, không gửi so khớp. Tự kiểm SL trên EntradeX.`);
-    if (!DRY) saveState({ doneDay: today, at: Date.now() });
-    return;
-  }
-  const out = await relay({ orders: live });
-  console.log(out.text || "Không có lệnh CP VN đang mở trong nhật ký.");
-  if (!DRY) saveState({ confirmed: true, doneDay: today, at: Date.now() });
+  const live = orders.filter((o) => o.symbol && !DEAD.test(o.status) && !/^(NB|B|BUY)$/.test(o.side));
+  const confirmed = !!state.confirmed || orders.length > 0;
+  positions.forEach((p) => console.log(`  giữ ${p.symbol} ${fmt(p.qty)} CP (bán được ${fmt(p.tradeQty)}) · ${p.pkgName || `gói #${p.pkg}`} · giá vốn ${fmt(p.cost * 1000)} · hoà vốn DNSE ${fmt(p.be * 1000)}`));
+  live.forEach((o) => console.log(`  SL ${o.symbol} · kích hoạt ${fmt(o.stop * 1000)} · ${fmt(o.qty)} CP · ${o.pkgName || o.pkg || "?"} · ${o.status || "?"}`));
+  pending.forEach((o) => console.log(`  bán chờ ${o.symbol} ${fmt(o.qty)} CP · ${o.pkgName || o.pkg || "?"}`));
+  if (!confirmed) console.log("(chưa xác nhận API đọc được lệnh điều kiện — không so giá SL, chỉ kiểm khối lượng + gói vay)");
+  const out = await relay({ orders: live, positions, pending, confirmed });
+  console.log(out.text || "Không có CP nào đang giữ / đang mở trong nhật ký — không nhắn.");
+  if (!DRY) saveState({ confirmed, pkgNames, doneDay: today, at: Date.now() });
 }
 
 main().catch(async (e) => {

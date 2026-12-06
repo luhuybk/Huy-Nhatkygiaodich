@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { safeGet, safeSet } from "../lib/helpers.js";
 import { vnTime } from "../../supabase/functions/_shared/alertRecheck.ts";
-import { fetchVnBars, fetchVnFloor, vnd, VN_DNSE_KEY, VN_POS_KEY, VN_SL_KEY, vnDnseMatch, vnOpenTrades, vnPosOf, vnSlRow } from "../../supabase/functions/_shared/vnSl.ts";
+import { fetchVnBars, fetchVnFloor, vnd, VN_DNSE_KEY, VN_POS_KEY, VN_SL_KEY, vnDnseReport, vnOpenTrades, vnPosOf, vnSlRow } from "../../supabase/functions/_shared/vnSl.ts";
 import { vnRiskOf } from "../lib/dnseInbox.js";
 
 // Cổ phiếu VN (DNSE) ở trang SL hiện tại: không có EA / API sàn, nên bạn ghi giá vào + SL hiện tại cho từng lệnh đang mở
@@ -90,7 +90,10 @@ export function VnSlSection({ trades, resources, now, capitalPlan, ledger, onPat
   }).sort((a, b) => a.symbol.localeCompare(b.symbol));
   // So SL hiện tại với lệnh điều kiện đang đặt trên DNSE (lần kiểm gần nhất) — so lại ngay khi bạn sửa SL trên web
   const dnseAt = dnse && dnse.at ? dnse.at * 1000 : 0;
-  const marks = dnseAt ? vnDnseMatch(rows, dnse.orders || []) : {};
+  // Khối lượng / gói vay (tiền mặt – ký quỹ) / lệnh SL trên DNSE theo mã — chỉ hiện ở dòng đầu của mỗi mã
+  const dnseRep = dnseAt ? vnDnseReport(rows, dnse, now || Date.now()) : null;
+  const firstOf = new Set();
+  const extraSyms = dnseRep ? Object.keys(dnseRep.bySym).filter((s) => !rows.some((r) => r.symbol === s)) : [];
   // SL ban đầu → rủi ro = (giá vào − SL ban đầu) × khối lượng, điền vào lệnh. Lệnh đã có rủi ro ghi tay thì để
   // nguyên; riskFromSl = SL ban đầu đã dùng để tính — sửa lại SL ban đầu (gõ nhầm) thì tính lại. Chưa dời lần nào
   // thì SL hiện tại đi theo SL ban đầu.
@@ -157,7 +160,9 @@ export function VnSlSection({ trades, resources, now, capitalPlan, ledger, onPat
                   <label className="vnsl-f"><small>SL ban đầu</small><PxInput value={r.sl0} placeholder="12.800" onCommit={(v) => commitSl0(r, v)} /></label>
                   <label className="vnsl-f"><small>SL hiện tại</small><PxInput value={r.log.length ? r.sl : 0} placeholder={r.sl0 > 0 ? px(r.sl0) : "—"} onCommit={(v) => moveSl(r, v)} /></label>
                   <span className="vnsl-what">{what}{risk ? <small className="vnsl-risk" title={`Hoà vốn = giá vào × (1 + phí ${pctVN((r.fee || 0) * 100, 3)}%) ÷ (1 − phí − thuế bán 0,1%), làm tròn lên bước giá`}>{risk}</small> : null}
-                    {marks[r.id] ? <small className={`vnsl-dnse is-${marks[r.id].st}`} title={`Lệnh điều kiện trên DNSE, máy Mac kiểm lúc ${vnTime(dnseAt, now)}`}>{marks[r.id].st === "ok" ? "" : marks[r.id].st === "none" ? "🚨 " : "⚠️ "}{marks[r.id].text}</small> : null}
+                    {dnseRep && dnseRep.bySym[r.symbol] && !firstOf.has(r.symbol) && firstOf.add(r.symbol) ? dnseRep.bySym[r.symbol].map((x, i) => (
+                      <small key={i} className={`vnsl-dnse ${x.warn ? "is-diff" : "is-ok"}`} title={`Máy Mac đọc DNSE lúc ${vnTime(dnseAt, now)}`}>{x.warn ? "⚠️ " : ""}{x.text}</small>
+                    )) : null}
                     {r.log.length ? (
                       <small className="vnsl-log" title={logTitle}>
                         {r.log.slice(-3).map((x, i) => <span key={i}>{ddmm(x.d)} {px(x.from)}→{px(x.to)}</span>)}
@@ -174,6 +179,10 @@ export function VnSlSection({ trades, resources, now, capitalPlan, ledger, onPat
             })}
           </div>
         )}
+        {extraSyms.length ? (
+          <div className="vnsl-extra">{extraSyms.map((s) => dnseRep.bySym[s].map((x, i) => <small key={s + i} className={`vnsl-dnse ${x.warn ? "is-diff" : "is-ok"}`}>{x.warn ? "⚠️ " : ""}{s}: {x.text}</small>))}</div>
+        ) : null}
+        {dnse && dnse.err ? <p className="field-hint" style={{ margin: "4px 0 0" }}>{dnse.err}</p> : null}
         <p className="field-hint" style={{ margin: "6px 0 0" }}>Giá theo đồng như TradingView — dán thẳng 22200 hoặc 22.200 (gõ 22,2 cũng hiểu là 22.200đ). Lệnh lấy từ nhật ký: tài khoản tiền VND, chưa có ngày thoát.</p>
       </div>
     </section>
