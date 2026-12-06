@@ -974,15 +974,51 @@ function VaultBox({ market, st, today, onSave }) {
   );
 }
 
-function LadderBox({ market, st, today, onOpenRoadmap, onSave }) {
-  const [open, setOpen] = useState("");
+// Lịch sử bậc: lên / hạ bậc + nạp / rút (xoá được dòng nạp / rút)
+function LadderHistory({ market, st, onSave }) {
+  const lad = market.ladder;
+  if (!st.history.length) return <p className="field-hint" style={{ margin: 0 }}>Chưa lên / hạ bậc lần nào kể từ {ddmm(lad.from)}.</p>;
+  return (
+    <div className="cap-ladder-hist">
+      {[...st.history].reverse().map((h, i) => (
+        <div key={i} className={`cap-ladder-hrow is-${h.kind}`}>
+          <span className="cap-ladder-hdate mono">{ddmm(h.date)}/{h.date.slice(2, 4)}</span>
+          <span className="cap-ladder-hmain">
+            <span className="cap-ladder-hkind">{h.kind === "deposit" ? `${LADDER_KIND[h.amount < 0 ? "withdraw" : "deposit"]} ${fmtUsd(Math.abs(h.amount))}` : LADDER_KIND[h.kind]}</span>
+            {h.kind === "deposit" ? null : <span className="mono">{fmtUsd(h.from)} → {fmtUsd(h.to)}</span>}
+          </span>
+          <span className="cap-ladder-heq mono field-hint">vốn {fmtUsd(h.equity)}</span>
+          {h.kind === "deposit" && h.depositId ? (
+            <span className="cap-ladder-hdel">
+              <ConfirmButton onConfirm={() => onSave({ ...market, ladder: { ...lad, deposits: (lad.deposits || []).filter((d) => d.id !== h.depositId) } })} />
+            </span>
+          ) : null}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Ô "Vốn trên sàn": số tiền nên để trên sàn ở bậc hiện tại = keepR × 1R chuẩn của bậc.
+function KeepCard({ st }) {
+  if (!(st.keepR > 0)) return null;
+  const sub = st.toVault > 0 ? `đang ${fmtUsd(st.onBroker)} → rút ${fmtUsd(st.toVault)}`
+    : st.nextToVault > 0 ? `lên bậc: ${fmtUsd(st.nextKeep)} (rút ≈ ${fmtUsd(st.nextToVault)})`
+      : `đang có ${fmtUsd(st.onBroker)}`;
+  return (
+    <div className={`cap-keep ${st.toVault > 0 ? "is-out" : ""}`} title={`${r1(st.keepR)}R × 1R chuẩn ${fmtUsd(st.unitR)} của bậc ${fmtUsd(st.base)}. Phần còn lại để ở két.`}>
+      <span>Vốn trên sàn ({r1(st.keepR)}R)</span><b className="mono">{fmtUsd(st.keep)}</b><small>{sub}</small>
+    </div>
+  );
+}
+
+function LadderBox({ market, st, today, onOpenRoadmap, onOpenMoney }) {
   const road = roadmapCalc(market, st, today);
   const lad = market.ladder;
   const pct = st.stdPct || 1;
   const milestone = road.rp.mode === "milestone";
   const lo = st.downAt ?? st.floor;
   const pos = st.next > lo ? Math.max(0, Math.min(100, ((st.equity - lo) / (st.next - lo)) * 100)) : 100;
-  const toggle = (k) => setOpen((v) => (v === k ? "" : k));
   return (
     <div className={`cap-ladder ${st.pendingUp ? "is-up" : ""}`}>
       <div className="cap-ladder-head">
@@ -990,21 +1026,17 @@ function LadderBox({ market, st, today, onOpenRoadmap, onSave }) {
         <span className="cap-ladder-lv">bậc {st.level}</span>
         <span className="field-hint" style={{ margin: 0 }}>+{lad.stepPct}% mỗi bậc</span>
       </div>
-      <div className="cap-ladder-kpis">
+      <div className={`cap-ladder-kpis ${st.keepR > 0 ? "is-4" : ""}`}>
         <div><span>Vốn tính rủi ro</span><b className="mono">{fmtUsd(st.base)}</b><small>{fmtPctVN(pct)} = {fmtUsd((st.base * pct) / 100)}</small></div>
         <div><span>Vốn hiện tại</span><b className="mono">{fmtUsd(st.equity)}</b><small>{st.tradeCount} lệnh từ {ddmm(lad.from)}</small></div>
         <div><span>Mốc kế tiếp</span><b className="mono">{fmtUsd(st.next)}</b><small>{st.pendingUp ? "đã đủ" : st.toNext !== null ? `còn +${pctText(st.toNext)}` : ""}</small></div>
+        <KeepCard st={st} />
       </div>
       <div className="cap-ladder-track" title={`${fmtUsd(lo)} → ${fmtUsd(st.next)}`}>
         <span className="cap-ladder-fill" style={{ width: `${pos}%` }} />
       </div>
-      {st.keepR > 0 ? (
-        <p className={`cap-vault-line ${st.toVault > 0 ? "is-out" : ""}`}>
-          🏦 Trên sàn <b className="mono">{fmtUsd(st.onBroker)}</b> <small>≈ {r1(st.unitR > 0 ? st.onBroker / st.unitR : 0)}R</small>
-          {" · "}Két <b className="mono">{fmtUsd(st.vault)}</b>
-          {" · "}giữ {r1(st.keepR)}R = <span className="mono">{fmtUsd(st.keep)}</span>
-          {st.toVault > 0 ? <> → <b>vừa lên bậc: rút về két {fmtUsd(st.toVault)}</b></> : st.nextToVault > 0 ? <> · lên bậc tuần sau thì rút ≈ {fmtUsd(st.nextToVault)}</> : null}
-        </p>
+      {st.toVault > 0 ? (
+        <p className="cap-vault-line is-out">🏦 Vừa lên bậc {ddmm(st.upAt)}: để trên sàn {fmtUsd(st.keep)}, rút về két <b>{fmtUsd(st.toVault)}</b> — rút xong ghi ở tab <button type="button" className="link-btn" onClick={onOpenMoney}>Nạp rút · Két</button></p>
       ) : null}
       {st.pendingUp ? (
         <p className="cap-ladder-note is-up">▲ Lãi đã vượt mốc — từ thứ 2 tuần sau rủi ro {fmtPctVN(pct)} = {fmtUsd((st.next * pct) / 100)} (lãi từ lệnh chốt theo vốn cuối tuần; tiền nạp thì lên bậc ngay).</p>
@@ -1025,34 +1057,62 @@ function LadderBox({ market, st, today, onOpenRoadmap, onSave }) {
       </p>
       )}
       <div className="cap-ladder-tabs">
-        <button type="button" className="btn btn-ghost" onClick={onOpenRoadmap}>Xem lộ trình →</button>
-        <button type="button" className={`btn btn-ghost ${open === "dep" ? "is-on" : ""}`} onClick={() => toggle("dep")}>Nạp / rút</button>
-        <button type="button" className={`btn btn-ghost ${open === "hist" ? "is-on" : ""}`} onClick={() => toggle("hist")}>Lịch sử bậc ({st.history.length})</button>
-        <button type="button" className={`btn btn-ghost ${open === "vault" ? "is-on" : ""}`} onClick={() => toggle("vault")}>🏦 Két{st.keepR > 0 ? ` (${fmtUsd(st.vault)})` : ""}</button>
+        <button type="button" className="btn btn-ghost" onClick={onOpenRoadmap}>Lộ trình →</button>
+        <button type="button" className="btn btn-ghost" onClick={onOpenMoney}>Nạp rút · Két · Lịch sử ({st.history.length}) →</button>
       </div>
-      {open === "vault" ? <VaultBox market={market} st={st} today={today} onSave={onSave} /> : null}
-      {open === "dep" ? <QuickDeposit market={market} today={today} onSave={onSave} onDone={() => setOpen("hist")} /> : null}
-      {open === "hist" ? (
-        st.history.length ? (
-          <div className="cap-ladder-hist">
-            {[...st.history].reverse().map((h, i) => (
-              <div key={i} className={`cap-ladder-hrow is-${h.kind}`}>
-                <span className="cap-ladder-hdate mono">{ddmm(h.date)}/{h.date.slice(2, 4)}</span>
-                <span className="cap-ladder-hmain">
-                  <span className="cap-ladder-hkind">{h.kind === "deposit" ? `${LADDER_KIND[h.amount < 0 ? "withdraw" : "deposit"]} ${fmtUsd(Math.abs(h.amount))}` : LADDER_KIND[h.kind]}</span>
-                  {h.kind === "deposit" ? null : <span className="mono">{fmtUsd(h.from)} → {fmtUsd(h.to)}</span>}
-                </span>
-                <span className="cap-ladder-heq mono field-hint">vốn {fmtUsd(h.equity)}</span>
-                {h.kind === "deposit" && h.depositId ? (
-                  <span className="cap-ladder-hdel">
-                    <ConfirmButton onConfirm={() => onSave({ ...market, ladder: { ...lad, deposits: (lad.deposits || []).filter((d) => d.id !== h.depositId) } })} />
-                  </span>
-                ) : null}
-              </div>
-            ))}
-          </div>
-        ) : <p className="field-hint" style={{ margin: "6px 0 0" }}>Chưa lên / hạ bậc lần nào kể từ {ddmm(lad.from)}.</p>
+    </div>
+  );
+}
+
+// Tab "Nạp rút · Két": nạp / rút khỏi mảng, két (tiền để ngoài sàn) và lịch sử bậc của từng mảng bật bậc vốn.
+function MoneyTab({ plan, ladders, accounts, today, focusId, setFocusId, onSave }) {
+  const list = plan.markets.filter((m) => ladders[m.id]);
+  if (!list.length) {
+    return (
+      <div className="cap-road cap-road-empty">
+        <Wallet size={18} />
+        <p>Chưa có mảng nào bật <b>Bậc vốn tự tăng</b>. Ở tab Phân bổ, bấm ✏️ Sửa một mảng → tick "Bậc vốn tự tăng" — nạp rút, két và lịch sử bậc hiện ở đây.</p>
+      </div>
+    );
+  }
+  const cur = list.find((m) => m.id === focusId) || list[0];
+  const st = ladders[cur.id];
+  const pct = st.stdPct || 1;
+  return (
+    <div>
+      {list.length > 1 ? (
+        <div className="cap-road-pick">
+          {list.map((m) => (
+            <button key={m.id} type="button" className={`cap-road-pick-btn ${m.id === cur.id ? "is-on" : ""}`} style={marketColorStyle(m, accounts)} onClick={() => setFocusId(m.id)}>
+              {m.name}<small>{fmtUsd(ladders[m.id].equity)}</small>
+            </button>
+          ))}
+        </div>
       ) : null}
+      <div className="cap-road-title">
+        <b>{cur.name}</b>
+        <span className="field-hint" style={{ margin: 0 }}>bậc {st.level} · vốn tính rủi ro {fmtUsd(st.base)} · {fmtPctVN(pct)} = {fmtUsd(st.unitR)}/lệnh · mốc kế {fmtUsd(st.next)}</span>
+      </div>
+      <div className="cap-money-kpis">
+        <div><span>Vốn hiện tại</span><b className="mono">{fmtUsd(st.equity)}</b><small>sàn + két</small></div>
+        {st.keepR > 0 ? <div><span>Trên sàn</span><b className="mono">{fmtUsd(st.onBroker)}</b><small>≈ {r1(st.unitR > 0 ? st.onBroker / st.unitR : 0)}R</small></div> : null}
+        {st.keepR > 0 ? <div><span>Két</span><b className="mono">{fmtUsd(st.vault)}</b><small>{st.vaultList.length} lần ghi</small></div> : null}
+        <KeepCard st={st} />
+      </div>
+      <div className="cap-money-grid">
+        <section className="cap-money-box cap-money-vault">
+          <h4>🏦 Két <small>giữ N R trên sàn, phần dư để ngoài</small></h4>
+          <VaultBox key={cur.id} market={cur} st={st} today={today} onSave={onSave} />
+        </section>
+        <section className="cap-money-box cap-money-dep">
+          <h4>＋ Nạp / − Rút <small>tiền thật vào / ra khỏi mảng — đổi vốn và bậc</small></h4>
+          <QuickDeposit key={cur.id} market={cur} today={today} onSave={onSave} onDone={() => {}} />
+        </section>
+        <section className="cap-money-box cap-money-hist">
+          <h4>Lịch sử bậc <small>{st.history.length} dòng từ {ddmm(cur.ladder.from)}</small></h4>
+          <LadderHistory market={cur} st={st} onSave={onSave} />
+        </section>
+      </div>
     </div>
   );
 }
@@ -1102,7 +1162,7 @@ function MarketCard({ plan, market, dd, ladder, weeks, accounts, onPick, onSave,
           onSplit={(groups, side) => { setSplitting(false); onSplit(groups, side); }} />
       ) : null}
 
-      {ladder ? <LadderBox market={market} st={ladder} today={weeks.today} onSave={onSave} onOpenRoadmap={() => weeks.openRoadmap(market.id)} /> : null}
+      {ladder ? <LadderBox market={market} st={ladder} today={weeks.today} onOpenRoadmap={() => weeks.openRoadmap(market.id)} onOpenMoney={() => weeks.openMoney(market.id)} /> : null}
 
       <table className="cap-tiers">
         <thead><tr><th>Rủi ro</th><th>Tiền / lệnh</th><th>Quy ra vốn tổng</th></tr></thead>
@@ -1325,13 +1385,14 @@ function PickReminderCard({ settings, onChange }) {
 
 export function CapitalPlanPage({ plan, onChange, trades, resources, slReminderSettings, onSlReminderSettingsChange }) {
   const [newId, setNewId] = useState(null);
-  const [tab, setTab] = useStickyTab("capitalPlanTab", "plan", ["plan", "road"]);
+  const [tab, setTab] = useStickyTab("capitalPlanTab", "plan", ["plan", "road", "money"]);
   const [roadId, setRoadId] = useState("");
   const today = todayStr();
   const accounts = resources.accounts || [];
   const weeks = {
     now: thisWeekKey(today), next: nextWeekKey(today), nudge: isWeekend(today), today,
     openRoadmap: (id) => { setRoadId(id); setTab("road"); window.scrollTo({ top: 0, behavior: "smooth" }); },
+    openMoney: (id) => { setRoadId(id); setTab("money"); window.scrollTo({ top: 0, behavior: "smooth" }); },
   };
   const scale = capitalScale(plan);
   const dds = useMemo(() => Object.fromEntries(plan.markets.map((m) => [m.id, marketDrawdown(plan, m, trades, resources)])), [plan, trades, resources]);
@@ -1385,8 +1446,19 @@ export function CapitalPlanPage({ plan, onChange, trades, resources, slReminderS
       <button type="button" className={`subtab ${tab === "road" ? "subtab-active" : ""}`} onClick={() => setTab("road")}>
         <TrendingUp size={13} style={{ marginRight: 5, verticalAlign: -2 }} />Lộ trình{roadCount ? ` (${roadCount})` : ""}
       </button>
+      <button type="button" className={`subtab ${tab === "money" ? "subtab-active" : ""}`} onClick={() => setTab("money")}>
+        <Wallet size={13} style={{ marginRight: 5, verticalAlign: -2 }} />Nạp rút · Két
+      </button>
     </div>
   );
+  if (tab === "money") {
+    return (
+      <div>
+        {tabs}
+        <MoneyTab plan={plan} ladders={ladders} accounts={accounts} today={today} focusId={roadId} setFocusId={setRoadId} onSave={saveMarket} />
+      </div>
+    );
+  }
   if (tab === "road") {
     return (
       <div>

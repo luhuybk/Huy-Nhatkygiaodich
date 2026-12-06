@@ -104,6 +104,9 @@ export function applyLegs(trade, pos, since, stamp) {
   const add = out.partials.slice(known);
   if (add.length) next.partialExits = [...has, ...add.map((p) => ({ ...emptyPartialExit(), ...p }))];
   if (out.close) Object.assign(next, out.close);
+  // Phí + thuế các lần bán đã ghi (email có, API không có → costs = 0 thì để trống). Ô Phí bạn tự ghi thì để nguyên;
+  // ô do app điền (feesFromDnse) thì cập nhật theo mỗi lần bán.
+  if (out.fees !== null && Number(out.fees) !== 0 && (!filled(trade.fees) || trade.feesFromDnse)) { next.fees = out.fees; next.feesFromDnse = true; }
   return { trade: next, partial: add.length > 0, closed: !!out.close };
 }
 
