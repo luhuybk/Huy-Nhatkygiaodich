@@ -333,7 +333,7 @@ if (noslLines.length) {
   if (DRY) console.log(text);
   else {
     const res = await fetch(fnUrl("alert-relay"), {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, repeat: !TEST, from: "bot" }),
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, repeat: !TEST, from: "bot", chan: "sl" }),
     }).catch((e) => ({ ok: false, status: 0, text: async () => e.message }));
     const body = await res.text().catch(() => "");
     const ok = res.ok && !/"muted":\s*true/.test(body);
@@ -350,7 +350,7 @@ if (lines.length && NO_TG) {
   if (DRY) console.log(text);
   else {
     const res = await fetch(fnUrl("alert-relay"), {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, repeat: !TEST, from: "bot" }),
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, repeat: !TEST, from: "bot", chan: "sl" }),
     });
     const body = await res.text().catch(() => "");
     const muted = res.ok && /"muted":\s*true/.test(body);
@@ -364,7 +364,7 @@ if (late.length) {
   if (DRY) console.log(text);
   else {
     const res = await fetch(fnUrl("alert-relay"), {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, repeat: !TEST, from: "bot" }),
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, repeat: !TEST, from: "bot", chan: "sl" }),
     }).catch((e) => ({ ok: false, status: 0, text: async () => e.message }));
     const body = await res.text().catch(() => "");
     const ok = res.ok && !/"muted":\s*true/.test(body);

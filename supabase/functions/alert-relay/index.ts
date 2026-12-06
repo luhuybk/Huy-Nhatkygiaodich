@@ -61,6 +61,7 @@ import {
 } from "../_shared/newsCalendar.ts";
 import { flushSlBoards, slStatus } from "../_shared/slBoard.ts";
 import { EA_WATCH_KEY, eaTick, type EaWatchCfg } from "../_shared/eaWatch.ts";
+import { fillChat } from "../_shared/mt5Fill.ts";
 import { type DnseCond, type DnsePending, type DnsePos, VN_DNSE_KEY, vnDnseReport, vnSlRun } from "../_shared/vnSl.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
@@ -170,10 +171,11 @@ async function writeRepeats(supabase: ReturnType<typeof createClient>, userId: s
 // Gửi lại các tin chưa bấm "Đã thấy" đã tới hạn. Mỗi lần là một tin mới (có chuông), tin trước
 // bỏ nút để chỉ còn một nút bấm ở tin mới nhất.
 // Gửi tin qua chính alert-relay (POST có khoá, nhắc lại + nút ✅) — dùng cho lượt tự chạy trong tick
-// repeat = nhắc lại tới khi bấm "✅ Đã thấy" — chỉ cho tin cần làm gì đó (tin báo "mọi thứ khớp" thì không)
+// repeat = nhắc lại tới khi bấm "✅ Đã thấy" — chỉ cho tin cần làm gì đó (tin báo "mọi thứ khớp" thì không).
+// Mọi tin relaySelf hiện là nhắc SL (cổ phiếu VN, kiểm DNSE) → chan "sl" (chủ đề Dời Stoploss).
 async function relaySelf(text: string, repeat = true) {
   const res = await fetch(`${SUPABASE_URL}/functions/v1/alert-relay?key=${encodeURIComponent(RELAY_KEY)}`, {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, repeat, from: "bot" }),
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, repeat, from: "bot", chan: "sl" }),
   });
   if (!res.ok) throw new Error(`relay ${res.status} ${(await res.text()).slice(0, 200)}`);
 }
@@ -553,8 +555,13 @@ Deno.serve(async (req) => {
     ? newsHits(alertSymbol(text), await loadNews(supabase, owner.userId).catch(() => []), nowMs, owner.settings.newsGuard)
     : [];
   const head = [newsLine(newsHit, nowMs), hotLine].filter(Boolean).join("\n");
-  const payload: Record<string, unknown> = { chat_id: owner.chatId, text: head ? `${head}\n${text}` : text };
-  const topic = Number(pick("topic")) || ALERT_TOPIC;
+  // chan=sl: tin nhắc SL (dời SL, chưa dời, lệnh không có SL, kiểm CP VN trên DNSE) → chủ đề "Dời Stoploss | Vào Lệnh"
+  // của nhóm vào lệnh (_shared/mt5Fill.ts fillChat: MT5_FILL_CHAT_ID / MT5_FILL_TOPIC) — tách khỏi chủ đề cảnh báo
+  // TradingView. Tắt (về như cũ): supabase secrets set SL_CHAN=off
+  const slChan = String(pick("chan")).toLowerCase() === "sl" && (Deno.env.get("SL_CHAN") || "").toLowerCase() !== "off";
+  const sl = slChan ? fillChat() : null;
+  const payload: Record<string, unknown> = { chat_id: sl ? sl.chatId : owner.chatId, text: head ? `${head}\n${text}` : text };
+  const topic = sl ? sl.topic : Number(pick("topic")) || ALERT_TOPIC;
   if (topic && !Number.isNaN(topic)) payload.message_thread_id = topic;
   if (truthy(pick("silent")) && !hotLine) payload.disable_notification = true;
 
@@ -575,6 +582,7 @@ Deno.serve(async (req) => {
     const record: Repeat = {
       id, text, every, times, sent: 1, tf, rev: 0,
       topic: topic && !Number.isNaN(topic) ? topic : undefined,
+      ...(sl ? { chat: sl.chatId } : {}),
       nextAt: new Date(Date.now() + every * 60 * 1000).toISOString(),
       createdAt: new Date().toISOString(),
       messageIds: sent ? [sent] : [],
