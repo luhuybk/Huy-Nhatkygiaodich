@@ -170,9 +170,10 @@ async function writeRepeats(supabase: ReturnType<typeof createClient>, userId: s
 // Gửi lại các tin chưa bấm "Đã thấy" đã tới hạn. Mỗi lần là một tin mới (có chuông), tin trước
 // bỏ nút để chỉ còn một nút bấm ở tin mới nhất.
 // Gửi tin qua chính alert-relay (POST có khoá, nhắc lại + nút ✅) — dùng cho lượt tự chạy trong tick
-async function relaySelf(text: string) {
+// repeat = nhắc lại tới khi bấm "✅ Đã thấy" — chỉ cho tin cần làm gì đó (tin báo "mọi thứ khớp" thì không)
+async function relaySelf(text: string, repeat = true) {
   const res = await fetch(`${SUPABASE_URL}/functions/v1/alert-relay?key=${encodeURIComponent(RELAY_KEY)}`, {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, repeat: true, from: "bot" }),
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, repeat, from: "bot" }),
   });
   if (!res.ok) throw new Error(`relay ${res.status} ${(await res.text()).slice(0, 200)}`);
 }
@@ -489,7 +490,7 @@ Deno.serve(async (req) => {
       const text = rep.text;
       const marks = rep.bySym;
       if (!dry) {
-        if (text) await relaySelf(text);
+        if (text) await relaySelf(text, rep.bad > 0);
         await saveDnse(state);
       }
       return json({ ok: true, rows: rows.length, positions: positions.length, orders: orders.length, marks, text });

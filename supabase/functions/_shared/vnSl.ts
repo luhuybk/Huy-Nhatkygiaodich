@@ -9,8 +9,8 @@
 // chính alert-relay (có nút ✅ Đã thấy + nhắc lại).
 //
 // Luật = luật EA khung D1 (như scripts/thinktrader-sl.mjs): bỏ 1 nến đóng đầu sau ngày mua; đếm nến kiểu Inside Bar
-// Tracker V10; chưa BE = đáy thấp nhất 2 nến được tính, đã BE (SL ≥ giá vào) = 3 nến; mức 2 nến vượt giá vào thì lấy
-// mức 3 nến nếu tốt hơn hoà vốn + phí, không thì về hoà vốn + phí. Đệm = 2 bước giá (cổ phiếu không có spread như CFD);
+// Tracker V10; chưa BE = đáy thấp nhất 2 nến được tính, đã BE (SL ≥ hoà vốn gồm phí + thuế) = 3 nến; mức 2 nến vượt giá
+// vào thì lấy mức 3 nến nếu tốt hơn hoà vốn, không thì về hoà vốn (beOf). Đệm = 2 bước giá (cổ phiếu không có spread như CFD);
 // bước giá theo sàn niêm yết (api-finfo.vndirect.com.vn): HOSE <10 → 0,01 · 10–<50 → 0,05 · ≥50 → 0,1; HNX/UPCoM 0,1.
 // Không bao giờ nới SL. Chỉ lệnh Mua (cổ phiếu cơ sở không bán khống).
 // Lệnh chưa ghi SL → dòng 🚨 trong cùng tin (mỗi ngày nhắc lại tới khi ghi).
@@ -105,10 +105,12 @@ export function vnPosOf(t: Record<string, unknown>, saved: VnPos | undefined): V
   const de = num(t.dnseEntry);
   const auto = !(num(p.entry) > 0) && de > 0;
   if (auto) p.entry = Math.round(de) / 1000;
-  // Tỉ lệ phí của lệnh mua (ô Phí do email DNSE điền, chưa bán phần nào) — lệ phí gói mỗi người có thể khác nhau
-  const q = num(t.dnseQty), fees = num(t.fees);
+  // Tỉ lệ phí lúc mua (dnseFeeRate = phí ÷ giá trị khớp, app ghi khi tạo lệnh từ email DNSE) — khác nhau theo gói vay:
+  // GD Tiền mặt ≈ 0,027% (chỉ phí sở), RocketX ≈ 0,072% (+0,045% phí môi giới). Lệnh cũ / ghi tay: 0,027%.
+  // (Ô Phí của lệnh là số ÂM gom cả phí bán + thuế sau mỗi lần bán — không dùng để suy ra tỉ lệ.)
+  const q = num(t.dnseQty);
   const sold = Array.isArray(t.partialExits) && (t.partialExits as unknown[]).length > 0;
-  const rate = de > 0 && q > 0 && fees > 0 && !sold ? fees / (de * q) : 0;
+  const rate = num(t.dnseFeeRate);
   p.fee = rate > 0 && rate < 0.005 ? rate : DEFAULT_FEE;
   // Khối lượng còn giữ = khối lượng mua − các lần chốt bớt (percent tính trên khối lượng mua)
   const soldPct = sold ? (t.partialExits as { percent?: unknown }[]).reduce((a, x) => a + num(x?.percent), 0) : 0;

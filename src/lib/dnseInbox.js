@@ -149,7 +149,7 @@ export function applyDnseInbox(inbox, seen, trades, resources) {
             dayGap(t.entryDate, pos.entryDate) <= MATCH_DAYS)
           .sort((a, b) => dayGap(a.entryDate, pos.entryDate) - dayGap(b.entryDate, pos.entryDate))[0];
         if (twin) {
-          trade = { ...twin, dnsePos: key, ...(twin.dnseEntry ? {} : { dnseEntry: pos.entryPrice, dnseQty: pos.lotQty }) };
+          trade = { ...twin, dnsePos: key, ...(twin.dnseEntry ? {} : { dnseEntry: pos.entryPrice, dnseQty: pos.lotQty, dnseFeeRate: pos.buyFeeRate || 0 }) };
           next = next.map((t) => (t === twin ? trade : t));
           linked.push(trade);
         } else if (pos.entryDate >= since) {
@@ -160,7 +160,7 @@ export function applyDnseInbox(inbox, seen, trades, resources) {
             entryDate: pos.entryDate, entryTime: accountSyncsTime(acc) ? pos.entryTime || "" : "",
             dnsePos: key, dnseLegs: 0,
             // Giá khớp mua (đồng) + khối lượng: trang SL hiện tại điền sẵn giá vào, ghi SL là ra rủi ro
-            dnseEntry: pos.entryPrice, dnseQty: pos.lotQty,
+            dnseEntry: pos.entryPrice, dnseQty: pos.lotQty, dnseFeeRate: pos.buyFeeRate || 0,
             // Như lệnh MT5: mở form là chạy luồng vào lệnh (setup, ảnh, rủi ro), lưu một lần là gỡ
             mt5Draft: true,
           };

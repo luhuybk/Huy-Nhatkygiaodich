@@ -237,6 +237,8 @@ export function buildDnseTrips(orders, pnlGroups) {
         entryDate: lot.date, entryTime: lot.time, entryPrice: lot.price, entryAt: lot.at,
         exitDate: o.date, exitTime: o.time, exitPrice: o.price, exitAt: o.at,
         cashRatio: lot.cashRatio,
+        // Tỉ lệ phí lúc mua (phí ÷ giá trị) — trang SL hiện tại dùng tính giá hoà vốn đúng theo gói vay
+        buyFeeRate: lot.price ? lot.feePerShare / lot.price : 0,
         channel: o.channel || lot.channel,
         gross,
         costs,
@@ -262,6 +264,7 @@ export function buildDnseTrips(orders, pnlGroups) {
         id: `open-${lot.symbol}-${lot.at}`,
         symbol: lot.symbol, qty: lot.left, lotQty: lot.qty, date: lot.date, time: lot.time, at: lot.at,
         price: lot.price, value: lot.left * lot.price, cashRatio: lot.cashRatio, channel: lot.channel,
+        buyFeeRate: lot.price ? lot.feePerShare / lot.price : 0,
       });
     }
   }));
@@ -317,14 +320,14 @@ export function buildDnsePositions(result) {
       map.set(key, {
         id: `pos-${symbol}-${at}`, symbol, entryAt: at,
         entryDate: base.date, entryTime: base.time, entryPrice: base.price,
-        lotQty: base.lotQty, cashRatio: base.cashRatio, channel: base.channel,
+        lotQty: base.lotQty, cashRatio: base.cashRatio, channel: base.channel, buyFeeRate: base.buyFeeRate || 0,
         legs: [], openQty: 0,
       });
     }
     return map.get(key);
   };
   ((result && result.trips) || []).forEach((t) => {
-    ensure(t.symbol, t.entryAt, { date: t.entryDate, time: t.entryTime, price: t.entryPrice, lotQty: t.lotQty, cashRatio: t.cashRatio, channel: t.channel })
+    ensure(t.symbol, t.entryAt, { date: t.entryDate, time: t.entryTime, price: t.entryPrice, lotQty: t.lotQty, cashRatio: t.cashRatio, channel: t.channel, buyFeeRate: t.buyFeeRate })
       .legs.push(t);
   });
   ((result && result.open) || []).forEach((o) => {
