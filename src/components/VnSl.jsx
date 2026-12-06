@@ -7,7 +7,7 @@ import { vnRiskOf } from "../lib/dnseInbox.js";
 
 // Cổ phiếu VN (DNSE) ở trang SL hiện tại: không có EA / API sàn, nên bạn ghi giá vào + SL hiện tại cho từng lệnh đang mở
 // (lệnh lấy từ nhật ký: tài khoản tiền VND, chưa có ngày thoát). Trang tự tính mức SL theo luật EA khung D (nến VNDirect),
-// máy chủ nhắc Telegram 15:05 các ngày T2–T6 (supabase/functions/_shared/vnSl.ts). Bấm "Đã dời" = SL hiện tại thành mức mới.
+// nhắc Telegram buổi tối T2–T6: máy Mac 20:00 (tin gộp kiểm DNSE), máy chủ 21:20 dự phòng (supabase/functions/_shared/vnSl.ts). Bấm "Đã dời" = SL hiện tại thành mức mới.
 // Lệnh tự vào từ email DNSE có sẵn giá khớp + khối lượng: ghi SL ban đầu là app tính rủi ro (đồng, %) và điền vào lệnh.
 
 const ICON = { move: "📐", wait: "⏳", keep: "⏸", skip: "🆕", few: "…", nobars: "•", nosl: "🚨", noentry: "🚨" };
@@ -125,8 +125,8 @@ export function VnSlSection({ trades, resources, now, capitalPlan, ledger, onPat
         <div className="easl-head">
           <b>{open.length} lệnh đang mở</b>
           <span className="easl-meta">khung D · luật EA · đệm 2 bước giá{nosl ? ` · 🚨 ${nosl} lệnh chưa ghi SL` : ""}{move ? ` · 📐 ${move} cần dời` : ""}</span>
-          <span className="easl-next field-hint" title="Máy chủ tính lại và nhắn Telegram mỗi ngày giao dịch lúc 15:05 (sau giờ đóng cửa). Bảng dưới đây trang tự tính ngay khi bạn sửa giá vào / SL.">
-            bot nhắc 15:05 T2–T6{at ? ` · lần cuối ${vnTime(at, now)}` : ""}{dnseAt ? ` · DNSE kiểm ${vnTime(dnseAt, now)}` : ""}
+          <span className="easl-next field-hint" title="Tối T2–T6: 20:00 máy Mac đọc DNSE và gửi tin gộp (mức cần dời, khối lượng, gói vay); 21:20 máy chủ chỉ nhắn nếu tối đó Mac không gửi được (đang bật VPN / tắt máy). Bảng dưới đây trang tự tính ngay khi bạn sửa giá vào / SL.">
+            bot nhắc tối 20:00 T2–T6{at ? ` · lần cuối ${vnTime(at, now)}` : ""}{dnseAt ? ` · DNSE kiểm ${vnTime(dnseAt, now)}` : ""}
           </span>
           <button type="button" className="row-btn" title="Lấy lại nến" onClick={() => load(true)} disabled={loading}><RefreshCw size={13} className={loading ? "spin" : ""} /></button>
         </div>

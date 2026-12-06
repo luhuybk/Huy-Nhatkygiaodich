@@ -5,7 +5,7 @@
 // nghìn đồng như bảng điện (13.45 = 13.450đ). sl0 = SL ban đầu (tính rủi ro % giá / % tài khoản), sl = SL hiện tại,
 // log = các lần dời [{ d, from, to }]. Bấm "Đã dời" trên web thì SL hiện tại đổi thành mức được nhắc + ghi log.
 // Nến D1 lấy ở dchart-api.vndirect.com.vn (công khai, không cần khoá). Mỗi ngày giao dịch chạy 1 lần sau giờ đóng cửa
-// (từ 15:05 VN, trong lượt tick mỗi phút của alert-relay), ghi bảng vào app_data "vnSl" cho web, tin Telegram gửi qua
+// (dự phòng 21:20 VN — tin chính do máy Mac gửi 20:00, trong lượt tick mỗi phút của alert-relay), ghi bảng vào app_data "vnSl" cho web, tin Telegram gửi qua
 // chính alert-relay (có nút ✅ Đã thấy + nhắc lại).
 //
 // Luật = luật EA khung D1 (như scripts/thinktrader-sl.mjs): bỏ 1 nến đóng đầu sau ngày mua; đếm nến kiểu Inside Bar
@@ -197,7 +197,9 @@ export async function vnSlRun(supabase: Sb, userId: string, nowMs: number, opts:
   const state: VnState = (st0?.value as VnState) || {};
   if (!opts.force) {
     const dow = vnDow(nowMs), m = vnMin(nowMs);
-    if (dow === 0 || dow === 6 || m < 15 * 60 + 5 || m >= 17 * 60) return { skipped: "ngoài giờ" };
+    // Từ 06/12/2026 nhắc BUỔI TỐI (người dùng ngồi máy giờ đó): máy Mac gửi tin gộp "🔎 KIỂM CP VN TRÊN DNSE" lúc
+    // 20:00 (bù 21:00); lượt máy chủ 21:20 chỉ là dự phòng khi tối đó Mac không gửi được — xem macSentToday bên dưới.
+    if (dow === 0 || dow === 6 || m < 21 * 60 + 20 || m >= 23 * 60 + 30) return { skipped: "ngoài giờ" };
     if (state.day === day) return { skipped: "đã chạy hôm nay" };
   }
   const [{ data: tr }, { data: rs }, { data: ps }] = await Promise.all([
@@ -243,8 +245,15 @@ export async function vnSlRun(supabase: Sb, userId: string, nowMs: number, opts:
   const text = parts.join("\n");
   const out = { rows: rows.length, move: lines.length, nosl: alarm.length, errs, text: opts.dry ? text : undefined };
   if (opts.dry) return { ...out, table: rows };
-  if (text && opts.send) await opts.send(text);
-  // Lượt bấm tay (force) không tính là lượt của ngày — lượt 15:05 vẫn chạy với nến hôm nay
+  // Tối nay máy Mac đã gửi tin kiểm DNSE (đã gồm mức cần dời + lệnh chưa ghi SL) → lượt máy chủ không nhắn trùng
+  let macSentToday = false;
+  if (!opts.force) {
+    const { data: dn } = await supabase.from("app_data").select("value").eq("user_id", userId).eq("key", VN_DNSE_KEY).maybeSingle();
+    const at = Number((dn?.value as DnseState | null)?.at) || 0;
+    macSentToday = at > 0 && vnDay(at * 1000) === day;
+  }
+  if (text && opts.send && !macSentToday) await opts.send(text);
+  // Lượt bấm tay (force) không tính là lượt của ngày — lượt 21:20 vẫn chạy
   const next: VnState = { at: Math.round(nowMs / 1000), day: opts.force ? state.day : day, rows, sent, nosl, err: errs.join("; ") || undefined };
   await supabase.from("app_data").upsert({ user_id: userId, key: VN_SL_KEY, value: next, updated_at: new Date().toISOString() }, { onConflict: "user_id,key" });
   return out;
@@ -334,6 +343,7 @@ export function vnDnseReport(rows: VnRow[], d: DnseState, nowMs: number) {
       needSl = true;
     }
     for (const r of J) {
+      if (r.st === "nosl" || r.st === "noentry") add(true, `🚨 nhật ký chưa ghi ${r.st === "noentry" ? "giá vào + SL" : "SL"}${r.newSl > 0 ? ` (luật: ${f2(r.newSl)})` : ""}`);
       const m = marks[r.id];
       if (m && m.st !== "qty") add(m.st !== "ok", m.text); // thiếu khối lượng đã báo ở dòng "SL chỉ đặt …"
       if (r.st === "move") add(true, `📐 luật mới ${f2(r.newSl)} → cần dời (đang ${f2(r.sl)})`);

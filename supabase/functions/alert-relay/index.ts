@@ -219,7 +219,7 @@ async function tick(supabase: ReturnType<typeof createClient>) {
     sl = board.result;
     try { ea = await eaTick(supabase, owner.userId, owner.settings.telegramBotToken!, owner.settings, board.raw, now); } catch (e) { ea = String((e as Error).message || e); }
   } catch (e) { sl = String((e as Error).message || e); }
-  // Cổ phiếu VN: mỗi ngày giao dịch 1 lượt từ 15:05 — tính SL theo luật EA D1, nhắn qua chính relay (_shared/vnSl.ts)
+  // Cổ phiếu VN: mỗi ngày giao dịch 1 lượt dự phòng từ 21:20 (tin chính: máy Mac 20:00) — tính SL theo luật EA D1, nhắn qua chính relay (_shared/vnSl.ts)
   let vn: unknown;
   try { vn = await vnSlRun(supabase, owner.userId, now, { send: relaySelf }); } catch (e) { vn = String((e as Error).message || e); }
   const due = list.filter((r) => !r.ackedAt && !r.doneAt && Date.parse(r.nextAt) <= now);
