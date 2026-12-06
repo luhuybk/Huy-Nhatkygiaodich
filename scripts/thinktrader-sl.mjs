@@ -207,6 +207,12 @@ for (const [sym, p] of Object.entries(prices)) if (num(p.bid) > 0) state.prices[
 
 const lines = [];
 const notes = [];
+// ⏰ Nhắc lại khi CHƯA DỜI: SL thật đọc từ ThinkTrader mỗi lượt (30 phút). Đã nhắc mà ~1 tiếng sau SL vẫn chưa đổi →
+// nhắc lần 2; từ 23:00 VN vẫn chưa dời → nhắc lần cuối. Dời rồi (SL thật ≥ mức mới) thì im. Nến mới = đếm lại từ đầu.
+const NAG_AFTER = 55 * 60 * 1000, NAG_LAST_GAP = 25 * 60 * 1000;
+const vnHour = new Date(NOW + 7 * HOUR).getUTCHours();
+const hm = (sec) => new Date(sec * 1000 + 7 * HOUR).toISOString().slice(11, 16);
+const late = [];
 const prevSent = JSON.parse(JSON.stringify(state.sent)); // --no-tg: hoàn lại dấu "đã nhắc" của dòng không gửi
 const remindKeys = {};
 const rows = []; // bảng cho web (mục ThinkMarkets ở trang SL hiện tại)
@@ -281,8 +287,17 @@ for (const p of positions) {
     if (state.sent[t]?.key !== key) lines.push(`⏳ ${label(p)}: mức mới ${f2(newSL)} nhưng giá ${f2(buy ? bid : ask)} đã vượt — chưa dời được, giữ ${f2(cur)}`);
   } else if (state.sent[t]?.key !== key) {
     lines.push(`${label(p)}: SL ${cur > 0 ? f2(cur) : "—"} → ${f2(newSL)}\n   (${what} · đệm ${SPREAD_MULT}×spread ${f2(pad)}${est})`);
-  } else notes.push(`${label(p)}: đã nhắc ${f2(newSL)}`);
-  if (state.sent[t]?.key !== key) { remindKeys[t] = key; state.sent[t] = { ...(state.sent[t] || {}), key, at: Math.round(NOW / 1000) }; }
+  } else {
+    notes.push(`${label(p)}: đã nhắc ${f2(newSL)} lúc ${hm(num(state.sent[t]?.at))} — SL vẫn ${cur > 0 ? f2(cur) : "—"}`);
+    const s0 = state.sent[t] || {};
+    const since = NOW - num(s0.at) * 1000, nag = num(s0.nag);
+    const due = nag === 0 ? since >= NAG_AFTER : nag === 1 && vnHour >= 23 && NOW - num(s0.nagAt) >= NAG_LAST_GAP;
+    if (due && !NO_TG) {
+      late.push({ t, prev: { ...s0 }, text: `${label(p)}: SL vẫn ${cur > 0 ? f2(cur) : "—"}, cần ${f2(newSL)} (nhắc lúc ${hm(num(s0.at))}${nag === 1 ? ", lần cuối tối nay" : ""})` });
+      state.sent[t] = { ...s0, nag: nag + 1, nagAt: NOW };
+    }
+  }
+  if (state.sent[t]?.key !== key) { remindKeys[t] = key; state.sent[t] = { ...(state.sent[t] || {}), key, at: Math.round(NOW / 1000), nag: 0, nagAt: 0 }; }
   row.remindedAt = state.sent[t]?.at || 0;
   done();
 }
@@ -344,6 +359,19 @@ if (lines.length && NO_TG) {
     if (!res.ok) process.exitCode = 1;
   }
 } else console.log("Không có lệnh cần dời SL");
+if (late.length) {
+  const text = [`${TEST ? "🧪 THỬ · " : ""}⏰ CHƯA DỜI SL · ThinkTrader`, ...late.map((x) => x.text), "→ Dời trên ThinkTrader (máy đọc SL thật mỗi 30 phút, dời xong là thôi nhắc)"].join("\n");
+  if (DRY) console.log(text);
+  else {
+    const res = await fetch(fnUrl("alert-relay"), {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, repeat: !TEST, from: "bot" }),
+    }).catch((e) => ({ ok: false, status: 0, text: async () => e.message }));
+    const body = await res.text().catch(() => "");
+    const ok = res.ok && !/"muted":\s*true/.test(body);
+    console.log(ok ? `⏰ Đã nhắc lại ${late.length} lệnh chưa dời SL` : `LỖI nhắc chưa dời ${res.status} ${body.slice(0, 200)}`);
+    if (!ok) { process.exitCode = 1; for (const x of late) state.sent[x.t] = x.prev; }
+  }
+}
 for (const n of notes) console.log("  · " + n);
 
 // Bảng SL lên web (trang "SL hiện tại", mục ThinkMarkets) — mỗi lượt ghi đè cả bảng, lệnh đã đóng tự rơi khỏi bảng
