@@ -10,14 +10,14 @@ import {
   BookOpen, PlusCircle, Database, LayoutDashboard, Star, StickyNote, Settings, Layers,
   Wallet, Hash, Grid3x3, Grid2x2, Target, TrendingUp, AlertTriangle, Ruler, PiggyBank,
   Shapes, GraduationCap, CalendarDays, LineChart as LineChartIcon, Bell, Menu, X, Gauge, ListChecks, Bug, Activity, CalendarRange, Stethoscope, TrendingDown, Scale,
-  NotebookPen, Globe2, Search, Shield,
+  NotebookPen, Globe2, Search, Shield, Pin, PinOff, ChevronRight, LogOut,
 } from "lucide-react";
 import "./styles.css";
 import { DEFAULT_RESOURCES, DEFAULT_UI_SETTINGS, DEFAULT_PRINCIPLES, THEME_PRESETS, ACCENT_PRESETS, SYMBOL_CATALOG_VERSION } from "./lib/constants.js";
 import { migrateNoGo,
   safeGet, safeGetStamp, safeSet, normalizeResources, emptyTrade, emptyReminder, emptySlReminderSettings, accountOpenRisk,
   setCurrentUserId, uid, RESOURCE_TRADE_FIELDS, renameInList, renameChecklistKey, renameInArrayField, renameSetupInErrors,
-  shouldSnapshot, makeSnapshot, pruneBackups, normalizeSymbolWatch, watchSymbolsNeedFix, writeLocalUi, mergeSetupCheckLog, accountColor, emptyFlow, openAccounts, todayStr } from "./lib/helpers.js";
+  shouldSnapshot, makeSnapshot, pruneBackups, normalizeSymbolWatch, watchSymbolsNeedFix, readLocalUi, writeLocalUi, mergeSetupCheckLog, accountColor, emptyFlow, openAccounts, todayStr } from "./lib/helpers.js";
 import { ReminderBell } from "./components/ReminderBell.jsx";
 import { LinkIndexProvider, SloganBar, useStickyTab } from "./components/ui.jsx";
 import { buildLinkIndex } from "./lib/linkIndex.js";
@@ -110,6 +110,65 @@ const NAV_GROUPS = [
 
 // Trang không có trong danh sách này (VD "form") sẽ không được khôi phục sau khi tải lại.
 const NAV_KEYS = NAV_GROUPS.flatMap((g) => g.items).map((i) => i.key);
+const NAV_ITEMS = Object.fromEntries(NAV_GROUPS.flatMap((g) => g.items).map((i) => [i.key, i]));
+
+// Menu 31 trang: nhóm thu gọn được (nhớ theo máy) + nhóm "Ghim" ở đầu cho vài trang dùng hằng ngày.
+// Nhóm đang chứa trang đang mở thì luôn mở. Mặc định thu Phân tích (14 trang) và Quản lý.
+const NAV_PIN_DEFAULT = ["dashboard", "journal", "easl", "marketregime", "edge"];
+const NAV_FOLD_DEFAULT = { "Phân tích": true, "Quản lý": true };
+const readJson = (key, fallback) => { try { const v = JSON.parse(readLocalUi(key, "null")); return v === null ? fallback : v; } catch { return fallback; } };
+
+function SideNav({ view, goTo }) {
+  const [pins, setPins] = useState(() => readJson("navPins", NAV_PIN_DEFAULT).filter((k) => NAV_ITEMS[k]));
+  const [fold, setFold] = useState(() => readJson("navFold", NAV_FOLD_DEFAULT));
+  const savePins = (next) => { setPins(next); writeLocalUi("navPins", JSON.stringify(next)); };
+  const togglePin = (key) => savePins(pins.includes(key) ? pins.filter((k) => k !== key) : [...pins, key]);
+  const toggleFold = (label) => { const next = { ...fold, [label]: !fold[label] }; setFold(next); writeLocalUi("navFold", JSON.stringify(next)); };
+  const navBtn = (n, pinned) => {
+    const Icon = n.icon;
+    const on = pins.includes(n.key);
+    return (
+      <div key={n.key} className="nav-row">
+        <button className={`nav-btn ${view === n.key ? "nav-active" : ""}`} onClick={() => goTo(n.key)}>
+          <Icon size={15} /> {n.label}
+        </button>
+        <button type="button" className={`nav-pin ${on ? "nav-pin-on" : ""}`} onClick={() => togglePin(n.key)}
+          title={on ? "Bỏ ghim" : "Ghim lên đầu menu"} aria-label={on ? `Bỏ ghim ${n.label}` : `Ghim ${n.label}`}>
+          {pinned ? <PinOff size={13} /> : <Pin size={13} />}
+        </button>
+      </div>
+    );
+  };
+  return (
+    <div className="nav">
+      {pins.length ? (
+        <div className="nav-group nav-group-pins">
+          <span className="nav-group-label"><Pin size={11} /> Ghim</span>
+          {pins.map((k) => navBtn(NAV_ITEMS[k], true))}
+        </div>
+      ) : null}
+      {NAV_GROUPS.map((g) => {
+        // Trang đã ghim chỉ hiện ở nhóm Ghim, không lặp lại trong nhóm gốc (bỏ ghim là nó về chỗ cũ).
+        const items = g.items.filter((n) => !pins.includes(n.key));
+        if (!items.length) return null;
+        const hasActive = items.some((n) => n.key === view);
+        const closed = !!fold[g.label] && !hasActive;
+        const foldable = items.length > 1;
+        return (
+          <div className={`nav-group ${closed ? "nav-group-closed" : ""}`} key={g.label}>
+            {foldable ? (
+              <button type="button" className="nav-group-label nav-group-toggle" onClick={() => toggleFold(g.label)} aria-expanded={!closed}>
+                <ChevronRight size={12} className="nav-fold-icon" /> {g.label}
+                {closed ? <small>{items.length} trang</small> : null}
+              </button>
+            ) : <span className="nav-group-label">{g.label}</span>}
+            {closed ? null : items.map((n) => navBtn(n, false))}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 function LazyFallback() {
   return <p className="empty-note" style={{ padding: "24px 0" }}>Đang tải...</p>;
@@ -965,20 +1024,11 @@ function AppShell({ onSignOut, userEmail }) {
             </select>
             <button type="button" className="quickadd-btn" title="Thêm tài khoản" onClick={() => goTo("accounts")}><PlusCircle size={16} /></button>
           </div>
-          <div className="nav">
-            {NAV_GROUPS.map((g) => (
-              <div className="nav-group" key={g.label}>
-                <span className="nav-group-label">{g.label}</span>
-                {g.items.map((n) => {
-                  const Icon = n.icon;
-                  return (
-                    <button key={n.key} className={`nav-btn ${view === n.key ? "nav-active" : ""}`} onClick={() => goTo(n.key)}>
-                      <Icon size={15} /> {n.label}
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
+          <SideNav view={view} goTo={goTo} />
+          {/* Điện thoại: Đăng xuất + email chuyển vào cuối menu cho thanh trên gọn lại. */}
+          <div className="sidebar-foot">
+            <span className="field-hint">{userEmail}</span>
+            <button type="button" className="btn btn-ghost btn-xs" onClick={onSignOut}><LogOut size={13} /> Đăng xuất</button>
           </div>
         </div>
 
@@ -1010,12 +1060,12 @@ function AppShell({ onSignOut, userEmail }) {
             <span className="save-indicator mono" style={{ opacity: saveState ? 1 : 0 }}>{saveState}</span>
             <ReminderBell reminders={reminders} onOpen={() => goTo("reminders")} />
             <span className="field-hint user-email">{userEmail}</span>
-            <button type="button" className="btn btn-ghost" onClick={onSignOut}>Đăng xuất</button>
-            <button type="button" className="btn btn-primary" onClick={startNew} title={`Thêm giao dịch (${NEW_TRADE_KEY}, ${NEW_TRADE_KEY_ALT} hoặc phím N)`}>
+            <button type="button" className="btn btn-ghost topbar-signout" onClick={onSignOut}>Đăng xuất</button>
+            <button type="button" className="btn btn-primary topbar-new" onClick={startNew} title={`Thêm giao dịch (${NEW_TRADE_KEY}, ${NEW_TRADE_KEY_ALT} hoặc phím N)`}>
               <PlusCircle size={15} /> Thêm giao dịch <kbd className="kbd-hint">{NEW_TRADE_KEY}</kbd>
             </button>
           </div>
-          <div className="body">
+          <div className={`body ${view !== "form" ? "body-fab" : ""}`}>
             {loading ? null : <PageHelp view={view} />}
             {loading ? <p className="empty-note">Đang tải dữ liệu...</p> : (
             <PageErrorBoundary resetKey={view}>
@@ -1108,6 +1158,9 @@ function AppShell({ onSignOut, userEmail }) {
           </div>
         </div>
       </div>
+      {view !== "form" ? (
+        <button type="button" className="fab-new" onClick={startNew} aria-label="Thêm giao dịch" title="Thêm giao dịch"><PlusCircle size={24} /></button>
+      ) : null}
       {pendingSaves.length ? (
         <div className="save-fail-bar" role="alert">
           <AlertTriangle size={16} />

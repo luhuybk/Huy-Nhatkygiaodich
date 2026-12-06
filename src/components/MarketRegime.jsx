@@ -197,6 +197,33 @@ function MacroMissingHint({ t, kind }) {
   return <p className="field-hint macro-missing">Chưa tick vĩ mô ({left.join(", ")}) — khung đang theo Ghost, chưa trừ vĩ mô.</p>;
 }
 
+// Chip gọn cho thanh dính của form (mục lục bên phải / thanh đáy): khung vốn CUỐI và % đang đi — cuộn tới
+// đâu cũng thấy, khỏi kéo lên mục 1/2. Bấm là tới mục cần làm tiếp.
+export function RegimeRiskChip({ t, resources, onJump, className = "" }) {
+  const regimes = useMemo(() => marketRegimesOf(resources), [resources]);
+  const regime = tradeRegime(t, regimes, resources.accounts);
+  if (!regime || !activeStates(regime).length) return null;
+  const state = tradeState(t, regime);
+  const kind = regimeMacro(regime);
+  if (!state) {
+    return <button type="button" className={`risk-chip risk-chip-todo ${className}`} onClick={() => onJump("sec-1")} title="Chưa chọn trạng thái thị trường chung (mục 1)"><Scale size={13} /> Vốn ? <small>chọn thị trường</small></button>;
+  }
+  const ghost = stateRiskBand(state);
+  if (!ghost) return null;
+  const band = tradeRiskBand(t, state);
+  const macroOk = !kind || tradeMacro(t);
+  const fit = riskFit(t, state);
+  const pct = String(t.riskPercent || "").trim();
+  const tone = !macroOk ? "todo" : fit || "none";
+  const sub = !macroOk ? "tick vĩ mô" : pct ? `đi ${pct}%` : "chưa ghi %";
+  return (
+    <button type="button" className={`risk-chip risk-chip-${tone} ${className}`} onClick={() => onJump(!macroOk ? "sec-1" : "sec-2")}
+      title={`Khung vốn ${macroOk && kind ? "cuối (Ghost + vĩ mô)" : "theo Ghost"}: ${riskBandText(band)}${fit ? ` — ${FIT_TEXT[fit]}` : ""}`}>
+      <Scale size={13} /> {band.max === 0 ? "Đứng ngoài" : riskBandText(band)} <small>{sub}</small>
+    </button>
+  );
+}
+
 // Bản dùng ở mục 2 của form lệnh: tự tìm trạng thái đã tick ở mục 1.
 export function RegimeRiskNote({ t, resources }) {
   const regimes = useMemo(() => marketRegimesOf(resources), [resources]);

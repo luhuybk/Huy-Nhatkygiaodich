@@ -29,13 +29,13 @@ function renderPieSliceLabel(total) {
 export function AssetFilter({ asset, style }) {
   if (!asset || (asset.options.length < 2 && !asset.asset)) return null;
   return (
-    <>
-      <span className="field-label" style={{ marginRight: 4, ...style }}>Nhóm tài sản:</span>
-      <select className="input" style={{ maxWidth: 190 }} value={asset.asset} onChange={(e) => asset.setAsset(e.target.value)}>
+    <span className="scope-item" style={style}>
+      <span className="field-label">Nhóm tài sản</span>
+      <select className="input" value={asset.asset} onChange={(e) => asset.setAsset(e.target.value)}>
         <option value="">Tất cả nhóm</option>
         {asset.options.map((o) => <option key={o.key} value={o.key}>{o.label} ({o.count} lệnh)</option>)}
       </select>
-    </>
+    </span>
   );
 }
 
@@ -43,13 +43,13 @@ export function DashboardFilters({ resources, account, onAccount, range, onRange
   return (
     <div className="scope-bar">
       {resources.accounts.length > 0 ? (
-        <>
-          <span className="field-label" style={{ marginRight: 4 }}>Tài khoản:</span>
+        <span className="scope-item">
+          <span className="field-label">Tài khoản</span>
           {multi ? (
             <MultiFilterSelect placeholder="Tất cả tài khoản" value={account} options={accountOptions(resources.accounts)}
               onChange={onAccount} />
           ) : (
-            <select className="input" style={{ maxWidth: 200 }} value={account} onChange={(e) => onAccount(e.target.value)}>
+            <select className="input" value={account} onChange={(e) => onAccount(e.target.value)}>
               <option value="">Tất cả tài khoản</option>
               {accountOptions(resources.accounts).map((o) => (
                 <option key={o.value} value={o.value}>
@@ -58,20 +58,22 @@ export function DashboardFilters({ resources, account, onAccount, range, onRange
               ))}
             </select>
           )}
-        </>
+        </span>
       ) : null}
-      <AssetFilter asset={asset} style={{ marginLeft: resources.accounts.length ? 14 : 0 }} />
-      <span className="field-label" style={{ marginRight: 4, marginLeft: resources.accounts.length || (asset && asset.options.length > 1) ? 14 : 0 }}>Thời gian:</span>
-      <select className="input" style={{ maxWidth: 180 }} value={range} onChange={(e) => onRange(e.target.value)}>
-        {RANGE_OPTIONS.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
-      </select>
+      <AssetFilter asset={asset} />
+      <span className="scope-item">
+        <span className="field-label">Thời gian</span>
+        <select className="input" value={range} onChange={(e) => onRange(e.target.value)}>
+          {RANGE_OPTIONS.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
+        </select>
+      </span>
       {range === "custom" ? (
-        <>
-          <span className="field-label" style={{ marginLeft: 4 }}>Từ ngày:</span>
-          <input type="date" className="input" style={{ maxWidth: 160 }} value={rangeFrom} onChange={(e) => onRangeFrom(e.target.value)} />
-          <span className="field-label">Đến ngày:</span>
-          <input type="date" className="input" style={{ maxWidth: 160 }} value={rangeTo} onChange={(e) => onRangeTo(e.target.value)} />
-        </>
+        <span className="scope-item">
+          <span className="field-label">Từ</span>
+          <input type="date" className="input" value={rangeFrom} onChange={(e) => onRangeFrom(e.target.value)} />
+          <span className="field-label">đến</span>
+          <input type="date" className="input" value={rangeTo} onChange={(e) => onRangeTo(e.target.value)} />
+        </span>
       ) : null}
     </div>
   );

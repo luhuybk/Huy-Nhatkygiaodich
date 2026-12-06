@@ -4,7 +4,7 @@ import { ChipSelect, ConfirmButton, CompletionBar, Field, ImageOrLink, MoneyInpu
 import { clearDraft, draftKey, mergeDraft, pruneDrafts, readDraft, releaseActiveDraft, sameTradeContent, setActiveDraft, writeDraft } from "../lib/tradeDraft.js";
 import { RiskTierChips } from "./CapitalPlan.jsx";
 import { SlMoveLog } from "./SlMoveLog.jsx";
-import { MarketCondPicker, RegimeRiskNote } from "./MarketRegime.jsx";
+import { MarketCondPicker, RegimeRiskChip, RegimeRiskNote } from "./MarketRegime.jsx";
 import { FxCondPicker } from "./FxStrength.jsx";
 import { fxPairOf, fxScore } from "../lib/fxStrength.js";
 import { marketDrawdown, riskTierOptions } from "../lib/capital.js";
@@ -225,6 +225,7 @@ function FormToc({ trade, sections, resources, onSlLog }) {
           <b className="mono">{rrText(rr)}</b>
           <span className="form-toc-rr-hint">{rr === null ? "Chưa có Lãi/Lỗ" : outcome === "win" ? "Lệnh thắng" : outcome === "loss" ? "Lệnh thua" : "Hoà vốn"} · mục 2 →</span>
         </button>
+        <RegimeRiskChip t={trade} resources={resources} onJump={go} className="risk-chip-block" />
       </div>
       <span className="form-toc-title">Các mục</span>
       <ul className="form-toc-list">
@@ -331,6 +332,7 @@ function FormBottomBar({ trade, sections, onSave, resources, onSlLog }) {
           onClick={() => jump("sec-2")} title="RR thực — bấm để tới mục Quản trị vốn">
           <small>RR</small><b className="mono">{rrText(rr)}</b>
         </button>
+        <RegimeRiskChip t={trade} resources={resources} onJump={jump} />
         <button type="button" className={`form-bbar-btn ${panel === "toc" ? "is-on" : ""} ${left ? "has-missing" : ""}`} onClick={() => toggle("toc")}
           title="Mở mục lục — bấm một mục để nhảy tới">
           <ListChecks size={14} /> {left ? <><span className="form-bbar-xs-hide">Còn </span>{left}</> : "Đủ"}
