@@ -345,7 +345,7 @@ type CapMarket = {
   id: string; name?: string; currency?: string; rate?: number; allocated?: number; accountCount?: number;
   tiers?: number[]; defaultTier?: number; accountIds?: string[]; holdTier?: number | null; side?: boolean;
   rRule?: Partial<Record<CapRuleKey, number>>; assetGroups?: string[];
-  ladder?: { on?: boolean; alert?: boolean; capital?: number; from?: string; stepPct?: number; downPct?: number; deposits?: { date?: string; amount?: number }[]; plan?: { pct?: number } } | null;
+  ladder?: { on?: boolean; alert?: boolean; capital?: number; from?: string; stepPct?: number; downPct?: number; deposits?: { date?: string; amount?: number }[]; keepR?: number; vault?: { date?: string; amount?: number }[]; plan?: { pct?: number } } | null;
 };
 type CapRuleKey = "downW1" | "downW2" | "holdM" | "upW1" | "upM" | "minUp";
 type CapPlan = { startDate?: string; ddWarnPct?: number; ddCutPct?: number; markets?: CapMarket[]; picks?: Record<string, Record<string, number>> };
@@ -438,6 +438,20 @@ function capDeposits(m: CapMarket, today: string) {
   return (l.deposits || [])
     .filter((d) => d && /^\d{4}-\d{2}-\d{2}$/.test(String(d.date || "")) && Number(d.amount) && String(d.date) >= String(l.from || "") && String(d.date) <= today)
     .map((d) => ({ date: String(d.date), amount: Number(d.amount) }));
+}
+// Két (bản chép phần két của ladderState): giữ keepR × 1R chuẩn trên sàn, dư từ 1R thì gợi ý chuyển về két.
+function capVaultHint(m: CapMarket, equity: number, base: number, pct: number, today: string) {
+  const l = m.ladder || {};
+  const keepR = Math.max(0, Number(l.keepR) || 0);
+  if (!(keepR > 0)) return "";
+  const vault = (l.vault || []).filter((d) => d && /^\d{4}-\d{2}-\d{2}$/.test(String(d.date || "")) && String(d.date) <= today)
+    .reduce((t, d) => t + (Number(d.amount) || 0), 0);
+  const unit = (base * pct) / 100;
+  const keep = keepR * unit;
+  const onBroker = equity - vault;
+  const out = unit > 0 && onBroker - keep >= unit ? Math.floor((onBroker - keep) / 100) * 100 : 0;
+  return `\n🏦 Trên sàn ≈ ${capMoney(Math.round(onBroker))} · giữ ${keepR}R = ${capMoney(Math.round(keep))}`
+    + (out > 0 ? ` → rút về két ${capMoney(out)} (rồi ghi "Về két" ở Bậc vốn)` : " — chưa cần rút");
 }
 // Mức rủi ro chuẩn của mảng bật bậc — bản chép ladderStdPct: mức chọn ở Lộ trình → mức mặc định → mức giữa.
 function capStdPct(m: CapMarket) {
@@ -1186,7 +1200,7 @@ Deno.serve(async () => {
                 isUp ? "📶" : "📉", isUp ? "ĐÃ LÊN BẬC VỐN" : "ĐÃ HẠ BẬC VỐN", isUp ? "🟢" : "🔴", name, undefined,
                 `Vốn tính rủi ro ${capMoney(Math.round(h.from))} → ${capMoney(Math.round(h.to))} (số dư ${capMoney(Math.round(h.equity))}).\n`
                 + `Từ giờ 1 lệnh ${pctVN(pct)} = ${one(h.to)} (trước ${one(h.from)}).`
-                + (isUp ? "" : "\nVốn thủng mốc dưới — đi nhỏ lại cho tới khi lấy lại mốc."),
+                + (isUp ? capVaultHint(m, lad.equity, lad.base, pct, today) : "\nVốn thủng mốc dưới — đi nhỏ lại cho tới khi lấy lại mốc."),
               ),
             });
           }

@@ -890,6 +890,75 @@ function QuickDeposit({ market, today, onSave, onDone }) {
   );
 }
 
+// Két: chỉ giữ keepR R trên sàn, phần dư chuyển về két. Chuyển về két chỉ đổi chỗ để tiền —
+// không đụng tới bậc / vốn tính rủi ro (khác "Rút" là tiền ra khỏi mảng).
+function VaultBox({ market, st, today, onSave }) {
+  const lad = market.ladder;
+  const [kind, setKind] = useState("out");
+  const [amount, setAmount] = useState(st.toVault > 0 ? String(st.toVault) : "");
+  const [date, setDate] = useState(today);
+  const [keepText, setKeepText] = useState(st.keepR > 0 ? String(st.keepR) : "12");
+  const n = Number(amount) || 0;
+  const ok = n > 0 && /^\d{4}-\d{2}-\d{2}$/.test(date || "");
+  const saveLad = (patch) => onSave({ ...market, ladder: { ...lad, ...patch } });
+  const submit = () => {
+    if (!ok) return;
+    saveLad({ vault: [...(lad.vault || []), { id: uid(), date, amount: kind === "out" ? n : -n }].sort((a, b) => a.date.localeCompare(b.date)) });
+    setAmount("");
+  };
+  const keepN = Math.max(0, Number(String(keepText).replace(",", ".")) || 0);
+  return (
+    <div className="cap-vault">
+      <div className="cap-vault-keep">
+        <span>Giữ trên sàn</span>
+        <input className="input mono" inputMode="decimal" value={keepText} onChange={(e) => setKeepText(e.target.value)}
+          onBlur={() => { if (keepN !== (st.keepR || 0)) saveLad({ keepR: keepN }); }} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
+        <span>R</span>
+        <span className="field-hint" style={{ margin: 0 }}>
+          {keepN > 0 ? `= ${fmtUsd(keepN * st.unitR)} (1R = ${fmtUsd(st.unitR)} ở bậc này)${st.keepR > 0 ? " · để 0 là tắt két" : ""}` : "điền số R muốn giữ trên sàn"}
+        </span>
+        {!(st.keepR > 0) && keepN > 0 ? <button type="button" className="btn btn-primary cap-suggest-btn" onClick={() => saveLad({ keepR: keepN })}><Check size={12} /> Bật két</button> : null}
+      </div>
+      {st.keepR > 0 ? (
+        <>
+          <div className="cap-vault-form">
+            <span className="jl-seg">
+              <button type="button" className={kind === "out" ? "jl-seg-on" : ""} onClick={() => setKind("out")}>Về két</button>
+              <button type="button" className={kind === "in" ? "jl-seg-on" : ""} onClick={() => setKind("in")}>Lấy về sàn</button>
+            </span>
+            <AmountInput value={amount} onChange={setAmount} placeholder="Số tiền" onEnter={submit} />
+            <input type="date" className="input" value={date} max={today} onChange={(e) => setDate(e.target.value)} />
+            <button type="button" className="btn btn-primary" disabled={!ok} onClick={submit}><Check size={13} /> {ok ? `Ghi ${kind === "out" ? "→ két" : "← sàn"} ${fmtUsd(n)}` : "Ghi"}</button>
+          </div>
+          {st.toVault > 0 ? (
+            <p className="cap-suggest" style={{ color: "var(--accent)" }}>
+              Dư {fmtUsd(st.excess)} so với mức giữ — gợi ý chuyển về két {fmtUsd(st.toVault)}
+              <button type="button" className="btn btn-ghost cap-suggest-btn" onClick={() => { setKind("out"); setAmount(String(st.toVault)); }}>Điền số này</button>
+            </p>
+          ) : null}
+          <p className="field-hint" style={{ margin: "4px 0 0" }}>
+            Đây chỉ là đổi chỗ để tiền: bậc, vốn tính rủi ro và tiền mỗi lệnh vẫn tính trên tổng (sàn + két). Rút tiền thật trên sàn thì vẫn ghi ở tab Tài khoản như bình thường, đừng ghi "Rút" ở Bậc vốn.
+          </p>
+          {st.vaultList.length ? (
+            <div className="cap-ladder-hist">
+              {[...st.vaultList].reverse().map((d) => (
+                <div key={d.id} className={`cap-ladder-hrow is-${d.amount > 0 ? "vault" : "deposit"}`}>
+                  <span className="cap-ladder-hdate mono">{ddmm(d.date)}/{d.date.slice(2, 4)}</span>
+                  <span className="cap-ladder-hmain"><span className="cap-ladder-hkind">{d.amount > 0 ? "🏦 Về két" : "↩ Lấy về sàn"} {fmtUsd(Math.abs(d.amount))}</span></span>
+                  <span />
+                  <span className="cap-ladder-hdel">
+                    <ConfirmButton onConfirm={() => saveLad({ vault: (lad.vault || []).filter((x) => x.id !== d.id) })} />
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 function LadderBox({ market, st, today, onOpenRoadmap, onSave }) {
   const [open, setOpen] = useState("");
   const road = roadmapCalc(market, st, today);
@@ -914,6 +983,14 @@ function LadderBox({ market, st, today, onOpenRoadmap, onSave }) {
       <div className="cap-ladder-track" title={`${fmtUsd(lo)} → ${fmtUsd(st.next)}`}>
         <span className="cap-ladder-fill" style={{ width: `${pos}%` }} />
       </div>
+      {st.keepR > 0 ? (
+        <p className={`cap-vault-line ${st.toVault > 0 ? "is-out" : ""}`}>
+          🏦 Trên sàn <b className="mono">{fmtUsd(st.onBroker)}</b> <small>≈ {r1(st.unitR > 0 ? st.onBroker / st.unitR : 0)}R</small>
+          {" · "}Két <b className="mono">{fmtUsd(st.vault)}</b>
+          {" · "}giữ {r1(st.keepR)}R = <span className="mono">{fmtUsd(st.keep)}</span>
+          {st.toVault > 0 ? <> → <b>chuyển về két {fmtUsd(st.toVault)}</b></> : null}
+        </p>
+      ) : null}
       {st.pendingUp ? (
         <p className="cap-ladder-note is-up">▲ Lãi đã vượt mốc — từ thứ 2 tuần sau rủi ro {fmtPctVN(pct)} = {fmtUsd((st.next * pct) / 100)} (lãi từ lệnh chốt theo vốn cuối tuần; tiền nạp thì lên bậc ngay).</p>
       ) : null}
@@ -936,7 +1013,9 @@ function LadderBox({ market, st, today, onOpenRoadmap, onSave }) {
         <button type="button" className="btn btn-ghost" onClick={onOpenRoadmap}>Xem lộ trình →</button>
         <button type="button" className={`btn btn-ghost ${open === "dep" ? "is-on" : ""}`} onClick={() => toggle("dep")}>Nạp / rút</button>
         <button type="button" className={`btn btn-ghost ${open === "hist" ? "is-on" : ""}`} onClick={() => toggle("hist")}>Lịch sử bậc ({st.history.length})</button>
+        <button type="button" className={`btn btn-ghost ${open === "vault" ? "is-on" : ""}`} onClick={() => toggle("vault")}>🏦 Két{st.keepR > 0 ? ` (${fmtUsd(st.vault)})` : ""}</button>
       </div>
+      {open === "vault" ? <VaultBox market={market} st={st} today={today} onSave={onSave} /> : null}
       {open === "dep" ? <QuickDeposit market={market} today={today} onSave={onSave} onDone={() => setOpen("hist")} /> : null}
       {open === "hist" ? (
         st.history.length ? (

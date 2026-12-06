@@ -320,6 +320,7 @@ export const PAGE_HELP = {
     ],
     tips: [
       "Có nạp / rút cho mảng đang bật bậc vốn thì bấm \"Nạp / rút\" trong khung Bậc vốn để app tính lại bậc.",
+      "Không muốn để nhiều tiền trên sàn: bấm \"🏦 Két\", đặt số R giữ trên sàn (VD 12R). Lên bậc mà dư thì app (và tin 📶 của bot) gợi ý số tiền rút về; rút xong ghi \"Về két\" — bậc và tiền mỗi lệnh vẫn tính trên tổng sàn + két.",
       "Lộ trình → Chặng hiện tại có 2 thanh: Tiền (vàng = do giao dịch, xanh = tiền nạp) và Thời gian (tới mốc hạn đang nhắm, tam giác xanh = lần nạp, nhạt = dự kiến nạp). Thanh Tiền vượt vạch trắng là đi nhanh hơn kế hoạch; nhanh / chậm chỉ tính phần giao dịch.",
     ],
   },

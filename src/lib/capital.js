@@ -134,6 +134,14 @@ export function normalizeLadder(raw) {
       ? raw.deposits.filter((d) => d && /^\d{4}-\d{2}-\d{2}$/.test(d.date || "") && num(d.amount, 0) !== 0)
         .map((d) => ({ id: d.id || uid(), date: d.date, amount: num(d.amount, 0) })).sort((a, b) => a.date.localeCompare(b.date))
       : [],
+    // Két: chỉ giữ `keepR` R (1R = vốn bậc × mức chuẩn) trên sàn, phần dư chuyển về két. 0 = không dùng két.
+    keepR: Math.max(0, num(raw.keepR, 0)),
+    // Chuyển về két (số âm = lấy từ két về sàn): CHỈ đổi chỗ để tiền — vẫn là vốn của mảng, không đụng
+    // tới bậc / vốn tính rủi ro / lộ trình (khác "Rút" ở trên là tiền ra khỏi mảng thật).
+    vault: Array.isArray(raw.vault)
+      ? raw.vault.filter((d) => d && /^\d{4}-\d{2}-\d{2}$/.test(d.date || "") && num(d.amount, 0) !== 0)
+        .map((d) => ({ id: d.id || uid(), date: d.date, amount: num(d.amount, 0) })).sort((a, b) => a.date.localeCompare(b.date))
+      : [],
     // Lộ trình tới mục tiêu — chỉ để dự phóng / theo dõi, không đụng tới cách tính bậc.
     plan: normalizeRoadmap(raw.plan, raw),
   };
@@ -623,7 +631,17 @@ export function ladderState(plan, m, trades, resources, today = todayStr()) {
     w.r += x.r; w.n += 1;
     if (x.raw !== null) { w.raw += x.raw; if (Math.abs(x.raw) > 0.05 && Math.abs(x.r) < Math.abs(x.raw) * 0.85) w.small += 1; }
   });
+  // Két: tiền trên sàn = vốn − tiền đã chuyển về két. Mức giữ trên sàn = keepR × 1R chuẩn của bậc hiện tại;
+  // dư từ 1R trở lên thì gợi ý chuyển về két (làm tròn xuống 100). Thiếu thì không nhắc nạp (FX đòn bẩy lớn).
+  const vaultList = (lad.vault || []).filter((d) => d.date <= today);
+  const vault = vaultList.reduce((t, d) => t + d.amount, 0);
+  const unitR = (base * stdPct) / 100;
+  const keep = lad.keepR > 0 ? lad.keepR * unitR : 0;
+  const onBroker = equity - vault;
+  const excess = keep > 0 ? onBroker - keep : 0;
+  const toVault = keep > 0 && excess >= unitR ? Math.floor(excess / 100) * 100 : 0;
   return {
+    vault, vaultList, onBroker, keep, keepR: lad.keepR || 0, unitR, excess, toVault,
     weekR, stdPct,
     // Kỳ vọng mỗi lệnh và số lệnh/tuần thực tế từ ngày của bậc — quy R/tuần cần ra số lệnh cần đánh.
     perTrade: stdR.length ? sumStd / stdR.length : null,
