@@ -81,7 +81,7 @@ function StopAccountPanel({ info, accounts, onConfirm, onCancel }) {
 }
 
 export function AccountsList({ accounts, ledger, trades, timeframes, capitalPlan, onChange, onStopAccount, onMoveTrades, onMoveTradesBy, fxRates, onFxRatesChange, onView, editTarget, onEditConsumed }) {
-  const blank = { id: null, name: "", broker: "", currency: "USD", initialBalance: "", parentId: "", syncBrokerTime: true, timeframes: [], mt5Login: "" };
+  const blank = { id: null, name: "", broker: "", currency: "USD", initialBalance: "", parentId: "", syncBrokerTime: true, timeframes: [], mt5Login: "", dnseAccount: "" };
   const [form, setForm] = useState(blank);
   const [error, setError] = useState("");
   const setF = (k) => (v) => setForm((p) => ({ ...p, [k]: v }));
@@ -308,6 +308,11 @@ export function AccountsList({ accounts, ledger, trades, timeframes, capitalPlan
             hint="EA trên VPS báo lệnh mới kèm số này — khớp số thì lệnh tự vào đúng tài khoản, khung lấy theo khung của tài khoản.">
             <input className="input mono" inputMode="numeric" value={form.mt5Login || ""}
               onChange={(e) => setF("mt5Login")(e.target.value.replace(/\D/g, ""))} placeholder="VD: 213566823" />
+          </Field>
+          <Field label="Tiểu khoản DNSE (tùy chọn)"
+            hint="Lệnh khớp trên DNSE (tự lấy từ email báo cáo khớp lệnh mỗi ngày) vào đúng tài khoản này. Chỉ một tài khoản chứng khoán VN thì bỏ trống cũng được.">
+            <input className="input mono" inputMode="numeric" value={form.dnseAccount || ""}
+              onChange={(e) => setF("dnseAccount")(e.target.value.replace(/\D/g, ""))} placeholder="VD: 0001234567" />
           </Field>
         </div>
         {(timeframes || []).length ? (

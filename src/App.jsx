@@ -23,6 +23,7 @@ import { buildLinkIndex } from "./lib/linkIndex.js";
 import { countInlineImages, replaceInlineImages, uploadInlineImage } from "./lib/storage.js";
 import { normalizeJourneyLog } from "./lib/journeyLog.js";
 import { applyMt5Inbox, MT5_INBOX_KEY, MT5_SEEN_KEY } from "./lib/mt5Inbox.js";
+import { applyDnseInbox, DNSE_INBOX_KEY, DNSE_SEEN_KEY } from "./lib/dnseInbox.js";
 import { createTradeSync, mergeTrades } from "./lib/tradeSync.js";
 import { defaultCapitalPlan, normalizeCapitalPlan, splitMultiAccountMarkets, syncLadderBases } from "./lib/capital.js";
 
@@ -364,16 +365,41 @@ function AppShell({ onSignOut, userEmail }) {
         setTrades((cur) => mergeTrades(fresh.from, cur, fresh.to));
         mt5StateRef.current.trades = mergeTrades(fresh.from, mt5StateRef.current.trades, fresh.to);
       }
+      const toast = { added: [], linked: [], closed: [], partial: [] };
       const inbox = await safeGet(MT5_INBOX_KEY, []);
-      if (!Array.isArray(inbox) || !inbox.length) return;
-      const seen = await safeGet(MT5_SEEN_KEY, []);
-      const cur = mt5StateRef.current;
-      const r = applyMt5Inbox(inbox, Array.isArray(seen) ? seen : [], cur.trades, cur.resources, { capitalPlan: cur.capitalPlan, ledger: cur.ledger });
-      if (!r) return;
-      const changed = r.added.length || r.linked.length || r.closed.length;
-      if (changed || r.filled.length) await persistTrades(r.trades);
-      await safeSet(MT5_SEEN_KEY, r.seen);
-      if (changed) setMt5Toast({ added: r.added.filter((t) => !r.closed.includes(t)), linked: r.linked, closed: r.closed });
+      if (Array.isArray(inbox) && inbox.length) {
+        const seen = await safeGet(MT5_SEEN_KEY, []);
+        const cur = mt5StateRef.current;
+        const r = applyMt5Inbox(inbox, Array.isArray(seen) ? seen : [], cur.trades, cur.resources, { capitalPlan: cur.capitalPlan, ledger: cur.ledger });
+        if (r) {
+          const changed = r.added.length || r.linked.length || r.closed.length;
+          if (changed || r.filled.length) {
+            await persistTrades(r.trades);
+            mt5StateRef.current.trades = r.trades;
+          }
+          await safeSet(MT5_SEEN_KEY, r.seen);
+          toast.added.push(...r.added.filter((t) => !r.closed.includes(t)));
+          toast.linked.push(...r.linked);
+          toast.closed.push(...r.closed);
+        }
+      }
+      // Lệnh khớp trên DNSE (function dnse-sync hỏi DNSE Open API) — xem lib/dnseInbox.js
+      const dInbox = await safeGet(DNSE_INBOX_KEY, []);
+      if (Array.isArray(dInbox) && dInbox.length) {
+        const dSeen = await safeGet(DNSE_SEEN_KEY, []);
+        const cur = mt5StateRef.current;
+        const d = applyDnseInbox(dInbox, Array.isArray(dSeen) ? dSeen : [], cur.trades, cur.resources);
+        if (d) {
+          await persistTrades(d.trades);
+          mt5StateRef.current.trades = d.trades;
+          await safeSet(DNSE_SEEN_KEY, d.seen);
+          toast.added.push(...d.added.filter((t) => !d.closed.includes(t)));
+          toast.linked.push(...d.linked);
+          toast.closed.push(...d.closed);
+          toast.partial.push(...d.partial);
+        }
+      }
+      if (toast.added.length || toast.linked.length || toast.closed.length || toast.partial.length) setMt5Toast(toast);
     } finally {
       mt5StateRef.current.busy = false;
     }
@@ -1000,7 +1026,8 @@ function AppShell({ onSignOut, userEmail }) {
               view === "reminders" ? <RemindersPage reminders={reminders} onChange={persistReminders} resources={resources} slReminderSettings={slReminderSettings} onSlReminderSettingsChange={persistSlReminderSettings} symbolWatches={symbolWatches} onSymbolWatchesChange={(next) => persistSymbolWatches(next, symbolWatches)}
                   taskDone={taskDone} onTaskDoneChange={persistTaskDone} onSetupCheckLogChange={persistSetupCheckLog}
                   trades={trades} setupCheckLog={setupCheckLog} slMutedTrades={slMutedTrades} onSlMutedTradesChange={persistSlMutedTrades} /> :
-              view === "easl" ? <EaSlPage settings={slReminderSettings} onChange={persistSlReminderSettings} resources={resources} trades={trades} /> :
+              view === "easl" ? <EaSlPage settings={slReminderSettings} onChange={persistSlReminderSettings} resources={resources} trades={trades}
+                vn={{ capitalPlan, ledger, onPatchTrade: (id, patch) => persistTrades(trades.map((t) => (t.id === id ? { ...t, ...patch } : t))) }} /> :
               view === "equityindex" ? <EquityIndexPage resources={resources} ledger={ledger} trades={trades} /> :
               view === "capitaltracker" ? <CapitalTrackerPage accounts={capitalAccounts} entries={capitalEntries} flows={capitalFlows} onAccountsChange={persistCapitalAccounts} onEntriesChange={persistCapitalEntries} onFlowsChange={persistCapitalFlows} /> :
               view === "setuphub" ? (
@@ -1094,9 +1121,10 @@ function AppShell({ onSignOut, userEmail }) {
         <div className="undo-toast">
           <span>
             {[
-              mt5Toast.added.length ? `MT5 vừa thêm ${mt5Toast.added.length} lệnh: ${mt5Toast.added.map((t) => t.symbol).join(", ")}` : "",
+              mt5Toast.added.length ? `Sàn vừa thêm ${mt5Toast.added.length} lệnh: ${mt5Toast.added.map((t) => t.symbol).join(", ")}` : "",
               mt5Toast.closed.length ? `${mt5Toast.closed.length} lệnh đã đóng: ${mt5Toast.closed.map((t) => t.symbol).join(", ")} — đã điền lợi nhuận, giờ thoát` : "",
-              mt5Toast.linked.length ? `gắn ticket cho ${mt5Toast.linked.length} lệnh đã ghi` : "",
+              (mt5Toast.partial || []).length ? `chốt bớt ${mt5Toast.partial.map((t) => t.symbol).join(", ")}` : "",
+              mt5Toast.linked.length ? `gắn ${mt5Toast.linked.length} lệnh đã ghi với lệnh trên sàn` : "",
             ].filter(Boolean).join(" · ")}
           </span>
           {mt5Toast.added.length || mt5Toast.closed.length ? (

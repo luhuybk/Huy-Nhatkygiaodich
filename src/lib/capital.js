@@ -632,16 +632,23 @@ export function ladderState(plan, m, trades, resources, today = todayStr()) {
     if (x.raw !== null) { w.raw += x.raw; if (Math.abs(x.raw) > 0.05 && Math.abs(x.r) < Math.abs(x.raw) * 0.85) w.small += 1; }
   });
   // Két: tiền trên sàn = vốn − tiền đã chuyển về két. Mức giữ trên sàn = keepR × 1R chuẩn của bậc hiện tại;
-  // dư từ 1R trở lên thì gợi ý chuyển về két (làm tròn xuống 100). Thiếu thì không nhắc nạp (FX đòn bẩy lớn).
+  // két ban đầu ghi vào ngày bắt đầu bậc. Thiếu thì không nhắc nạp (FX đòn bẩy lớn).
   const vaultList = (lad.vault || []).filter((d) => d.date <= today);
   const vault = vaultList.reduce((t, d) => t + d.amount, 0);
   const unitR = (base * stdPct) / 100;
   const keep = lad.keepR > 0 ? lad.keepR * unitR : 0;
   const onBroker = equity - vault;
   const excess = keep > 0 ? onBroker - keep : 0;
-  const toVault = keep > 0 && excess >= unitR ? Math.floor(excess / 100) * 100 : 0;
+  // CHỈ gợi ý rút về két khi vừa LÊN BẬC (lần lên bậc sau lần ghi két gần nhất): dư = trên sàn − mức giữ theo
+  // bậc mới. Vốn đã chạm mốc mà tuần chưa chốt thì báo trước số sẽ rút theo bậc kế (nextToVault).
+  const lastUp = [...history].reverse().find((h) => h.kind === "up") || null;
+  const lastVault = vaultList.length ? vaultList[vaultList.length - 1].date : "";
+  const upPending = !!(lastUp && lastUp.date > lastVault);
+  const toVault = keep > 0 && upPending && excess >= 100 ? Math.floor(excess / 100) * 100 : 0;
+  const nextKeep = lad.keepR > 0 ? (lad.keepR * next * stdPct) / 100 : 0;
+  const nextToVault = nextKeep > 0 && equity >= next - 0.005 && onBroker - nextKeep >= 100 ? Math.floor((onBroker - nextKeep) / 100) * 100 : 0;
   return {
-    vault, vaultList, onBroker, keep, keepR: lad.keepR || 0, unitR, excess, toVault,
+    vault, vaultList, onBroker, keep, keepR: lad.keepR || 0, unitR, excess, toVault, upAt: upPending ? lastUp.date : "", nextKeep, nextToVault,
     weekR, stdPct,
     // Kỳ vọng mỗi lệnh và số lệnh/tuần thực tế từ ngày của bậc — quy R/tuần cần ra số lệnh cần đánh.
     perTrade: stdR.length ? sumStd / stdR.length : null,

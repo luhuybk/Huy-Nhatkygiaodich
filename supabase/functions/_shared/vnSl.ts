@@ -84,6 +84,16 @@ export function vnOpenTrades(trades: Record<string, unknown>[], accounts: { name
   return (trades || []).filter((t) => t && t.id && t.symbol && !t.exitDate && vnd.has(t.account as string) && t.direction !== "sell" && (!t.type || t.type === "trade"));
 }
 
+// Giá vào / SL của một lệnh: số bạn ghi ở trang SL hiện tại; chưa ghi giá vào thì lấy giá khớp mua từ sàn
+// (dnseEntry, đồng — email báo cáo khớp lệnh DNSE) quy ra nghìn đồng. qty = khối lượng mua (dnseQty).
+export function vnPosOf(t: Record<string, unknown>, saved: VnPos | undefined): VnPos & { qty: number; auto: boolean } {
+  const p = { ...(saved || {}) } as VnPos;
+  const de = num(t.dnseEntry);
+  const auto = !(num(p.entry) > 0) && de > 0;
+  if (auto) p.entry = Math.round(de) / 1000;
+  return { ...p, qty: num(t.dnseQty), auto };
+}
+
 export function vnSlRow(base: { id: string; symbol: string; account: string; date: string }, pos: VnPos | undefined, bars: VnBar[]): VnRow {
   const entry = num(pos?.entry), sl = num(pos?.sl);
   const last = bars[bars.length - 1];
@@ -164,7 +174,7 @@ export async function vnSlRun(supabase: Sb, userId: string, nowMs: number, opts:
   }
   const rows = open.map((t) => vnSlRow(
     { id: String(t.id), symbol: String(t.symbol).toUpperCase().trim(), account: String(t.account || ""), date: String(t.entryDate || "") },
-    pos[String(t.id)], bySym.get(String(t.symbol).toUpperCase().trim()) || [],
+    vnPosOf(t, pos[String(t.id)]), bySym.get(String(t.symbol).toUpperCase().trim()) || [],
   )).sort((a, b) => a.symbol.localeCompare(b.symbol));
 
   const sent = { ...(state.sent || {}) }, nosl = { ...(state.nosl || {}) };

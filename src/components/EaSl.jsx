@@ -322,7 +322,7 @@ function EaAccount({ g, alarm, muted, onMute, onHide, watchOn, now, graceMin }) 
   );
 }
 
-export function EaSlBody({ settings, onChange, resources, trades, data }) {
+export function EaSlBody({ settings, onChange, resources, trades, data, vn }) {
   const cfg = watchCfg(settings.eaWatch);
   // cfg.mute đã gộp cả tài khoản ẩn (cho máy chủ) — lưu lại thì dùng danh sách "không canh" gốc
   const raw = (settings.eaWatch && Array.isArray(settings.eaWatch.mute)) ? settings.eaWatch.mute.map(String) : [];
@@ -392,7 +392,7 @@ export function EaSlBody({ settings, onChange, resources, trades, data }) {
         </p>
       ) : null}
       <ThinkTraderSl data={data} trades={trades} now={now} />
-      <VnSlSection trades={trades} resources={resources} now={now} />
+      <VnSlSection trades={trades} resources={resources} now={now} {...(vn || {})} />
       <EaStats trades={trades} resources={resources} />
     </>
   );
@@ -570,7 +570,7 @@ export function SlHistoryGroup({ trade, resources }) {
 }
 
 // Trang riêng "SL hiện tại (EA)" (menu Theo dõi) — công tắc canh chừng EA ở đầu trang
-export function EaSlPage({ settings, onChange, resources, trades }) {
+export function EaSlPage({ settings, onChange, resources, trades, vn }) {
   const data = useEaData(true);
   const cfg = watchCfg(settings.eaWatch);
   return (
@@ -584,7 +584,7 @@ export function EaSlPage({ settings, onChange, resources, trades }) {
             title={cfg.enabled ? "Đang canh — bấm để tắt" : "Đang tắt — bấm để bật"} />
         </span>
       </div>
-      <EaSlBody settings={settings} onChange={onChange} resources={resources} trades={trades} data={data} />
+      <EaSlBody settings={settings} onChange={onChange} resources={resources} trades={trades} data={data} vn={vn} />
     </div>
   );
 }

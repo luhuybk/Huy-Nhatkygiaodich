@@ -8,19 +8,9 @@ import {
   applyDnsePlan, buildDnsePositions, buildDnseTrips, fmtMoney, fmtQty, parseDnseOrders, parseDnsePnl,
   reconcileDnse, tradeFromDnsePosition, withDnseTimes, DNSE_DATE_TOLERANCE_DAYS, DNSE_PROFIT_TOLERANCE,
 } from "../lib/dnseImport.js";
-
 // Đoán tài khoản dùng để ghi cổ phiếu Việt: ưu tiên tên có "vn"/"stock"/"chứng khoán"/"dnse",
 // không có thì chọn tài khoản ghi bằng VND, vẫn không có thì để người dùng tự chọn.
-function guessVnAccount(accounts, trades) {
-  const list = (accounts || []).filter((a) => a && a.name);
-  const byName = list.find((a) => /vn|stock|dnse|chứng khoán|co phieu|cổ phiếu/i.test(a.name));
-  if (byName) return byName.name;
-  const vnd = list.filter((a) => String(a.currency || "").toUpperCase() === "VND");
-  if (vnd.length === 1) return vnd[0].name;
-  const used = new Set((trades || []).map((t) => t.account));
-  const vndUsed = vnd.filter((a) => used.has(a.name));
-  return vndUsed.length === 1 ? vndUsed[0].name : "";
-}
+import { guessVnAccount } from "../lib/dnseInbox.js";
 
 function DropBox({ label, hint, file, onPick, onClear, required }) {
   const ref = useRef(null);

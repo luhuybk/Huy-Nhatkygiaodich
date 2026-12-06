@@ -439,8 +439,9 @@ function capDeposits(m: CapMarket, today: string) {
     .filter((d) => d && /^\d{4}-\d{2}-\d{2}$/.test(String(d.date || "")) && Number(d.amount) && String(d.date) >= String(l.from || "") && String(d.date) <= today)
     .map((d) => ({ date: String(d.date), amount: Number(d.amount) }));
 }
-// Két (bản chép phần két của ladderState): giữ keepR × 1R chuẩn trên sàn, dư từ 1R thì gợi ý chuyển về két.
-function capVaultHint(m: CapMarket, equity: number, base: number, pct: number, today: string) {
+// Két (bản chép phần két của ladderState): lên bậc thì giữ keepR × 1R chuẩn (của bậc `base`) trên sàn, phần dư
+// rút về két (làm tròn xuống 100). `soon` = báo trước khi mới chạm mốc, tuần chưa chốt.
+function capVaultHint(m: CapMarket, equity: number, base: number, pct: number, today: string, soon = false) {
   const l = m.ladder || {};
   const keepR = Math.max(0, Number(l.keepR) || 0);
   if (!(keepR > 0)) return "";
@@ -449,7 +450,8 @@ function capVaultHint(m: CapMarket, equity: number, base: number, pct: number, t
   const unit = (base * pct) / 100;
   const keep = keepR * unit;
   const onBroker = equity - vault;
-  const out = unit > 0 && onBroker - keep >= unit ? Math.floor((onBroker - keep) / 100) * 100 : 0;
+  const out = unit > 0 && onBroker - keep >= 100 ? Math.floor((onBroker - keep) / 100) * 100 : 0;
+  if (soon) return out > 0 ? `\n🏦 Lên bậc rồi thì giữ ${keepR}R = ${capMoney(Math.round(keep))} trên sàn → rút về két ≈ ${capMoney(out)}.` : "";
   return `\n🏦 Trên sàn ≈ ${capMoney(Math.round(onBroker))} · giữ ${keepR}R = ${capMoney(Math.round(keep))}`
     + (out > 0 ? ` → rút về két ${capMoney(out)} (rồi ghi "Về két" ở Bậc vốn)` : " — chưa cần rút");
 }
@@ -1212,7 +1214,8 @@ Deno.serve(async () => {
                 "🎯", "CHẠM MỐC BẬC VỐN", "🟢", name, undefined,
                 `Số dư ${capMoney(Math.round(lad.equity))} đã vượt mốc ${capMoney(Math.round(lad.next))} (+${pctVN(Number(m.ladder!.stepPct) || 20)} so với bậc ${capMoney(Math.round(lad.base))}).\n`
                 + `Từ thứ 2 tuần sau (${ddmm(shiftDateStr(weekNow, 7))}) 1 lệnh ${pctVN(pct)} = ${one(lad.next)} (đang ${one(lad.base)}) — giữ được số dư tới hết tuần là lên.\n`
-                + `Mốc tiếp theo: ${capMoney(Math.round(nextUp))}.`,
+                + `Mốc tiếp theo: ${capMoney(Math.round(nextUp))}.`
+                + capVaultHint(m, lad.equity, lad.next, pct, today, true),
               ),
             });
           }

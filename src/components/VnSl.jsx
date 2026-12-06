@@ -2,11 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { safeGet, safeSet } from "../lib/helpers.js";
 import { vnTime } from "../../supabase/functions/_shared/alertRecheck.ts";
-import { fetchVnBars, tickOf, VN_POS_KEY, VN_SL_KEY, vnOpenTrades, vnSlRow } from "../../supabase/functions/_shared/vnSl.ts";
+import { fetchVnBars, tickOf, VN_POS_KEY, VN_SL_KEY, vnOpenTrades, vnPosOf, vnSlRow } from "../../supabase/functions/_shared/vnSl.ts";
+import { vnRiskOf } from "../lib/dnseInbox.js";
 
 // Cổ phiếu VN (DNSE) ở trang SL hiện tại: không có EA / API sàn, nên bạn ghi giá vào + SL hiện tại cho từng lệnh đang mở
 // (lệnh lấy từ nhật ký: tài khoản tiền VND, chưa có ngày thoát). Trang tự tính mức SL theo luật EA khung D (nến VNDirect),
 // máy chủ nhắc Telegram 15:05 các ngày T2–T6 (supabase/functions/_shared/vnSl.ts). Bấm "Đã dời" = SL hiện tại thành mức mới.
+// Lệnh tự vào từ email DNSE có sẵn giá khớp + khối lượng: ghi SL ban đầu là app tính rủi ro (đồng, %) và điền vào lệnh.
 
 const ICON = { move: "📐", wait: "⏳", keep: "⏸", skip: "🆕", few: "…", nobars: "•", nosl: "🚨", noentry: "🚨" };
 const px = (v) => (v > 0 ? String(Number(Number(v).toFixed(3))).replace(".", ",") : "—");
@@ -23,7 +25,7 @@ function PxInput({ value, onCommit, placeholder }) {
   );
 }
 
-export function VnSlSection({ trades, resources, now }) {
+export function VnSlSection({ trades, resources, now, capitalPlan, ledger, onPatchTrade }) {
   const open = useMemo(() => vnOpenTrades(trades || [], (resources && resources.accounts) || []), [trades, resources]);
   const [pos, setPos] = useState(null);
   const [server, setServer] = useState(null);
@@ -59,10 +61,27 @@ export function VnSlSection({ trades, resources, now }) {
     setPos(next);
     safeSet(VN_POS_KEY, next);
   };
-  const rows = open.map((t) => vnSlRow(
-    { id: String(t.id), symbol: String(t.symbol).toUpperCase().trim(), account: String(t.account || ""), date: String(t.entryDate || "") },
-    (pos || {})[String(t.id)], bars[String(t.symbol).toUpperCase().trim()] || [],
-  )).sort((a, b) => a.symbol.localeCompare(b.symbol));
+  const ctx = { capitalPlan, ledger, accounts: (resources && resources.accounts) || [], trades };
+  const rows = open.map((t) => {
+    const p = vnPosOf(t, (pos || {})[String(t.id)]);
+    const row = vnSlRow(
+      { id: String(t.id), symbol: String(t.symbol).toUpperCase().trim(), account: String(t.account || ""), date: String(t.entryDate || "") },
+      p, bars[String(t.symbol).toUpperCase().trim()] || [],
+    );
+    return { ...row, qty: p.qty, auto: p.auto, trade: t };
+  }).sort((a, b) => a.symbol.localeCompare(b.symbol));
+  // Ghi SL ban đầu (ô SL, không phải nút "Đã dời") → rủi ro = (giá vào − SL) × khối lượng vào lệnh. Lệnh đã có
+  // rủi ro ghi tay thì để nguyên; riskFromSl = SL ban đầu đã dùng để tính — sửa đúng SL đó (gõ nhầm) thì tính
+  // lại, còn SL đã dời lên rồi sửa thì không đụng rủi ro ban đầu.
+  const commitSl = (r, v) => {
+    save(r.id, { sl: v });
+    const t = r.trade;
+    if (!onPatchTrade || !t || !(r.qty > 0)) return;
+    if (String(t.riskAmount ?? "").trim() && !(Number(t.riskFromSl) > 0 && Number(t.riskFromSl) === Number(r.sl))) return;
+    const k = vnRiskOf(t, r.entry, v, r.qty, ctx);
+    if (!k) return;
+    onPatchTrade(t.id, { riskAmount: String(k.amount), riskPercent: k.pct === null ? t.riskPercent : String(Number(k.pct.toFixed(2))), riskFromSl: v });
+  };
   const nosl = rows.filter((r) => r.st === "nosl" || r.st === "noentry").length;
   const move = rows.filter((r) => r.st === "move").length;
   const at = server && server.at ? server.at * 1000 : 0;
@@ -83,6 +102,10 @@ export function VnSlSection({ trades, resources, now }) {
           <div className="vnsl-rows">
             {rows.map((r) => {
               const warn = r.st === "move" || r.st === "nosl" || r.st === "noentry";
+              const rk = r.qty > 0 && r.sl > 0 ? vnRiskOf(r.trade, r.entry, r.sl, r.qty, ctx) : null;
+              const risk = r.qty > 0
+                ? `${r.qty.toLocaleString("vi-VN")} CP${r.auto ? " · giá vào từ sàn" : ""}${rk ? ` · rủi ro ${rk.amount.toLocaleString("vi-VN")}đ${rk.pct !== null ? ` = ${String(Number(rk.pct.toFixed(2))).replace(".", ",")}%` : ""}` : r.sl > 0 && r.sl >= r.entry ? " · SL đã qua giá vào" : ""}`
+                : "";
               const what = r.st === "move" ? <>cần dời <b className="mono">{px(r.sl)} → {px(r.newSl)}</b> <small>({r.note})</small></>
                 : r.st === "nosl" || r.st === "noentry" ? <b className="text-loss">🚨 {r.note}</b>
                   : r.st === "wait" ? r.note
@@ -94,8 +117,8 @@ export function VnSlSection({ trades, resources, now }) {
                   <span className="easl-icon">{ICON[r.st] || "•"}</span>
                   <span className="vnsl-sym"><b>{r.symbol}</b><small>{r.date ? r.date.slice(8, 10) + "/" + r.date.slice(5, 7) : ""}</small></span>
                   <label className="vnsl-f"><small>Giá vào</small><PxInput value={r.entry} placeholder="13,45" onCommit={(v) => save(r.id, { entry: v })} /></label>
-                  <label className="vnsl-f"><small>SL</small><PxInput value={r.sl} placeholder="12,80" onCommit={(v) => save(r.id, { sl: v })} /></label>
-                  <span className="vnsl-what">{what}</span>
+                  <label className="vnsl-f"><small>SL</small><PxInput value={r.sl} placeholder="12,80" onCommit={(v) => commitSl(r, v)} /></label>
+                  <span className="vnsl-what">{what}{risk ? <small className="vnsl-risk">{risk}</small> : null}</span>
                   {r.st === "move" || (r.st === "nosl" && r.newSl > 0) ? (
                     <button type="button" className="btn btn-ghost vnsl-done" onClick={() => save(r.id, { sl: r.newSl })}
                       title="Đã đặt / sửa lệnh điều kiện trên EntradeX theo mức này — ghi làm SL hiện tại">✅ Đã dời {px(r.newSl)}</button>
