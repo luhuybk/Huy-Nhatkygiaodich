@@ -9,7 +9,7 @@
 // --once        hôm nay đã kiểm xong thì bỏ qua (tác vụ chạy 2 lần: lần 2 chỉ để bù khi lần 1 vướng VPN)
 // --retry=HH:MM không vào được DNSE → nhắn Telegram "tắt VPN, thử lại lúc HH:MM" (không có = "hôm nay bỏ qua")
 // --dry         gửi lên máy chủ nhưng không nhắn, không ghi — xem kết quả so khớp
-// --probe       chỉ thử các kiểu orderCategory và in tên trường của lệnh điều kiện (lần đầu dò API)
+// --probe       in sổ lệnh từng kiểu orderCategory + tên trường (dò xem API có trả lệnh điều kiện không)
 //
 // Khoá: file .dnse-key (gitignore) do NGƯỜI DÙNG tự tạo, 2 dòng DNSE_API_KEY=… / DNSE_API_SECRET=… — script đọc lúc
 // chạy, không in ra. Chỉ ĐỌC (GET), không đặt / sửa / huỷ lệnh. Ký như supabase/functions/dnse-sync (SDK dnse-py).
@@ -129,36 +129,28 @@ async function main() {
     return;
   }
 
-  // Kiểu orderCategory của lệnh điều kiện: nhớ từ lần trước, chưa có thì dò (200 + có giá kích hoạt = chắc chắn)
-  let cat = state.category, orders = [];
-  const tryCat = async (c) => {
-    const out = [];
-    for (const acc of accs) {
-      const r = await dnseGet(`/accounts/${acc}/orders`, { marketType: "STOCK", orderCategory: c });
-      if (r.status !== 200) return null;
-      out.push(...listOf(r.data).map((o) => condOf(o, acc)));
-    }
-    return out;
-  };
-  if (cat) orders = (await tryCat(cat)) || null;
-  if (!cat || orders === null) {
-    let maybe = null;
-    cat = null;
-    for (const c of CANDIDATES) {
-      const got = await tryCat(c);
-      if (!got) continue;
-      if (got.some((o) => o.stop > 0)) { cat = c; orders = got; break; }
-      if (!maybe) maybe = { c, got };
-    }
-    if (!cat && maybe) { cat = maybe.c; orders = maybe.got; console.log(`(chưa chắc kiểu ${cat}: chưa có lệnh điều kiện nào để xác nhận)`); }
-    if (!cat) throw new Error("khoá API này không đọc được sổ lệnh điều kiện (mọi kiểu orderCategory đều bị từ chối)");
-    saveState({ category: cat });
+  // Dò 06/12/2026: DNSE BỎ QUA orderCategory (giá trị bừa cũng trả y hệt) và lệnh trả về không có giá kích hoạt.
+  // Nên hỏi sổ lệnh hôm nay một lần, chỉ giữ lệnh có giá kích hoạt (stopPrice / triggerPrice / condition…). Chưa từng
+  // thấy lệnh nào như vậy = CHƯA XÁC NHẬN API đọc được lệnh điều kiện → không gửi so khớp (tránh báo 🚨 "chưa có lệnh
+  // điều kiện" sai), chỉ in ra. Lần đầu thấy được thì nhớ confirmed và từ đó so khớp thật.
+  const orders = [];
+  for (const acc of accs) {
+    const r = await dnseGet(`/accounts/${acc}/orders`, { marketType: "STOCK", orderCategory: "CONDITIONAL" });
+    if (r.status !== 200) throw new Error(`DNSE ${r.status} khi đọc sổ lệnh: ${r.text.slice(0, 200)}`);
+    orders.push(...listOf(r.data).map((o) => condOf(o, acc)));
   }
-  const live = orders.filter((o) => o.stop > 0 && o.symbol && !DEAD.test(o.status) && !/^(NB|B|BUY)$/.test(o.side));
+  const withStop = orders.filter((o) => o.stop > 0 && o.symbol);
+  const live = withStop.filter((o) => !DEAD.test(o.status) && !/^(NB|B|BUY)$/.test(o.side));
+  const confirmed = state.confirmed || withStop.length > 0;
   live.forEach((o) => console.log(`  ${o.symbol} · cắt lỗ ${Math.round(o.stop * 1000).toLocaleString("vi-VN")} · ${o.qty.toLocaleString("vi-VN")} CP · ${o.status || "?"}`));
+  if (!confirmed) {
+    console.log(`Đọc được sổ lệnh DNSE (${orders.length} lệnh hôm nay) nhưng CHƯA thấy lệnh điều kiện nào có giá kích hoạt — chưa xác nhận API đọc được SL, không gửi so khớp. Tự kiểm SL trên EntradeX.`);
+    if (!DRY) saveState({ doneDay: today, at: Date.now() });
+    return;
+  }
   const out = await relay({ orders: live });
   console.log(out.text || "Không có lệnh CP VN đang mở trong nhật ký.");
-  if (!DRY) saveState({ category: cat, doneDay: today, at: Date.now() });
+  if (!DRY) saveState({ confirmed: true, doneDay: today, at: Date.now() });
 }
 
 main().catch(async (e) => {
