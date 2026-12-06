@@ -30,7 +30,7 @@
 // Deploy: supabase functions deploy dnse-sync --no-verify-jwt
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
-import { fillChat } from "../_shared/mt5Fill.ts";
+import { chanChat } from "../_shared/mt5Fill.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -192,7 +192,7 @@ function hhmm(iso: string) {
 async function notify(supabase: ReturnType<typeof createClient>, userId: string, items: { item: Item; was: number }[]) {
   if (!TELEGRAM || !items.length) return "off";
   const settings = ((await readKey(supabase, userId, "slReminderSettings")) || {}) as { telegramBotToken?: string };
-  const { chatId, topic } = fillChat();
+  const { chatId, topic } = chanChat("vn"); // chủ đề VN-Stock (chưa đặt thì về chủ đề vào lệnh)
   if (!settings.telegramBotToken || !chatId) return "no telegram";
   const res = ((await readKey(supabase, userId, "resources")) || {}) as { accounts?: { name?: string; dnseAccount?: string }[] };
   const accName = (acc: string) => (res.accounts || []).find((a) => a && String(a.dnseAccount || "").replace(/\D/g, "") === acc)?.name || `DNSE ${acc}`;
