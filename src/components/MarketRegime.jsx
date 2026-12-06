@@ -11,7 +11,7 @@ import { useAssetFilter } from "../lib/assetGroups.js";
 import {
   activeStates, cloneStates, emptyRegime, emptyState, GROUP_COLORS, groupOf, marketRegimesOf, REGIME_MIN_SAMPLE, REGIME_NONE, REGIME_TONES,
   regimeForAccount, regimeGroupsOf, regimeStats, riskBandText, riskFit, sameDayState, stateName, stateRiskBand, toneVars, tradeRegime, tradeState,
-  MACRO_KINDS, MACRO_LADDER, bandLevel, macroLevel, regimeMacro, tradeMacro, tradeRiskBand,
+  MACRO_KINDS, MACRO_LADDER, bandLevel, macroPct, regimeMacro, tradeMacro, tradeRiskBand,
 } from "../lib/marketRegime.js";
 
 const fmtPct = (v) => (v === null || v === undefined ? "—" : `${v.toFixed(1)}%`);
@@ -176,8 +176,7 @@ function RegimeRiskHint({ t, state, kind }) {
   const m = tradeMacro(t);
   const fit = riskFit(t, state);
   const pct = String(t.riskPercent || "").trim();
-  const lowered = m && band !== ghost && riskBandText(band) !== riskBandText(ghost);
-  const why = m ? ` (Ghost ${riskBandText(ghost)}, vĩ mô ${m.n}/2 → ${lowered ? "hạ khung" : "giữ nguyên"})` : "";
+  const why = m ? ` (Ghost ${riskBandText(ghost)}, vĩ mô ${m.n}/2)` : "";
   const prep = m && m.n === 2 && ghost.max === 0 ? " Vĩ mô ủng hộ — lọc sẵn mã, chờ chỉ số lên EMA21." : "";
   const text = band.max === 0
     ? `Khuyến nghị đứng ngoài${why}${fit === "over" ? ` — lệnh đang đi ${pct}%.` : "."}${prep}`
@@ -343,7 +342,7 @@ function RegimeSettings({ regimes, groups, accounts, onChange, onGroupsChange })
               <option value="vn">VN — S&P 500 xu hướng + DXY</option>
               <option value="off">Không dùng</option>
             </select>
-            <span className="field-hint">Form lệnh hỏi thêm 2 món, khung vốn cuối = khung trạng thái hạ theo số xác nhận.</span>
+            <span className="field-hint">Form lệnh hỏi thêm 2 món, khung vốn cuối = một con số theo khung trạng thái × số xác nhận.</span>
           </div>
           <span className="field-label">Tài khoản dùng chỉ số này</span>
           <div className="regime-accounts">
@@ -525,7 +524,7 @@ function MacroGrid({ st, regime }) {
                 <td className="mono"><b>{riskBandText(MACRO_LADDER[lv])}</b></td>
                 {MACRO_COLS.map((c, ci) => (
                   <Fragment key={c.label}>
-                    {cell(st.macro[lv][ci], c.n === null ? "theo Ghost" : `→ ${riskBandText(MACRO_LADDER[macroLevel(lv, kind, c.n)])}${lv === 0 && c.n === 2 ? " · lọc mã chờ" : ""}`)}
+                    {cell(st.macro[lv][ci], c.n === null ? "theo Ghost" : `→ ${riskBandText({ min: macroPct(lv, kind, c.n), max: macroPct(lv, kind, c.n) })}${lv === 0 && c.n === 2 ? " · lọc mã chờ" : ""}`)}
                   </Fragment>
                 ))}
               </tr>

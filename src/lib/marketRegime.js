@@ -236,25 +236,33 @@ export function bandLevel(band) {
   return 1;
 }
 
-// Bảng điều chỉnh (chốt 06/12/2026). Chỉ hạ, không bao giờ nâng khung của Ghost.
-//            US 2 · US 1          · US 0          | VN 2 · VN 1         · VN 0
-// 1.2–1.6%:  giữ  · 0.6–1.2%     · 0.3%          | giữ · 0.3%          · đứng ngoài
-// 0.6–1.2%:  giữ  · 0.6%         · 0.3%          | giữ · 0.3%          · đứng ngoài
-// 0.6%:      giữ  · 0.3%         · đứng ngoài    | giữ · 0.3%          · đứng ngoài
-// 0.3%:      giữ  · 0.3%         · đứng ngoài    | giữ · đứng ngoài    · đứng ngoài
-export function macroLevel(level, kind, n) {
-  if (level === null || !MACRO_KINDS[kind] || n >= 2) return level;
-  if (kind === "us") return n === 1 ? (level === 0 ? 0 : Math.max(1, level - 1)) : level >= 3 ? 1 : 0;
-  return n === 1 ? (level >= 2 ? 1 : 0) : 0;
+// Bảng gộp (chốt lại 06/12/2026 — đi MỘT con số, không đi khoảng). Mỗi hàng = bậc khung Ghost,
+// mỗi mảng = [0 xác nhận, 1 xác nhận, 2 xác nhận]. 0 = đứng ngoài.
+//            US 2 · US 1 · US 0       | VN 2 · VN 1       · VN 0
+// 1.2–1.6%:  1.6  · 1.2  · 0.3        | 1.6  · 0.3        · đứng ngoài
+// 0.6–1.2%:  1.2  · 0.6  · 0.3        | 1.2  · 0.3        · đứng ngoài
+// 0.6%:      0.6  · 0.3  · đứng ngoài | 0.6  · 0.3        · đứng ngoài
+// 0.3%:      0.3  · 0.3  · đứng ngoài | 0.3  · đứng ngoài · đứng ngoài
+// Kiểm SPX 2007–2026 (phá range ≈ vừa lập đỉnh 20 phiên): hàng đầu 2/2 +0,88%/tháng, 1/2 +0,82% (gần như nhau
+// → 1/2 vẫn đi 1.2), 0/2 −0,48% (ô tệ nhất → 0.3). VN 2018–2026: hàng đầu 1/2 −0,32%, hàng hai 1/2 −0,51% → VN chặt.
+const MACRO_PCT = {
+  us: { 4: [0.3, 1.2, 1.6], 3: [0.3, 0.6, 1.2], 2: [0, 0.3, 0.6], 1: [0, 0.3, 0.3], 0: [0, 0, 0] },
+  vn: { 4: [0, 0.3, 1.6], 3: [0, 0.3, 1.2], 2: [0, 0.3, 0.6], 1: [0, 0, 0.3], 0: [0, 0, 0] },
+};
+export function macroPct(level, kind, n) {
+  const row = MACRO_PCT[kind] && MACRO_PCT[kind][level];
+  if (!row || n === null || n === undefined) return null;
+  return row[Math.max(0, Math.min(2, n))];
 }
+// Khung cuối = một con số; không bao giờ vượt mức trên của khung Ghost (khung tự đặt lạ, VD ≤ 1%).
 export function macroAdjustBand(band, kind, n) {
-  if (!band || !MACRO_KINDS[kind] || n === null || n === undefined || n >= 2) return band;
-  const from = bandLevel(band);
-  const to = macroLevel(from, kind, n);
-  return to >= from ? band : { ...MACRO_LADDER[to] };
+  const p = macroPct(bandLevel(band), kind, n);
+  if (!band || p === null) return band;
+  const v = band.max !== null ? Math.min(p, band.max) : p;
+  return { min: v, max: v };
 }
 
-// Khung vốn cuối của lệnh: khung trạng thái Ghost, hạ theo vĩ mô nếu đã tick đủ hai món.
+// Khung vốn cuối của lệnh: một con số theo bảng gộp (khung Ghost × số xác nhận vĩ mô) khi đã tick đủ hai món; chưa tick thì là khung Ghost.
 export function tradeRiskBand(t, state) {
   const band = stateRiskBand(state);
   const m = tradeMacro(t);
@@ -268,7 +276,9 @@ export function riskFit(t, state) {
   const v = Math.round(pct * 100) / 100;
   if (band.max === 0) return v > 0 ? "over" : "in";
   if (band.max !== null && v > band.max) return "over";
-  if (band.min !== null && v < band.min) return "under";
+  // Khung một con số (VD 1.6%): lệnh làm tròn khối lượng xuống nên hụt chút — thiếu ≤ 10% vẫn tính đúng khung.
+  const floor = band.min !== null && band.min === band.max ? band.min * 0.9 : band.min;
+  if (floor !== null && v < Math.round(floor * 100) / 100) return "under";
   return "in";
 }
 
