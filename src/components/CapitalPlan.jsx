@@ -9,7 +9,7 @@ import {
   marketTierList, moveMarket, nextWeekKey, normalizeRRule, pickedTier, R_RULE_DEFAULT, R_WINDOWS, rWindowRanges, safestTier, setPick,
   sortTiers, suggestNextTier, thisWeekKey, tierMoney, tierShareOfTotal,
   ladderOn, ladderState, LADDER_DOWN_DEFAULT, LADDER_STEP_DEFAULT,
-  requiredMonthlyR, simulateRoadmap, snapshotPlanAt, ymAdd, ymDiff,
+  depositIn, requiredMonthlyR, simulateRoadmap, snapshotPlanAt, ymAdd, ymDiff,
 } from "../lib/capital.js";
 
 const DD_LABEL = { ok: "Ổn", warn: "Cảnh báo", cut: "Giảm risk" };
@@ -548,6 +548,46 @@ function LadderStepTrack({ market, st, today, monthlyR }) {
     return { ...m, due, weeksLeft, perWeek: st.pendingUp ? 0 : weeksLeft > 0 ? leftR / weeksLeft : null };
   }) : [];
   const pos = Math.max(0, Math.min(100, (doneR / needR) * 100));
+  const clampPct = (v) => Math.max(0, Math.min(100, v));
+  // Tiền nạp trong chặng: đẩy vốn lên thật (tính vào mốc) nhưng không phải công giao dịch — tô màu riêng
+  // trên thanh tiền, và so nhanh / chậm với kế hoạch chỉ bằng phần giao dịch.
+  const deps = st.history.filter((h) => h.kind === "deposit" && h.date >= start && h.amount > 0);
+  const depR = deps.reduce((t, h) => t + h.amount, 0) / unit;
+  const tradeR = doneR - depR;
+  const tradeW = clampPct((Math.max(0, tradeR) / needR) * 100);
+  const depW = Math.max(0, Math.min(100 - tradeW, ((tradeR < 0 ? Math.max(0, doneR) : depR) / needR) * 100));
+  // Thanh thời gian: từ ngày bắt đầu chặng tới mốc hạn đang nhắm (mốc kế hoạch; lỡ thì sang mốc 2, mốc 3).
+  const elapsedD = Math.max(0, daysBetween(start, today));
+  let time = null;
+  if (marks.length) {
+    let si = marks.findIndex((m) => m.due > today);
+    if (si < 0) si = marks.length - 1;
+    const total = Math.max(1, daysBetween(start, marks[si].due));
+    const at = (d) => clampPct((daysBetween(start, d) / total) * 100);
+    const plan = market.ladder.plan || {};
+    const dp = plan.snapshot || plan;
+    const planned = [];
+    (lad.deposits || []).filter((d) => d.date > today && d.date <= marks[si].due && d.amount > 0)
+      .forEach((d) => planned.push({ date: d.date, amount: d.amount, note: "đã ghi trước" }));
+    if (dp.depAmount > 0) {
+      for (let ym = ymAdd(today.slice(0, 7), 1); `${ym}-01` <= marks[si].due; ym = ymAdd(ym, 1)) {
+        const v = depositIn(dp, ym);
+        if (v > 0 && !planned.some((x) => x.date.slice(0, 7) === ym)) planned.push({ date: `${ym}-01`, amount: v, note: "theo kế hoạch nạp" });
+      }
+    }
+    const planDays = planMonths * 30.44;
+    const expectR = monthlyR * (elapsedD / 30.44);
+    const perWeekPlan = monthlyR / 4.345;
+    time = {
+      si, total, pos: clampPct((elapsedD / total) * 100), over: elapsedD > total,
+      ticks: marks.slice(0, si).map((m) => ({ k: m.k, label: m.label, pos: at(m.due) })),
+      deps: deps.map((h) => ({ date: h.date, amount: h.amount, pos: at(h.date) })),
+      planned: planned.map((x) => ({ ...x, pos: at(x.date) })),
+      expectPos: clampPct((elapsedD / planDays) * 100),
+      expectR, aheadW: perWeekPlan > 0 ? (tradeR - expectR) / perWeekPlan : 0,
+      planW: planDays / 7,
+    };
+  }
   const ups = st.history.filter((h) => h.kind === "up");
   const past = ups.map((h, i) => {
     const prev = i ? ups[i - 1].date : lad.from;
@@ -559,10 +599,43 @@ function LadderStepTrack({ market, st, today, monthlyR }) {
         <b>Chặng hiện tại: {fmtUsd(st.base)} → {fmtUsd(st.next)}</b>
         <span className="field-hint" style={{ margin: 0 }}>bắt đầu {dmy(start)} · {r1(elapsedW)} tuần trước</span>
       </div>
-      <div className="cap-ladder-track cap-road-track-bar"><span className="cap-ladder-fill" style={{ width: `${pos}%` }} /></div>
+      <div className="cap-dual">
+        <span className="cap-dual-l">Tiền</span>
+        <div className="cap-dual-bar" title={`Đã đạt ${r1(doneR)}/${r1(needR)}R`}>
+          <span className="cap-dual-fill is-trade" style={{ width: `${tradeW}%` }} />
+          {depW > 0 ? <span className="cap-dual-fill is-dep" style={{ left: `${tradeW}%`, width: `${depW}%` }} /> : null}
+          {time && !st.pendingUp ? <span className="cap-dual-expect" style={{ left: `${time.expectPos}%` }} title={`Theo kế hoạch, hôm nay lẽ ra đạt ${r1(Math.min(needR, time.expectR))}R`} /> : null}
+        </div>
+        <span className="cap-dual-v mono">{Math.round(pos)}%</span>
+        {time ? (
+          <>
+            <span className="cap-dual-l">Thời gian</span>
+            <div className={`cap-dual-bar is-time ${time.over ? "is-over" : ""}`} title={`${r1(elapsedW)} / ${r1(time.total / 7)} tuần tới ${marks[time.si].label}`}>
+              <span className="cap-dual-fill is-time" style={{ width: `${time.pos}%` }} />
+              {time.ticks.map((t) => <span key={t.k} className="cap-dual-tick" style={{ left: `${t.pos}%` }} title={`${t.label} (đã qua)`} />)}
+              {time.deps.map((d) => <span key={`d${d.date}${d.amount}`} className="cap-dual-dep" style={{ left: `${d.pos}%` }} title={`Nạp ${fmtUsd(d.amount)} · ${dmy(d.date)}`} />)}
+              {time.planned.map((d) => <span key={`p${d.date}`} className="cap-dual-dep is-plan" style={{ left: `${d.pos}%` }} title={`Dự kiến nạp ${fmtUsd(d.amount)} · ${dmy(d.date)} (${d.note})`} />)}
+            </div>
+            <span className="cap-dual-v mono">{Math.round(time.pos)}%</span>
+          </>
+        ) : null}
+      </div>
+      {time ? (
+        <div className="cap-dual-legend">
+          <span className={`cap-dual-verdict ${st.pendingUp || time.aheadW >= 0.5 ? "is-good" : time.aheadW <= -0.5 ? "is-bad" : ""}`}>
+            {st.pendingUp
+              ? `✓ Đủ chặng sau ${r1(elapsedW)} tuần — kế hoạch ${r1(time.planW)} tuần`
+              : time.aheadW >= 0.5 ? `▲ Nhanh hơn kế hoạch ≈ ${r1(time.aheadW)} tuần`
+                : time.aheadW <= -0.5 ? `▼ Chậm hơn kế hoạch ≈ ${r1(-time.aheadW)} tuần` : "● Đúng nhịp kế hoạch"}
+          </span>
+          <span>{r1(elapsedW)} / {r1(time.total / 7)} tuần tới {marks[time.si].label.replace(" · muộn nhất", "")} ({dmy(marks[time.si].due)})</span>
+          {!st.pendingUp ? <span><i className="cap-dual-key is-expect" /> vạch trắng = chỗ lẽ ra tới hôm nay</span> : null}
+          {deps.length || time.planned.length ? <span><i className="cap-dual-key is-dep" /> nạp{deps.length ? ` ${deps.map((d) => `${fmtUsd(d.amount)} ${dmy(d.date)}`).join(", ")}` : ""}{time.planned.length ? ` · dự kiến ${time.planned.map((d) => `${fmtUsd(d.amount)} ${dmy(d.date)}`).join(", ")}` : ""}</span> : null}
+        </div>
+      ) : null}
       <div className="cap-road-prog cap-step-r">
         <div><span>Cả chặng cần</span><b className="mono">{r1(needR)}R</b><small>+{lad.stepPct}% · 1R = {fmtUsd(unit)}</small></div>
-        <div className={doneR >= 0 ? "is-good" : "is-bad"}><span>Đã đạt</span><b className="mono">{doneR >= 0 ? "+" : "−"}{r1(Math.abs(doneR))}R</b><small>{elapsedW >= 1 ? `≈ ${r1(doneR / elapsedW)}R/tuần` : "gồm cả tiền nạp"}</small></div>
+        <div className={doneR >= 0 ? "is-good" : "is-bad"}><span>Đã đạt</span><b className="mono">{doneR >= 0 ? "+" : "−"}{r1(Math.abs(doneR))}R</b><small>{depR > 0.05 ? `giao dịch ${tradeR >= 0 ? "+" : "−"}${r1(Math.abs(tradeR))}R · nạp +${r1(depR)}R` : elapsedW >= 1 ? `≈ ${r1(tradeR / elapsedW)}R/tuần` : "từ đầu chặng"}</small></div>
         <div><span>Còn lại</span><b className="mono">{st.pendingUp ? "đã đủ ✓" : `${r1(leftR)}R`}</b><small>{st.pendingUp ? "lên bậc từ thứ 2 tuần sau" : fmtUsd(Math.max(0, st.next - st.equity))}</small></div>
       </div>
       {marks.length ? (

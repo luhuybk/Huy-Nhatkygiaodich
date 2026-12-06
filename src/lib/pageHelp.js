@@ -318,7 +318,10 @@ export const PAGE_HELP = {
       ["R chuẩn", "R tính theo mức rủi ro chuẩn của mảng (VD 1,2%). Lệnh bạn đi nhỏ hơn, VD 0,6%, thắng 3R thì chỉ được tính 1,5R chuẩn — vì nó chỉ đẩy vốn đi được một nửa. Lộ trình và mục tiêu R/tuần đều đếm bằng R chuẩn."],
       "drawdown", "R",
     ],
-    tips: ["Có nạp / rút cho mảng đang bật bậc vốn thì bấm \"Nạp / rút\" trong khung Bậc vốn để app tính lại bậc."],
+    tips: [
+      "Có nạp / rút cho mảng đang bật bậc vốn thì bấm \"Nạp / rút\" trong khung Bậc vốn để app tính lại bậc.",
+      "Lộ trình → Chặng hiện tại có 2 thanh: Tiền (vàng = do giao dịch, xanh = tiền nạp) và Thời gian (tới mốc hạn đang nhắm, tam giác xanh = lần nạp, nhạt = dự kiến nạp). Thanh Tiền vượt vạch trắng là đi nhanh hơn kế hoạch; nhanh / chậm chỉ tính phần giao dịch.",
+    ],
   },
   setuplib: {
     title: "Setup mẫu",
