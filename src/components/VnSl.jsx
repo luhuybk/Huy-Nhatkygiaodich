@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { safeGet, safeSet } from "../lib/helpers.js";
 import { vnTime } from "../../supabase/functions/_shared/alertRecheck.ts";
-import { fetchVnBars, tickOf, VN_POS_KEY, VN_SL_KEY, vnOpenTrades, vnPosOf, vnSlRow } from "../../supabase/functions/_shared/vnSl.ts";
+import { fetchVnBars, fetchVnFloor, VN_POS_KEY, VN_SL_KEY, vnOpenTrades, vnPosOf, vnSlRow } from "../../supabase/functions/_shared/vnSl.ts";
 import { vnRiskOf } from "../lib/dnseInbox.js";
 
 // Cổ phiếu VN (DNSE) ở trang SL hiện tại: không có EA / API sàn, nên bạn ghi giá vào + SL hiện tại cho từng lệnh đang mở
@@ -14,6 +14,9 @@ const ICON = { move: "📐", wait: "⏳", keep: "⏸", skip: "🆕", few: "…",
 const px = (v) => (v > 0 ? String(Number(Number(v).toFixed(3))).replace(".", ",") : "—");
 const parsePx = (s) => { const v = Number(String(s || "").replace(/\s/g, "").replace(",", ".")); return Number.isFinite(v) && v > 0 ? v : 0; };
 const barCache = new Map(); // mã → { at, bars } — đỡ gọi VNDirect lại mỗi lần gõ
+const floorCache = new Map(); // mã → HOSE / HNX / UPCOM (bước giá)
+const ddmm = (d) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : "");
+const pctVN = (v, k = 2) => String(Number(v.toFixed(k))).replace(".", ",");
 
 function PxInput({ value, onCommit, placeholder }) {
   const [v, setV] = useState(value > 0 ? px(value) : "");
@@ -30,6 +33,7 @@ export function VnSlSection({ trades, resources, now, capitalPlan, ledger, onPat
   const [pos, setPos] = useState(null);
   const [server, setServer] = useState(null);
   const [bars, setBars] = useState({});
+  const [floors, setFloors] = useState({});
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
   useEffect(() => {
@@ -40,13 +44,15 @@ export function VnSlSection({ trades, resources, now, capitalPlan, ledger, onPat
   const syms = useMemo(() => [...new Set(open.map((t) => String(t.symbol).toUpperCase().trim()))].sort(), [open]);
   const load = async (force = false) => {
     setLoading(true); setErr("");
-    const out = {}, bad = [];
+    const out = {}, bad = [], fl = {};
     for (const s of syms) {
+      if (!floorCache.has(s)) floorCache.set(s, await fetchVnFloor(s, true));
+      fl[s] = floorCache.get(s);
       const c = barCache.get(s);
       if (!force && c && Date.now() - c.at < 10 * 60 * 1000) { out[s] = c.bars; continue; }
       try { const b = await fetchVnBars(s, Date.now(), true); barCache.set(s, { at: Date.now(), bars: b }); out[s] = b; } catch (e) { bad.push(s); out[s] = []; }
     }
-    setBars(out); setLoading(false);
+    setBars(out); setFloors(fl); setLoading(false);
     if (bad.length) setErr(`Không lấy được nến: ${bad.join(", ")}`);
   };
   useEffect(() => { if (syms.length) load(); }, [syms.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -63,24 +69,37 @@ export function VnSlSection({ trades, resources, now, capitalPlan, ledger, onPat
   };
   const ctx = { capitalPlan, ledger, accounts: (resources && resources.accounts) || [], trades };
   const rows = open.map((t) => {
-    const p = vnPosOf(t, (pos || {})[String(t.id)]);
+    const sym = String(t.symbol).toUpperCase().trim();
+    const raw = (pos || {})[String(t.id)] || {};
+    const p = vnPosOf(t, raw);
     const row = vnSlRow(
-      { id: String(t.id), symbol: String(t.symbol).toUpperCase().trim(), account: String(t.account || ""), date: String(t.entryDate || "") },
-      p, bars[String(t.symbol).toUpperCase().trim()] || [],
+      { id: String(t.id), symbol: sym, account: String(t.account || ""), date: String(t.entryDate || "") },
+      p, bars[sym] || [], floors[sym] || "HOSE",
     );
-    return { ...row, qty: p.qty, auto: p.auto, trade: t };
+    // SL ban đầu: ô riêng; dữ liệu cũ chỉ có SL thì coi SL đó là ban đầu
+    const sl0 = Number(raw.sl0) > 0 ? Number(raw.sl0) : Number(raw.sl) > 0 && !(raw.log || []).length ? Number(raw.sl) : 0;
+    return { ...row, qty: p.qty, auto: p.auto, trade: t, sl0, log: raw.log || [], raw };
   }).sort((a, b) => a.symbol.localeCompare(b.symbol));
-  // Ghi SL ban đầu (ô SL, không phải nút "Đã dời") → rủi ro = (giá vào − SL) × khối lượng vào lệnh. Lệnh đã có
-  // rủi ro ghi tay thì để nguyên; riskFromSl = SL ban đầu đã dùng để tính — sửa đúng SL đó (gõ nhầm) thì tính
-  // lại, còn SL đã dời lên rồi sửa thì không đụng rủi ro ban đầu.
-  const commitSl = (r, v) => {
-    save(r.id, { sl: v });
+  // SL ban đầu → rủi ro = (giá vào − SL ban đầu) × khối lượng, điền vào lệnh. Lệnh đã có rủi ro ghi tay thì để
+  // nguyên; riskFromSl = SL ban đầu đã dùng để tính — sửa lại SL ban đầu (gõ nhầm) thì tính lại. Chưa dời lần nào
+  // thì SL hiện tại đi theo SL ban đầu.
+  const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+  const commitSl0 = (r, v) => {
+    const patch = { sl0: v };
+    if (!r.log.length) patch.sl = v;
+    save(r.id, patch);
     const t = r.trade;
     if (!onPatchTrade || !t || !(r.qty > 0)) return;
-    if (String(t.riskAmount ?? "").trim() && !(Number(t.riskFromSl) > 0 && Number(t.riskFromSl) === Number(r.sl))) return;
+    if (String(t.riskAmount ?? "").trim() && !(Number(t.riskFromSl) > 0 && Number(t.riskFromSl) === Number(r.sl0))) return;
     const k = vnRiskOf(t, r.entry, v, r.qty, ctx);
     if (!k) return;
     onPatchTrade(t.id, { riskAmount: String(k.amount), riskPercent: k.pct === null ? t.riskPercent : String(Number(k.pct.toFixed(2))), riskFromSl: v });
+  };
+  // SL hiện tại đổi (gõ tay hoặc nút "Đã dời") → ghi một dòng nhật ký dời SL
+  const moveSl = (r, v) => {
+    if (!(r.sl0 > 0)) return commitSl0(r, v);
+    if (!(v > 0) || v === r.sl) return;
+    save(r.id, { sl: v, log: [...r.log, { d: today, from: r.sl, to: v }] });
   };
   const nosl = rows.filter((r) => r.st === "nosl" || r.st === "noentry").length;
   const move = rows.filter((r) => r.st === "move").length;
@@ -102,10 +121,16 @@ export function VnSlSection({ trades, resources, now, capitalPlan, ledger, onPat
           <div className="vnsl-rows">
             {rows.map((r) => {
               const warn = r.st === "move" || r.st === "nosl" || r.st === "noentry";
-              const rk = r.qty > 0 && r.sl > 0 ? vnRiskOf(r.trade, r.entry, r.sl, r.qty, ctx) : null;
-              const risk = r.qty > 0
-                ? `${r.qty.toLocaleString("vi-VN")} CP${r.auto ? " · giá vào từ sàn" : ""}${rk ? ` · rủi ro ${rk.amount.toLocaleString("vi-VN")}đ${rk.pct !== null ? ` = ${String(Number(rk.pct.toFixed(2))).replace(".", ",")}%` : ""}` : r.sl > 0 && r.sl >= r.entry ? " · SL đã qua giá vào" : ""}`
-                : "";
+              // Rủi ro ban đầu: % giá = (giá vào − SL ban đầu) / giá vào; × khối lượng = tiền; ÷ vốn = % tài khoản
+              const rk = r.qty > 0 && r.sl0 > 0 ? vnRiskOf(r.trade, r.entry, r.sl0, r.qty, ctx) : null;
+              const pricePct = r.entry > 0 && r.sl0 > 0 && r.sl0 < r.entry ? ((r.entry - r.sl0) / r.entry) * 100 : null;
+              const risk = [
+                r.qty > 0 ? `${r.qty.toLocaleString("vi-VN")} CP${r.auto ? " (giá vào từ sàn)" : ""}` : "",
+                pricePct !== null ? `rủi ro ban đầu ${pctVN(pricePct, 1)}% giá` : "",
+                rk ? `${rk.amount.toLocaleString("vi-VN")}đ${rk.pct !== null ? ` = ${pctVN(rk.pct)}% TK` : ""}` : "",
+                r.log.length ? `dời ${r.log.length} lần` : "",
+              ].filter(Boolean).join(" · ");
+              const logTitle = r.log.map((x) => `${ddmm(x.d)}: ${px(x.from)} → ${px(x.to)}`).join("\n");
               const what = r.st === "move" ? <>cần dời <b className="mono">{px(r.sl)} → {px(r.newSl)}</b> <small>({r.note})</small></>
                 : r.st === "nosl" || r.st === "noentry" ? <b className="text-loss">🚨 {r.note}</b>
                   : r.st === "wait" ? r.note
@@ -113,14 +138,22 @@ export function VnSlSection({ trades, resources, now, capitalPlan, ledger, onPat
                       : r.st === "skip" ? "mới mua — bỏ qua nến đầu (như EA)"
                         : r.st === "few" ? "chưa đủ nến được tính" : r.note || (loading ? "đang lấy nến…" : "chưa tính");
               return (
-                <div key={r.id} className={`vnsl-row ${warn ? "easl-row-warn" : ""}`} title={`${r.account} · mua ${r.date}${r.price ? ` · giá ${px(r.price)}` : ""}${r.bar ? ` · tới nến ${r.bar}` : ""} · bước giá ${px(tickOf(r.price || r.entry || 1))}`}>
+                <div key={r.id} className={`vnsl-row ${warn ? "easl-row-warn" : ""}`} title={`${r.account} · mua ${r.date}${r.price ? ` · giá ${px(r.price)}` : ""}${r.bar ? ` · tới nến ${r.bar}` : ""} · sàn ${r.floor} · bước giá ${px(r.tick)}`}>
                   <span className="easl-icon">{ICON[r.st] || "•"}</span>
                   <span className="vnsl-sym"><b>{r.symbol}</b><small>{r.date ? r.date.slice(8, 10) + "/" + r.date.slice(5, 7) : ""}</small></span>
                   <label className="vnsl-f"><small>Giá vào</small><PxInput value={r.entry} placeholder="13,45" onCommit={(v) => save(r.id, { entry: v })} /></label>
-                  <label className="vnsl-f"><small>SL</small><PxInput value={r.sl} placeholder="12,80" onCommit={(v) => commitSl(r, v)} /></label>
-                  <span className="vnsl-what">{what}{risk ? <small className="vnsl-risk">{risk}</small> : null}</span>
+                  <label className="vnsl-f"><small>SL ban đầu</small><PxInput value={r.sl0} placeholder="12,80" onCommit={(v) => commitSl0(r, v)} /></label>
+                  <label className="vnsl-f"><small>SL hiện tại</small><PxInput value={r.log.length ? r.sl : 0} placeholder={r.sl0 > 0 ? px(r.sl0) : "—"} onCommit={(v) => moveSl(r, v)} /></label>
+                  <span className="vnsl-what">{what}{risk ? <small className="vnsl-risk">{risk}</small> : null}
+                    {r.log.length ? (
+                      <small className="vnsl-log" title={logTitle}>
+                        {r.log.slice(-3).map((x, i) => <span key={i}>{ddmm(x.d)} {px(x.from)}→{px(x.to)}</span>)}
+                        {r.log.length > 3 ? <span>… (+{r.log.length - 3})</span> : null}
+                      </small>
+                    ) : null}
+                  </span>
                   {r.st === "move" || (r.st === "nosl" && r.newSl > 0) ? (
-                    <button type="button" className="btn btn-ghost vnsl-done" onClick={() => save(r.id, { sl: r.newSl })}
+                    <button type="button" className="btn btn-ghost vnsl-done" onClick={() => moveSl(r, r.newSl)}
                       title="Đã đặt / sửa lệnh điều kiện trên EntradeX theo mức này — ghi làm SL hiện tại">✅ Đã dời {px(r.newSl)}</button>
                   ) : <span />}
                 </div>

@@ -1,15 +1,17 @@
 // Nhắc dời SL tay cho cổ phiếu Việt Nam (DNSE) — giống ThinkTrader: bot CHỈ NHẮC, bạn tự sửa lệnh điều kiện trên EntradeX.
 //
 // Lệnh đang mở = lệnh trong nhật ký thuộc tài khoản tiền VND, chưa có ngày thoát. Giá vào + SL hiện tại bạn ghi trên web
-// (trang SL hiện tại → mục Cổ phiếu VN), lưu ở app_data "vnSlPos" = { <id lệnh>: { entry, sl } } — giá theo nghìn đồng
-// như bảng điện (13.45 = 13.450đ). Bấm "Đã dời" trên web thì SL hiện tại đổi thành mức được nhắc.
+// (trang SL hiện tại → mục Cổ phiếu VN), lưu ở app_data "vnSlPos" = { <id lệnh>: { entry, sl0, sl, log } } — giá theo
+// nghìn đồng như bảng điện (13.45 = 13.450đ). sl0 = SL ban đầu (tính rủi ro % giá / % tài khoản), sl = SL hiện tại,
+// log = các lần dời [{ d, from, to }]. Bấm "Đã dời" trên web thì SL hiện tại đổi thành mức được nhắc + ghi log.
 // Nến D1 lấy ở dchart-api.vndirect.com.vn (công khai, không cần khoá). Mỗi ngày giao dịch chạy 1 lần sau giờ đóng cửa
 // (từ 15:05 VN, trong lượt tick mỗi phút của alert-relay), ghi bảng vào app_data "vnSl" cho web, tin Telegram gửi qua
 // chính alert-relay (có nút ✅ Đã thấy + nhắc lại).
 //
 // Luật = luật EA khung D1 (như scripts/thinktrader-sl.mjs): bỏ 1 nến đóng đầu sau ngày mua; đếm nến kiểu Inside Bar
 // Tracker V10; chưa BE = đáy thấp nhất 2 nến được tính, đã BE (SL ≥ giá vào) = 3 nến; mức 2 nến vượt giá vào thì lấy
-// mức 3 nến nếu tốt hơn hoà vốn + phí, không thì về hoà vốn + phí. Đệm = 2 bước giá (cổ phiếu không có spread như CFD).
+// mức 3 nến nếu tốt hơn hoà vốn + phí, không thì về hoà vốn + phí. Đệm = 2 bước giá (cổ phiếu không có spread như CFD);
+// bước giá theo sàn niêm yết (api-finfo.vndirect.com.vn): HOSE <10 → 0,01 · 10–<50 → 0,05 · ≥50 → 0,1; HNX/UPCoM 0,1.
 // Không bao giờ nới SL. Chỉ lệnh Mua (cổ phiếu cơ sở không bán khống).
 // Lệnh chưa ghi SL → dòng 🚨 trong cùng tin (mỗi ngày nhắc lại tới khi ghi).
 
@@ -20,17 +22,18 @@ export const VN_SL_KEY = "vnSl";
 const BARS_BEFORE_BE = 2, BARS_AFTER_BE = 3, SKIP_BARS = 1, COMBO_BARS = 3, PAD_TICKS = 2;
 const BE_FEE = 0.002; // ~0,1% thuế bán + phí hai chiều
 
-export type VnPos = { entry?: number; sl?: number };
+export type VnSlLog = { d: string; from: number; to: number };
+export type VnPos = { entry?: number; sl0?: number; sl?: number; log?: VnSlLog[] };
 export type VnBar = { t: number; open: number; high: number; low: number; close: number }; // t = 00:00 UTC ngày phiên
 export type VnRow = {
   id: string; symbol: string; account: string; date: string; entry: number; sl: number; price: number;
   st: "move" | "keep" | "skip" | "few" | "nobars" | "nosl" | "noentry" | "wait"; newSl: number; n: number; extreme: number;
-  be: boolean; bar: string; note: string; remindedAt?: number;
+  be: boolean; bar: string; note: string; remindedAt?: number; floor?: string; tick?: number;
 };
 
 const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
-// Bước giá HOSE (nghìn đồng): < 10 → 0,01; 10–< 50 → 0,05; ≥ 50 → 0,1. HNX/UPCoM bước 0,1 — mức nhắc lẻ 0,05 thì làm tròn xuống.
-export const tickOf = (p: number) => (p < 10 ? 0.01 : p < 50 ? 0.05 : 0.1);
+// Bước giá (nghìn đồng): HOSE < 10 → 0,01 (10đ); 10–< 50 → 0,05 (50đ); ≥ 50 → 0,1 (100đ). HNX / UPCoM mọi giá 0,1 (100đ).
+export const tickOf = (p: number, floor = "HOSE") => (floor && floor !== "HOSE" ? 0.1 : p < 10 ? 0.01 : p < 50 ? 0.05 : 0.1);
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
 const floorT = (x: number, t: number) => r3(Math.floor(x / t + 1e-7) * t);
 const ceilT = (x: number, t: number) => r3(Math.ceil(x / t - 1e-7) * t);
@@ -88,18 +91,22 @@ export function vnOpenTrades(trades: Record<string, unknown>[], accounts: { name
 // (dnseEntry, đồng — email báo cáo khớp lệnh DNSE) quy ra nghìn đồng. qty = khối lượng mua (dnseQty).
 export function vnPosOf(t: Record<string, unknown>, saved: VnPos | undefined): VnPos & { qty: number; auto: boolean } {
   const p = { ...(saved || {}) } as VnPos;
+  // Chưa dời lần nào: SL hiện tại = SL ban đầu
+  if (!(num(p.sl) > 0) && num(p.sl0) > 0) p.sl = p.sl0;
   const de = num(t.dnseEntry);
   const auto = !(num(p.entry) > 0) && de > 0;
   if (auto) p.entry = Math.round(de) / 1000;
   return { ...p, qty: num(t.dnseQty), auto };
 }
 
-export function vnSlRow(base: { id: string; symbol: string; account: string; date: string }, pos: VnPos | undefined, bars: VnBar[]): VnRow {
+export function vnSlRow(base: { id: string; symbol: string; account: string; date: string }, pos: VnPos | undefined, bars: VnBar[], floor = "HOSE"): VnRow {
+  const tickOfF = (p: number) => tickOf(p, floor);
   const entry = num(pos?.entry), sl = num(pos?.sl);
   const last = bars[bars.length - 1];
   const row: VnRow = {
     ...base, entry, sl, price: last ? last.close : 0, st: "nobars", newSl: 0, n: 0, extreme: 0,
     be: sl > 0 && entry > 0 && sl >= entry, bar: last ? new Date(last.t).toISOString().slice(0, 10) : "", note: "",
+    floor, tick: tickOfF(last ? last.close : entry || 1),
   };
   if (!(entry > 0)) { row.st = "noentry"; row.note = "chưa ghi giá vào"; return row; }
   if (!bars.length) { row.note = "không lấy được nến"; return row; }
@@ -109,14 +116,14 @@ export function vnSlRow(base: { id: string; symbol: string; account: string; dat
   const counted = countedCandles(bars);
   if (counted.length < n) { row.st = sl > 0 ? "few" : "nosl"; row.note = "chưa đủ nến được tính"; return row; }
   const ext = (k: number) => counted.slice(-k).reduce((m, i) => Math.min(m, bars[i].low), Infinity);
-  const tk = tickOf(row.price || entry);
-  const lvl = (x: number) => floorT(x - PAD_TICKS * tickOf(x), tickOf(x));
+  const tk = tickOfF(row.price || entry);
+  const lvl = (x: number) => floorT(x - PAD_TICKS * tickOfF(x), tickOfF(x));
   let extreme = ext(n);
   let newSl = lvl(extreme);
   let kind = row.be ? "đã BE" : "chưa BE";
   let toBE = false;
   if (!row.be && newSl > entry) {
-    const beSl = Math.max(ceilT(entry * (1 + BE_FEE), tickOf(entry)), r3(entry + tickOf(entry)));
+    const beSl = Math.max(ceilT(entry * (1 + BE_FEE), tickOfF(entry)), r3(entry + tickOfF(entry)));
     newSl = beSl; toBE = true; kind = "về hoà vốn + phí";
     if (counted.length >= BARS_AFTER_BE) {
       const e3 = ext(BARS_AFTER_BE), j = lvl(e3);
@@ -129,8 +136,20 @@ export function vnSlRow(base: { id: string; symbol: string; account: string; dat
   if (!(newSl >= sl + tk / 2)) { row.st = "keep"; row.note = `mức ${n} nến ${f2(newSl)} chưa tốt hơn SL đang có`; return row; }
   if (row.price > 0 && newSl >= row.price) { row.st = "wait"; row.note = `giá ${f2(row.price)} đã dưới mức mới ${f2(newSl)} — chờ`; return row; }
   row.st = "move";
-  row.note = `${what} · đệm ${PAD_TICKS} bước giá`;
+  row.note = `${what} · đệm ${PAD_TICKS} × ${f2(tickOfF(extreme || newSl))} (${floor})`;
   return row;
+}
+
+// Sàn niêm yết của mã (HOSE / HNX / UPCOM) — quyết định bước giá. Lỗi thì coi như HOSE.
+export async function fetchVnFloor(symbol: string, browser = false): Promise<string> {
+  try {
+    const res = await fetch(`https://api-finfo.vndirect.com.vn/v4/stocks?q=code:${encodeURIComponent(symbol)}&size=1`, {
+      headers: browser ? {} : { "User-Agent": "Mozilla/5.0", Accept: "application/json" }, signal: AbortSignal.timeout(10000),
+    });
+    const j = await res.json();
+    const f = String(j?.data?.[0]?.floor || "").toUpperCase();
+    return f === "HNX" || f === "UPCOM" ? f : "HOSE";
+  } catch { return "HOSE"; }
 }
 
 // browser = true: gọi từ trang web (VNDirect cho phép CORS), không đặt User-Agent
@@ -168,13 +187,15 @@ export async function vnSlRun(supabase: Sb, userId: string, nowMs: number, opts:
   const pos = (ps?.value || {}) as Record<string, VnPos>;
   const open = vnOpenTrades((tr?.value || []) as Record<string, unknown>[], (rs?.value?.accounts || []) as { name?: string; currency?: string }[]);
   const bySym = new Map<string, VnBar[]>();
+  const floors = new Map<string, string>();
   const errs: string[] = [];
   for (const sym of [...new Set(open.map((t) => String(t.symbol).toUpperCase().trim()))]) {
     try { bySym.set(sym, await fetchVnBars(sym, nowMs)); } catch (e) { errs.push(`${sym}: ${(e as Error).message}`); bySym.set(sym, []); }
+    floors.set(sym, await fetchVnFloor(sym));
   }
   const rows = open.map((t) => vnSlRow(
     { id: String(t.id), symbol: String(t.symbol).toUpperCase().trim(), account: String(t.account || ""), date: String(t.entryDate || "") },
-    vnPosOf(t, pos[String(t.id)]), bySym.get(String(t.symbol).toUpperCase().trim()) || [],
+    vnPosOf(t, pos[String(t.id)]), bySym.get(String(t.symbol).toUpperCase().trim()) || [], floors.get(String(t.symbol).toUpperCase().trim()) || "HOSE",
   )).sort((a, b) => a.symbol.localeCompare(b.symbol));
 
   const sent = { ...(state.sent || {}) }, nosl = { ...(state.nosl || {}) };
@@ -196,7 +217,7 @@ export async function vnSlRun(supabase: Sb, userId: string, nowMs: number, opts:
   for (const k of Object.keys(nosl)) if (!live.has(k)) delete nosl[k];
 
   const parts: string[] = [];
-  if (alarm.length) parts.push("🚨 CHƯA CÓ SL · Cổ phiếu VN", ...alarm, "→ Đặt lệnh điều kiện (cắt lỗ) trên EntradeX rồi ghi SL ở trang SL hiện tại");
+  if (alarm.length) parts.push("🚨 CHƯA CÓ SL · Cổ phiếu VN", ...alarm, "→ Đặt lệnh điều kiện (cắt lỗ) trên EntradeX rồi ghi SL ban đầu ở trang SL hiện tại");
   if (lines.length) parts.push(`${parts.length ? "\n" : ""}📐 DỜI SL TAY · Cổ phiếu VN D1`, ...lines, "→ Sửa lệnh điều kiện trên EntradeX, rồi bấm \"Đã dời\" ở trang SL hiện tại");
   const text = parts.join("\n");
   const out = { rows: rows.length, move: lines.length, nosl: alarm.length, errs, text: opts.dry ? text : undefined };

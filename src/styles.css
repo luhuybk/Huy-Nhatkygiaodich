@@ -3153,16 +3153,20 @@ button.nt-check:hover { filter: brightness(1.25); }
 .cap-dual-key.is-dep { background: #5b8def; }
 /* SL hiện tại · Cổ phiếu VN */
 .vnsl-rows { display: flex; flex-direction: column; }
-.vnsl-row { display: grid; grid-template-columns: 20px minmax(64px, 80px) 92px 92px minmax(160px, 1fr) auto; gap: 8px; align-items: center; padding: 5px 4px; border-top: 1px dashed var(--border); font-size: 12.5px; }
+.vnsl-row { display: grid; grid-template-columns: 20px minmax(64px, 80px) 86px 86px 86px minmax(160px, 1fr) auto; gap: 8px; align-items: center; padding: 5px 4px; border-top: 1px dashed var(--border); font-size: 12.5px; }
 .vnsl-sym { display: flex; flex-direction: column; line-height: 1.2; }
 .vnsl-sym small, .vnsl-f small { color: var(--text-dim); font-size: 10.5px; }
 .vnsl-f { display: flex; flex-direction: column; gap: 1px; }
 .vnsl-in { padding: 3px 6px; font-size: 12.5px; height: 28px; width: 100%; }
 .vnsl-what small { color: var(--text-dim); }
 .vnsl-what small.vnsl-risk { display: block; font-weight: 400; color: var(--text-dim); margin-top: 1px; }
+.vnsl-log { display: flex; flex-wrap: wrap; gap: 2px 8px; font-weight: 400; color: var(--text-dim); margin-top: 1px; }
+.vnsl-log span { font-family: var(--mono, ui-monospace, monospace); font-size: 10.5px; }
 .vnsl-done { padding: 3px 8px; font-size: 12px; white-space: nowrap; }
 @media (max-width: 640px) {
   .vnsl-row { grid-template-columns: 20px 1fr 1fr 1fr; }
+  .vnsl-sym { grid-column: 2 / -1; flex-direction: row; gap: 6px; align-items: baseline; }
+  .vnsl-f:first-of-type { grid-column-start: 2; }
   .vnsl-what, .vnsl-done { grid-column: 2 / -1; }
 }
 .vnsl-row.easl-row-warn .vnsl-what { color: #d97706; font-weight: 600; }
