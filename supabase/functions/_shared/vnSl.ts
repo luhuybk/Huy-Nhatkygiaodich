@@ -40,7 +40,9 @@ const ceilT = (x: number, t: number) => r3(Math.ceil(x / t - 1e-7) * t);
 const vnDay = (ms: number) => new Date(ms + 7 * 3600 * 1000).toISOString().slice(0, 10);
 const vnMin = (ms: number) => { const d = new Date(ms + 7 * 3600 * 1000); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
 const vnDow = (ms: number) => new Date(ms + 7 * 3600 * 1000).getUTCDay();
-const f2 = (x: number) => (x > 0 ? String(Number(x.toFixed(3))).replace(".", ",") : "—");
+// Giá nghìn đồng → chuỗi đồng kiểu TradingView / bảng giá: 22,2 → "22.200"
+export const vnd = (x: number) => String(Math.round(x * 1000)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+const f2 = (x: number) => (x > 0 ? vnd(x) : "—");
 
 // Đếm nến giống Advanced Inside Bar Tracker V10 / CountedCandles của EA (bản JS: scripts/thinktrader-sl.mjs)
 export function countedCandles(c: VnBar[]) {
@@ -136,7 +138,7 @@ export function vnSlRow(base: { id: string; symbol: string; account: string; dat
   if (!(newSl >= sl + tk / 2)) { row.st = "keep"; row.note = `mức ${n} nến ${f2(newSl)} chưa tốt hơn SL đang có`; return row; }
   if (row.price > 0 && newSl >= row.price) { row.st = "wait"; row.note = `giá ${f2(row.price)} đã dưới mức mới ${f2(newSl)} — chờ`; return row; }
   row.st = "move";
-  row.note = `${what} · đệm ${PAD_TICKS} × ${f2(tickOfF(extreme || newSl))} (${floor})`;
+  row.note = `${what} · đệm ${PAD_TICKS} × ${f2(tickOfF(extreme || newSl))}đ (${floor})`;
   return row;
 }
 

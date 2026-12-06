@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { safeGet, safeSet } from "../lib/helpers.js";
 import { vnTime } from "../../supabase/functions/_shared/alertRecheck.ts";
-import { fetchVnBars, fetchVnFloor, VN_POS_KEY, VN_SL_KEY, vnOpenTrades, vnPosOf, vnSlRow } from "../../supabase/functions/_shared/vnSl.ts";
+import { fetchVnBars, fetchVnFloor, vnd, VN_POS_KEY, VN_SL_KEY, vnOpenTrades, vnPosOf, vnSlRow } from "../../supabase/functions/_shared/vnSl.ts";
 import { vnRiskOf } from "../lib/dnseInbox.js";
 
 // Cổ phiếu VN (DNSE) ở trang SL hiện tại: không có EA / API sàn, nên bạn ghi giá vào + SL hiện tại cho từng lệnh đang mở
@@ -11,8 +11,15 @@ import { vnRiskOf } from "../lib/dnseInbox.js";
 // Lệnh tự vào từ email DNSE có sẵn giá khớp + khối lượng: ghi SL ban đầu là app tính rủi ro (đồng, %) và điền vào lệnh.
 
 const ICON = { move: "📐", wait: "⏳", keep: "⏸", skip: "🆕", few: "…", nobars: "•", nosl: "🚨", noentry: "🚨" };
-const px = (v) => (v > 0 ? String(Number(Number(v).toFixed(3))).replace(".", ",") : "—");
-const parsePx = (s) => { const v = Number(String(s || "").replace(/\s/g, "").replace(",", ".")); return Number.isFinite(v) && v > 0 ? v : 0; };
+// Giá lưu theo nghìn đồng (22,2) nhưng hiện + nhập theo đồng như TradingView: 22.200. Dán "22200", "22.200", "22,200"
+// đều hiểu là 22.200đ; gõ kiểu cũ "22,2" (nghìn) vẫn được — số < 1.000 coi là nghìn đồng.
+const px = (v) => (v > 0 ? vnd(v) : "—");
+const parsePx = (s) => {
+  const t = String(s || "").replace(/[\sđ]/gi, "");
+  if (/^\d{1,3}([.,]\d{3})+$/.test(t)) return Number(t.replace(/[.,]/g, "")) / 1000;
+  const v = Number(t.replace(",", "."));
+  return !Number.isFinite(v) || !(v > 0) ? 0 : v >= 1000 ? v / 1000 : v;
+};
 const barCache = new Map(); // mã → { at, bars } — đỡ gọi VNDirect lại mỗi lần gõ
 const floorCache = new Map(); // mã → HOSE / HNX / UPCOM (bước giá)
 const ddmm = (d) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : "");
@@ -138,11 +145,11 @@ export function VnSlSection({ trades, resources, now, capitalPlan, ledger, onPat
                       : r.st === "skip" ? "mới mua — bỏ qua nến đầu (như EA)"
                         : r.st === "few" ? "chưa đủ nến được tính" : r.note || (loading ? "đang lấy nến…" : "chưa tính");
               return (
-                <div key={r.id} className={`vnsl-row ${warn ? "easl-row-warn" : ""}`} title={`${r.account} · mua ${r.date}${r.price ? ` · giá ${px(r.price)}` : ""}${r.bar ? ` · tới nến ${r.bar}` : ""} · sàn ${r.floor} · bước giá ${px(r.tick)}`}>
+                <div key={r.id} className={`vnsl-row ${warn ? "easl-row-warn" : ""}`} title={`${r.account} · mua ${r.date}${r.price ? ` · giá ${px(r.price)}` : ""}${r.bar ? ` · tới nến ${r.bar}` : ""} · sàn ${r.floor} · bước giá ${px(r.tick)}đ`}>
                   <span className="easl-icon">{ICON[r.st] || "•"}</span>
                   <span className="vnsl-sym"><b>{r.symbol}</b><small>{r.date ? r.date.slice(8, 10) + "/" + r.date.slice(5, 7) : ""}</small></span>
-                  <label className="vnsl-f"><small>Giá vào</small><PxInput value={r.entry} placeholder="13,45" onCommit={(v) => save(r.id, { entry: v })} /></label>
-                  <label className="vnsl-f"><small>SL ban đầu</small><PxInput value={r.sl0} placeholder="12,80" onCommit={(v) => commitSl0(r, v)} /></label>
+                  <label className="vnsl-f"><small>Giá vào</small><PxInput value={r.entry} placeholder="13.450" onCommit={(v) => save(r.id, { entry: v })} /></label>
+                  <label className="vnsl-f"><small>SL ban đầu</small><PxInput value={r.sl0} placeholder="12.800" onCommit={(v) => commitSl0(r, v)} /></label>
                   <label className="vnsl-f"><small>SL hiện tại</small><PxInput value={r.log.length ? r.sl : 0} placeholder={r.sl0 > 0 ? px(r.sl0) : "—"} onCommit={(v) => moveSl(r, v)} /></label>
                   <span className="vnsl-what">{what}{risk ? <small className="vnsl-risk">{risk}</small> : null}
                     {r.log.length ? (
@@ -161,7 +168,7 @@ export function VnSlSection({ trades, resources, now, capitalPlan, ledger, onPat
             })}
           </div>
         )}
-        <p className="field-hint" style={{ margin: "6px 0 0" }}>Giá theo nghìn đồng như bảng điện (13,45 = 13.450đ). Lệnh lấy từ nhật ký: tài khoản tiền VND, chưa có ngày thoát.</p>
+        <p className="field-hint" style={{ margin: "6px 0 0" }}>Giá theo đồng như TradingView — dán thẳng 22200 hoặc 22.200 (gõ 22,2 cũng hiểu là 22.200đ). Lệnh lấy từ nhật ký: tài khoản tiền VND, chưa có ngày thoát.</p>
       </div>
     </section>
   );
