@@ -171,7 +171,7 @@ export function EdgePage({ trades, resources, onOpenTrade }) {
         </>
       ) : (
         <p className="field-hint">
-          <b>Đi vốn theo thị trường chung (0,3% khi xấu / 1,6% khi tốt):</b> mới {regime.n} lệnh đã tick trạng thái có khung vốn
+          <b>Đi vốn theo thị trường chung (0,3% khi xấu / 1,8% khi tốt):</b> mới {regime.n} lệnh đã tick trạng thái có khung vốn
           {regime.untagged ? `, ${regime.untagged} lệnh có chỉ số nhưng chưa tick` : ""} — cần ít nhất 10 (tốt nhất trên 30) để so được.
           Tick trạng thái thị trường ở form lệnh (mục Thông tin lệnh) cho mỗi lệnh US / VN Stock.
         </p>

@@ -27,7 +27,7 @@ const num = (v, fallback) => {
 export function emptyCapitalMarket() {
   return {
     id: uid(), name: "", currency: "USD", rate: 1, allocated: 0, deposited: 0,
-    tiers: [0.6, 1.2, 1.6], defaultTier: 1.2, accountIds: [],
+    tiers: [0.6, 1.2, 1.8], defaultTier: 1.2, accountIds: [],
     // Mốc cầm chừng: mức thấp nhất, dùng khi setup vẫn hợp lệ nhưng đang sụt sâu hoặc thua
     // liên tiếp. Tách riêng khỏi `tiers` để app biết mà gợi ý đúng nó lúc chạm ngưỡng.
     holdTier: null,
@@ -98,7 +98,7 @@ export function defaultCapitalPlan() {
       { ...emptyCapitalMarket(), id: "vn-stock", name: "VN Stock", currency: "VND", rate: 25000, allocated: 20000, deposited: 500000000, holdTier: 0.3 },
       // FX là 3 tài khoản riêng biệt, mỗi tài khoản một mảng — tuần này tài khoản này tệ, tài
       // khoản kia tốt thì đi vốn khác nhau.
-      ...[1, 2, 3].map((i) => ({ ...emptyCapitalMarket(), id: `fx-${i}`, name: `FX ${i}`, allocated: 12500, deposited: 1000, tiers: [0.6, 1.2, 1.4, 1.6], holdTier: 0.3 })),
+      ...[1, 2, 3].map((i) => ({ ...emptyCapitalMarket(), id: `fx-${i}`, name: `FX ${i}`, allocated: 12500, deposited: 1000, tiers: [0.6, 1.2, 1.4, 1.8], holdTier: 0.3 })),
     ],
     picks: {},
   };

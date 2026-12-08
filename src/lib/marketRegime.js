@@ -218,13 +218,13 @@ export function tradeMacro(t) {
   return { kind: m.kind, n: items.filter((x) => m[x.id]).length, items: items.map((x) => ({ ...x, ok: m[x.id] })) };
 }
 
-// Bậc khung Ghost: 4 = 1.2–1.6%, 3 = 0.6–1.2%, 2 = 0.6%, 1 = 0.3%, 0 = đứng ngoài.
+// Bậc khung Ghost: 4 = 1.2–1.8%, 3 = 0.6–1.2%, 2 = 0.6%, 1 = 0.3%, 0 = đứng ngoài.
 export const MACRO_LADDER = [
   { min: 0, max: 0 },
   { min: 0.3, max: 0.3 },
   { min: 0.6, max: 0.6 },
   { min: 0.6, max: 1.2 },
-  { min: 1.2, max: 1.6 },
+  { min: 1.2, max: 1.8 },
 ];
 export function bandLevel(band) {
   if (!band) return null;
@@ -239,15 +239,15 @@ export function bandLevel(band) {
 // Bảng gộp (chốt lại 06/12/2026 — đi MỘT con số, không đi khoảng). Mỗi hàng = bậc khung Ghost,
 // mỗi mảng = [0 xác nhận, 1 xác nhận, 2 xác nhận]. 0 = đứng ngoài.
 //            US 2 · US 1 · US 0       | VN 2 · VN 1       · VN 0
-// 1.2–1.6%:  1.6  · 1.2  · 0.3        | 1.6  · 0.3        · đứng ngoài
+// 1.2–1.8%:  1.8  · 1.2  · 0.3        | 1.8  · 0.3        · đứng ngoài
 // 0.6–1.2%:  1.2  · 0.6  · 0.3        | 1.2  · 0.3        · đứng ngoài
 // 0.6%:      0.6  · 0.3  · đứng ngoài | 0.6  · 0.3        · đứng ngoài
 // 0.3%:      0.3  · 0.3  · đứng ngoài | 0.3  · đứng ngoài · đứng ngoài
 // Kiểm SPX 2007–2026 (phá range ≈ vừa lập đỉnh 20 phiên): hàng đầu 2/2 +0,88%/tháng, 1/2 +0,82% (gần như nhau
 // → 1/2 vẫn đi 1.2), 0/2 −0,48% (ô tệ nhất → 0.3). VN 2018–2026: hàng đầu 1/2 −0,32%, hàng hai 1/2 −0,51% → VN chặt.
 const MACRO_PCT = {
-  us: { 4: [0.3, 1.2, 1.6], 3: [0.3, 0.6, 1.2], 2: [0, 0.3, 0.6], 1: [0, 0.3, 0.3], 0: [0, 0, 0] },
-  vn: { 4: [0, 0.3, 1.6], 3: [0, 0.3, 1.2], 2: [0, 0.3, 0.6], 1: [0, 0, 0.3], 0: [0, 0, 0] },
+  us: { 4: [0.3, 1.2, 1.8], 3: [0.3, 0.6, 1.2], 2: [0, 0.3, 0.6], 1: [0, 0.3, 0.3], 0: [0, 0, 0] },
+  vn: { 4: [0, 0.3, 1.8], 3: [0, 0.3, 1.2], 2: [0, 0.3, 0.6], 1: [0, 0, 0.3], 0: [0, 0, 0] },
 };
 export function macroPct(level, kind, n) {
   const row = MACRO_PCT[kind] && MACRO_PCT[kind][level];
@@ -276,7 +276,7 @@ export function riskFit(t, state) {
   const v = Math.round(pct * 100) / 100;
   if (band.max === 0) return v > 0 ? "over" : "in";
   if (band.max !== null && v > band.max) return "over";
-  // Khung một con số (VD 1.6%): lệnh làm tròn khối lượng xuống nên hụt chút — thiếu ≤ 10% vẫn tính đúng khung.
+  // Khung một con số (VD 1.8%): lệnh làm tròn khối lượng xuống nên hụt chút — thiếu ≤ 10% vẫn tính đúng khung.
   const floor = band.min !== null && band.min === band.max ? band.min * 0.9 : band.min;
   if (floor !== null && v < Math.round(floor * 100) / 100) return "under";
   return "in";
