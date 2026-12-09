@@ -86,7 +86,8 @@ export function describeFilters(filters, resources, setupErrors, skills) {
   };
   const many = (v) => toFilterList(v).join(", ");
   const parts = [];
-  if (f.q) parts.push(/^[a-z0-9]+-\d/i.test(String(f.q).trim()) ? `Mã lệnh "${String(f.q).trim().toUpperCase()}…"` : `Symbol chứa "${f.q}"`);
+  if (f.q) parts.push(/^[a-z0-9]+-\d/i.test(String(f.q).trim()) ? `Mã lệnh "${String(f.q).trim().toUpperCase()}…"`
+    : /^\d{1,6}(\.\d+)?$/.test(String(f.q).trim()) ? `Số lệnh đuôi "${String(f.q).trim()}"` : `Symbol chứa "${f.q}"`);
   if (f.account) parts.push(`Tài khoản ${many(f.account)}`);
   if (f.year) parts.push(`Năm ${many(f.year)}`);
   if (f.month) parts.push(`Tháng ${many(f.month)}`);

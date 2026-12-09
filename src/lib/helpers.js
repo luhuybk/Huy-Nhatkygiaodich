@@ -1,5 +1,5 @@
 import { supabase } from "../supabaseClient.js";
-import { isCodeQuery, codeMatches, parseTradeCode } from "./tradeCode.js";
+import { isCodeQuery, isNumberQuery, codeMatches, parseTradeCode } from "./tradeCode.js";
 import { DEFAULT_RESOURCES, GRADE_OPTIONS, LEGACY_DEFAULT_SYMBOLS, LEGACY_SYMBOL_ALIASES, NOTE_TYPES, structureScoreNumber, SYMBOL_CATALOG, SYMBOL_CATALOG_VERSION, WEEKDAY_LABEL } from "./constants.js";
 // Vòng import với assetGroups.js là cố ý: hai bên chỉ gọi nhau bên trong hàm, không dùng lúc nạp module.
 import { assetGroupInfo, assetGroupOf } from "./assetGroups.js";
@@ -3851,9 +3851,12 @@ export function applyFilters(trades, filters, resources) {
   const accountWanted = expandAccountFilter(filters.account, resources && resources.accounts);
   const q = filters.q ? symbolSearchKey(filters.q) : "";
   const codeQ = isCodeQuery(filters.q);
+  const numQ = !codeQ && isNumberQuery(filters.q);
   return trades.filter((t) => {
     const r = computeResult(t);
-    if (q && (codeQ ? !codeMatches(t.code, filters.q) : !symbolSearchKey(t.symbol).includes(q))) return false;
+    if (q && (codeQ ? !codeMatches(t.code, filters.q)
+      : numQ ? !(codeMatches(t.code, filters.q) || symbolSearchKey(t.symbol).includes(q))
+      : !symbolSearchKey(t.symbol).includes(q))) return false;
     if (accountWanted && !accountWanted.has(t.account)) return false;
     if (!filterMatches(yearKey(t.entryDate), filters.year)) return false;
     if (!filterMatches((t.entryDate || "").slice(5, 7), filters.month)) return false;

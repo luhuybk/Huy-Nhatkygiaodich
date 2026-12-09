@@ -130,7 +130,7 @@ export function JournalFilters({ trades, resources, setupErrors, skills, filters
       <PresetBar trades={trades} resources={resources} setupErrors={setupErrors} skills={skills} filters={filters} setFilters={setFilters}
         presets={presets} onPresetsChange={onPresetsChange} />
       <div className="filter-bar">
-        <input className="input filter-q" placeholder="Tìm symbol hoặc mã lệnh (H4-26-001)..." value={filters.q || ""} onChange={(e) => set("q")(e.target.value)} />
+        <input className="input filter-q" placeholder="Tìm symbol, mã lệnh (H4-26-001) hoặc số lệnh (147)..." value={filters.q || ""} onChange={(e) => set("q")(e.target.value)} />
         <button type="button" className={`btn btn-ghost ${activeCount ? "filter-toggle-on" : ""}`} onClick={() => setOpen((v) => !v)}>
           <SlidersHorizontal size={13} /> Bộ lọc{activeCount ? ` (${activeCount})` : ""}
           {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}

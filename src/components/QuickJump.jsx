@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { isCodeQuery, codeMatches } from "../lib/tradeCode.js";
+import { isCodeQuery, isNumberQuery, codeMatches } from "../lib/tradeCode.js";
 import { CornerDownLeft, FileText, Hash, PlusCircle, Search, TrendingDown, TrendingUp } from "lucide-react";
 import { computeResult, dateKey, fmtR, symbolGroupKey, symbolSearchKey } from "../lib/helpers.js";
 
@@ -92,7 +92,7 @@ export function QuickJump({ navGroups, trades, newTradeKey, onClose, onGo, onOpe
     if (!words.length || words.every((w) => newTrade.text.includes(w))) out.push({ title: "Thao tác", items: [newTrade] });
 
     // Gõ mã lệnh ("h4-26-01") → ra thẳng các lệnh khớp đầu mã.
-    if (isCodeQuery(q)) {
+    if (isCodeQuery(q) || isNumberQuery(q)) {
       const hits = (trades || []).filter((t) => codeMatches(t.code, q))
         .sort((a, b) => String(a.code).localeCompare(String(b.code), "en", { numeric: true }))
         .slice(0, MAX_TRADES);
@@ -110,7 +110,7 @@ export function QuickJump({ navGroups, trades, newTradeKey, onClose, onGo, onOpe
           }),
         });
       }
-      return out;
+      if (isCodeQuery(q)) return out;
     }
 
     const symKey = symbolSearchKey(q);

@@ -127,8 +127,21 @@ export function previewTradeCode(trade, trades, accounts) {
 export function isCodeQuery(q) {
   return /^[a-z0-9]+-\d/i.test(String(q || "").trim());
 }
+// Chỉ gõ số ("147", "47", "147.2") → tìm theo SỐ THỨ TỰ: khớp mọi mã có số đuôi kết thúc bằng số đó
+// (H4-26-147, D-25-147, H4-26-147.2…), "147.2" thì đúng lệnh vào lại .2. Vẫn khớp cả symbol có số (US30).
+export function isNumberQuery(q) {
+  return /^\d{1,6}(\.\d+)?$/.test(String(q || "").trim());
+}
 export function codeMatches(code, q) {
   const c = String(code || "").toUpperCase();
   const s = String(q || "").trim().toUpperCase();
-  return !!c && !!s && c.startsWith(s);
+  if (!c || !s) return false;
+  if (isNumberQuery(s)) {
+    const p = parseTradeCode(c);
+    if (!p) return false;
+    const [n, sub] = s.split(".");
+    const num = String(p.num).padStart(3, "0");
+    return num.endsWith(n) && (sub === undefined || Number(sub) === p.sub);
+  }
+  return c.startsWith(s);
 }
