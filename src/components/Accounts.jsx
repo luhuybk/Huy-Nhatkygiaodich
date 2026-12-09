@@ -598,7 +598,27 @@ export function AccountDetail({ account, accounts, fxRates, ledger, trades, onBa
   );
 }
 
-export function AccountsSection({ accounts, ledger, trades, timeframes, capitalPlan, onStopAccount, onAccountsChange, onMoveTrades, onMoveTradesBy, onLedgerChange, fxRates, onFxRatesChange }) {
+// Bảng mã lệnh: mỗi tài khoản đang đánh số theo mã nào + nút đánh số lại toàn bộ (dùng khi vừa đổi mã
+// tài khoản và muốn lệnh cũ theo mã mới — làm sớm, trước khi mã lệnh được ghi ở nơi khác).
+function TradeCodePanel({ accounts, trades, onRenumber }) {
+  const yy = String(new Date().getFullYear()).slice(2);
+  const rows = (accounts || []).filter((a) => a && a.name && !a.closed && (trades || []).some((t) => t.account === a.name));
+  if (!rows.length || !onRenumber) return null;
+  return (
+    <div className="trade-code-panel">
+      <div className="trade-code-panel-text">
+        <b>Mã lệnh</b> — mỗi tài khoản đánh số riêng, mỗi năm đếm lại từ 001:{" "}
+        {rows.map((a, i) => (
+          <span key={a.id || a.name}>{i ? " · " : ""}{a.name} <span className="trade-code">{accountCodePrefix(a)}-{yy}-001</span></span>
+        ))}
+        . Muốn đổi mã thì sửa ô <i>Mã trong số lệnh</i> của tài khoản, rồi bấm đánh số lại để cả lệnh cũ theo mã mới.
+      </div>
+      <DangerConfirmButton label="Đánh số lại toàn bộ lệnh" confirmLabel="Bấm lần nữa — mọi lệnh được cấp lại mã" onConfirm={onRenumber} />
+    </div>
+  );
+}
+
+export function AccountsSection({ accounts, ledger, trades, timeframes, capitalPlan, onStopAccount, onAccountsChange, onMoveTrades, onMoveTradesBy, onLedgerChange, fxRates, onFxRatesChange, onRenumberCodes }) {
   const [tab, setTab] = useNavTab("accountsTab", "list");
   const [viewingId, setViewingId] = useState("");
   const [editTarget, setEditTarget] = useState(null);
@@ -628,6 +648,7 @@ export function AccountsSection({ accounts, ledger, trades, timeframes, capitalP
         <button className={`subtab ${tab === "list" ? "subtab-active" : ""}`} onClick={() => setTab("list")}>Tài khoản</button>
         <button className={`subtab ${tab === "flow" ? "subtab-active" : ""}`} onClick={() => setTab("flow")}>Nạp / Rút / Chuyển vốn</button>
       </div>
+      {tab === "list" ? <TradeCodePanel accounts={accounts} trades={trades} onRenumber={onRenumberCodes} /> : null}
       {tab === "list" ? <AccountsList accounts={accounts} ledger={ledger} trades={trades} timeframes={timeframes} capitalPlan={capitalPlan} onStopAccount={onStopAccount} onChange={onAccountsChange} onMoveTrades={onMoveTrades} onMoveTradesBy={onMoveTradesBy} fxRates={fxRates} onFxRatesChange={onFxRatesChange}
         onView={setViewingId} editTarget={editTarget} onEditConsumed={() => setEditTarget(null)} />
         : <CashFlowList accounts={accounts} ledger={ledger} onChange={onLedgerChange} />}

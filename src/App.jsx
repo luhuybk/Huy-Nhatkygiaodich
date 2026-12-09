@@ -1118,7 +1118,8 @@ function AppShell({ onSignOut, userEmail }) {
                 <AccountsSection accounts={resources.accounts} ledger={ledger} trades={trades} timeframes={resources.timeframes}
                   capitalPlan={capitalPlan} onStopAccount={handleStopAccount}
                   onAccountsChange={handleAccountsChange} onMoveTrades={handleMoveTrades} onMoveTradesBy={handleMoveTradesBy} onLedgerChange={persistLedger}
-                  fxRates={resources.fxRates} onFxRatesChange={(next) => persistResources({ ...resources, fxRates: next })} />
+                  fxRates={resources.fxRates} onFxRatesChange={(next) => persistResources({ ...resources, fxRates: next })}
+                  onRenumberCodes={() => persistTrades(trades.map((t) => (t && t.code ? { ...t, code: "" } : t)))} />
               ) :
               view === "capitalplan" ? (
                 <CapitalPlanPage plan={capitalPlan} onChange={persistCapitalPlan} trades={trades} resources={resources}
