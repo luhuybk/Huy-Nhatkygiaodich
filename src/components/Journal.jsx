@@ -130,7 +130,7 @@ export function JournalFilters({ trades, resources, setupErrors, skills, filters
       <PresetBar trades={trades} resources={resources} setupErrors={setupErrors} skills={skills} filters={filters} setFilters={setFilters}
         presets={presets} onPresetsChange={onPresetsChange} />
       <div className="filter-bar">
-        <input className="input filter-q" placeholder="Tìm theo symbol..." value={filters.q || ""} onChange={(e) => set("q")(e.target.value)} />
+        <input className="input filter-q" placeholder="Tìm symbol hoặc mã lệnh (H4-26-001)..." value={filters.q || ""} onChange={(e) => set("q")(e.target.value)} />
         <button type="button" className={`btn btn-ghost ${activeCount ? "filter-toggle-on" : ""}`} onClick={() => setOpen((v) => !v)}>
           <SlidersHorizontal size={13} /> Bộ lọc{activeCount ? ` (${activeCount})` : ""}
           {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
@@ -312,6 +312,7 @@ export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setu
           <CompletionBar done={completion.done} total={completion.total} percent={completion.percent} missing={missingCompletionFields(t)} />
           <div className="chart-row">
             <DetailGroup title="Thông tin">
+              {t.code ? <DetailRow label="Mã lệnh" value={<span className="mono trade-code">{t.code}{t.reentryOf ? " · vào lại" : ""}</span>} /> : null}
               <DetailRow label="Ngày entry" value={t.entryDate} />
               <DetailRow label="Giờ entry" value={t.entryTime} />
               <DetailRow label="Tài khoản" value={t.account ? <AccountTag name={t.account} accounts={resources && resources.accounts} /> : ""} />
@@ -490,6 +491,7 @@ export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setu
 // `num` = căn phải + chữ số đều bề ngang để so sánh theo cột. `soft` = dữ liệu ngữ cảnh, làm mờ
 // đi. `strong` = kết quả của lệnh, thứ mắt phải bắt được đầu tiên.
 const JOURNAL_COLUMNS = [
+  { id: "code", key: "code", label: "Mã", soft: true },
   { id: "entryDate", key: "entryDate", label: "Ngày" },
   { id: "account", key: "account", label: "Tài khoản", soft: true },
   { id: "symbol", key: "symbol", label: "Symbol" },
@@ -512,10 +514,10 @@ const JOURNAL_COLUMNS = [
 export const JOURNAL_COLUMN_IDS = JOURNAL_COLUMNS.map((c) => c.id);
 // Cột thêm sau này: bố cục cột đã lưu từ trước chưa có nó nên phải tự chèn vào, không thì không bao
 // giờ hiện. Tắt nó đi thì lưu kèm dấu "!id" để lần sau không bị chèn lại.
-const LATER_COLUMNS = ["asset"];
+const LATER_COLUMNS = ["asset", "code"];
 const withHiddenMarks = (ids) => [...ids, ...LATER_COLUMNS.filter((id) => !ids.includes(id)).map((id) => `!${id}`)];
 // Sáu cột trả lời được "lệnh gì, theo kịch bản nào, kết quả ra sao" — phần còn lại là ngữ cảnh.
-const JOURNAL_COMPACT = ["entryDate", "symbol", "setup", "profit", "rr", "status"];
+const JOURNAL_COMPACT = ["code", "entryDate", "symbol", "setup", "profit", "rr", "status"];
 
 export function normalizeJournalColumns(value) {
   if (!Array.isArray(value)) return JOURNAL_COLUMN_IDS;
@@ -724,6 +726,7 @@ export function JournalTable({ trades, resources, onEdit, onEditForm, onDelete, 
             );
             const C = Object.fromEntries(JOURNAL_COLUMNS.map((c) => [c.id, c]));
             const cells = {
+              code: td(C.code, t.code ? <span className={`trade-code ${t.reentryOf ? "is-re" : ""}`} title={t.reentryOf ? "Lệnh vào lại (re-entry)" : "Mã lệnh"}>{t.code}</span> : EMPTY, { className: "mono" }),
               entryDate: td(C.entryDate, t.entryDate || EMPTY, { className: "mono" }),
               account: td(C.account, t.account ? <AccountTag name={t.account} accounts={res.accounts} /> : EMPTY),
               symbol: td(C.symbol, <>{t.symbol}{t.homeRun ? <span className="homerun-tag" title={t.homeRunNote || "Lệnh home-run"}>🚀</span> : null}</>, { style: { fontWeight: 600 } }),

@@ -5,6 +5,7 @@ import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tool
 import { ACCENT, CURRENCIES, FLOW_TYPES, GRID, LOSS, MUTED, WIN, tooltipCursor, tooltipItemStyle, tooltipLabelStyle, tooltipStyle } from "../lib/constants.js";
 import { ChartCard, ConfirmButton, DangerConfirmButton, Field, IdSelect, MoneyInput, StatCard } from "./ui.jsx";
 import { assetGroupOfSymbol } from "../lib/assetGroups.js";
+import { accountCodePrefix } from "../lib/tradeCode.js";
 import { ACCOUNT_COLORS, accountColor, computeResult, familyScope, rootAccounts, totalOpenRisk, accountBalance, accountOpenRisk, buildBalanceCurve, buildGrowthSeries, closedOf, computeAdvancedMetrics, emptyFlow, fmt, fmtMoney, toUSD, uid, fxRate, missingFxAccounts } from "../lib/helpers.js";
 
 // Ngưỡng cảnh báo rủi ro tổng. 6% là "đang gánh nặng", 10% là một phiên xấu đủ thổi bay
@@ -81,7 +82,7 @@ function StopAccountPanel({ info, accounts, onConfirm, onCancel }) {
 }
 
 export function AccountsList({ accounts, ledger, trades, timeframes, capitalPlan, onChange, onStopAccount, onMoveTrades, onMoveTradesBy, fxRates, onFxRatesChange, onView, editTarget, onEditConsumed }) {
-  const blank = { id: null, name: "", broker: "", currency: "USD", initialBalance: "", parentId: "", syncBrokerTime: true, timeframes: [], mt5Login: "", dnseAccount: "" };
+  const blank = { id: null, name: "", broker: "", currency: "USD", initialBalance: "", parentId: "", syncBrokerTime: true, timeframes: [], mt5Login: "", dnseAccount: "", codePrefix: "" };
   const [form, setForm] = useState(blank);
   const [error, setError] = useState("");
   const setF = (k) => (v) => setForm((p) => ({ ...p, [k]: v }));
@@ -313,6 +314,11 @@ export function AccountsList({ accounts, ledger, trades, timeframes, capitalPlan
             hint="Lệnh khớp trên DNSE (tự lấy từ email báo cáo khớp lệnh mỗi ngày) vào đúng tài khoản này. Chỉ một tài khoản chứng khoán VN thì bỏ trống cũng được.">
             <input className="input mono" inputMode="numeric" value={form.dnseAccount || ""}
               onChange={(e) => setF("dnseAccount")(e.target.value.replace(/\D/g, ""))} placeholder="VD: 0001234567" />
+          </Field>
+          <Field label="Mã trong số lệnh"
+            hint={`Lệnh của tài khoản này đánh số ${accountCodePrefix(form)}-${String(new Date().getFullYear()).slice(2)}-001, 002… (mỗi năm đếm lại). Bỏ trống thì app tự đặt theo khung / tên. Đổi mã chỉ áp cho lệnh mới — lệnh cũ giữ mã đã cấp.`}>
+            <input className="input mono" value={form.codePrefix || ""} maxLength={6}
+              onChange={(e) => setF("codePrefix")(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))} placeholder={`Tự đặt: ${accountCodePrefix({ ...form, codePrefix: "" })}`} />
           </Field>
         </div>
         {(timeframes || []).length ? (

@@ -26,6 +26,7 @@ import { normalizeJourneyLog } from "./lib/journeyLog.js";
 import { applyMt5Inbox, MT5_INBOX_KEY, MT5_SEEN_KEY } from "./lib/mt5Inbox.js";
 import { applyDnseInbox, DNSE_INBOX_KEY, DNSE_SEEN_KEY } from "./lib/dnseInbox.js";
 import { createTradeSync, mergeTrades } from "./lib/tradeSync.js";
+import { ensureTradeCodes } from "./lib/tradeCode.js";
 import { defaultCapitalPlan, normalizeCapitalPlan, splitMultiAccountMarkets, syncLadderBases } from "./lib/capital.js";
 
 const Dashboard = lazy(() => import("./components/Dashboard.jsx").then((m) => ({ default: m.Dashboard })));
@@ -268,9 +269,16 @@ function AppShell({ onSignOut, userEmail }) {
         safeGet("capitalPlan", null),
         safeGet("journeyLog", null),
       ]);
-      setTrades(ts);
-      tradeSync.loaded(ts);
       const normRs = normalizeResources(rs);
+      // Mã lệnh (H4-26-001…): lệnh nào chưa có mã thì cấp luôn và lưu — lần đầu là đánh số cả lệnh cũ.
+      const coded = ensureTradeCodes(ts, normRs.accounts);
+      setTrades(coded);
+      tradeSync.loaded(ts);
+      if (coded !== ts) {
+        const { ok, value } = await tradeSync.save(coded);
+        if (value !== coded) setTrades(value);
+        noteSave("trades", value, ok);
+      }
       setResources(normRs);
       // Danh sách mã vừa cập nhật theo SYMBOL_CATALOG: ghi lại ngay để chỉ cập nhật một lần, và bot /
       // máy khác đọc thẳng cơ sở dữ liệu cũng thấy đúng danh sách mới.
@@ -403,7 +411,10 @@ function AppShell({ onSignOut, userEmail }) {
 
   // Lưu qua tradeSync: nơi khác (tab / máy khác) vừa lưu thì gộp theo từng lệnh, từng ô — không ghi đè
   // cả khối (lib/tradeSync.js). Đã gộp thì cập nhật lại danh sách đang hiện.
-  const persistTrades = useCallback(async (next) => {
+  const accountsRef = useRef(resources.accounts);
+  accountsRef.current = resources.accounts;
+  const persistTrades = useCallback(async (input) => {
+    const next = ensureTradeCodes(input, accountsRef.current);
     setTrades(next);
     const { ok, value } = await tradeSync.save(next);
     if (value !== next) setTrades((cur) => (cur === next ? value : mergeTrades(next, cur, value)));
@@ -746,7 +757,7 @@ function AppShell({ onSignOut, userEmail }) {
   const handleDuplicateTrades = (ids) => {
     const idSet = new Set(ids);
     // Vấn đề (lệch SL với sàn...) là của đúng lệnh gốc — bản sao không mang theo.
-    const copies = trades.filter((t) => idSet.has(t.id)).map((t) => ({ ...t, id: uid(), createdAt: Date.now(), issues: [] }));
+    const copies = trades.filter((t) => idSet.has(t.id)).map((t) => ({ ...t, id: uid(), createdAt: Date.now(), issues: [], code: "" }));
     if (copies.length) persistTrades([...trades, ...copies]);
   };
   const startNew = () => {

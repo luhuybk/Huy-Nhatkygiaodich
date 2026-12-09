@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { isCodeQuery, codeMatches } from "../lib/tradeCode.js";
 import { CornerDownLeft, FileText, Hash, PlusCircle, Search, TrendingDown, TrendingUp } from "lucide-react";
 import { computeResult, dateKey, fmtR, symbolGroupKey, symbolSearchKey } from "../lib/helpers.js";
 
@@ -90,6 +91,28 @@ export function QuickJump({ navGroups, trades, newTradeKey, onClose, onGo, onOpe
     const newTrade = { id: "a:new", kind: "action", label: "Thêm giao dịch mới", icon: PlusCircle, hint: newTradeKey, text: "them giao dich lenh moi new trade" };
     if (!words.length || words.every((w) => newTrade.text.includes(w))) out.push({ title: "Thao tác", items: [newTrade] });
 
+    // Gõ mã lệnh ("h4-26-01") → ra thẳng các lệnh khớp đầu mã.
+    if (isCodeQuery(q)) {
+      const hits = (trades || []).filter((t) => codeMatches(t.code, q))
+        .sort((a, b) => String(a.code).localeCompare(String(b.code), "en", { numeric: true }))
+        .slice(0, MAX_TRADES);
+      if (hits.length) {
+        out.push({
+          title: "Mã lệnh",
+          items: hits.map((t) => {
+            const r = computeResult(t);
+            const sell = t.direction === "sell";
+            return {
+              id: `tr:${t.id}`, kind: "trade", trade: t, icon: sell ? TrendingDown : TrendingUp,
+              label: `${t.code} · ${t.symbol || "—"} ${sell ? "Sell" : "Buy"} · ${ddmmyy(dateKey(t) || t.entryDate)}`,
+              hint: r.status === "open" ? "đang mở" : fmtR(r.rr), tone: r.status === "open" ? "" : r.outcome === "win" ? "win" : r.outcome === "loss" ? "loss" : "",
+            };
+          }),
+        });
+      }
+      return out;
+    }
+
     const symKey = symbolSearchKey(q);
     if (symKey.length >= 2) {
       const hits = symbols.filter((s) => s.key.includes(symKey))
@@ -104,7 +127,7 @@ export function QuickJump({ navGroups, trades, newTradeKey, onClose, onGo, onOpe
             const sell = t.direction === "sell";
             return {
               id: `tr:${t.id}`, kind: "trade", trade: t, icon: sell ? TrendingDown : TrendingUp,
-              label: `${t.symbol || "—"} ${sell ? "Sell" : "Buy"} · ${ddmmyy(dateKey(t) || t.entryDate)}`,
+              label: `${t.code ? `${t.code} · ` : ""}${t.symbol || "—"} ${sell ? "Sell" : "Buy"} · ${ddmmyy(dateKey(t) || t.entryDate)}`,
               hint: r.status === "open" ? "đang mở" : fmtR(r.rr), tone: r.status === "open" ? "" : r.outcome === "win" ? "win" : r.outcome === "loss" ? "loss" : "",
             };
           }),
@@ -120,7 +143,7 @@ export function QuickJump({ navGroups, trades, newTradeKey, onClose, onGo, onOpe
     matched.sort((a, b) => rank(b) - rank(a));
     if (matched.length) out.push({ title: words.length ? "Trang" : "Tất cả trang", items: matched.map((p) => ({ ...p, kind: "page", hint: p.tab ? p.group : "" })) });
     return out;
-  }, [q, pages, symbols, newTradeKey]);
+  }, [q, pages, symbols, newTradeKey, trades]);
 
   const flat = useMemo(() => sections.flatMap((s) => s.items), [sections]);
   useEffect(() => { setActive(0); }, [q]);
@@ -151,7 +174,7 @@ export function QuickJump({ navGroups, trades, newTradeKey, onClose, onGo, onOpe
         <div className="qj-input-row">
           <Search size={16} />
           <input className="qj-input" autoFocus value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onKeyDown}
-            placeholder="Gõ tên trang hoặc mã, VD: vốn, miss, xau…" spellCheck={false} autoComplete="off" />
+            placeholder="Gõ tên trang, mã hoặc số lệnh, VD: vốn, xau, h4-26-001…" spellCheck={false} autoComplete="off" />
           <kbd className="kbd-hint">Esc</kbd>
         </div>
         <div className="qj-list" ref={listRef}>

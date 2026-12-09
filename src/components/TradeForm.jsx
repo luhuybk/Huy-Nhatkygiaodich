@@ -6,6 +6,7 @@ import { RiskTierChips } from "./CapitalPlan.jsx";
 import { SlMoveLog } from "./SlMoveLog.jsx";
 import { MarketCondPicker, RegimeRiskChip, RegimeRiskNote } from "./MarketRegime.jsx";
 import { FxCondPicker } from "./FxStrength.jsx";
+import { accountCodePrefix, parseTradeCode, previewTradeCode } from "../lib/tradeCode.js";
 import { fxPairOf, fxScore } from "../lib/fxStrength.js";
 import { marketDrawdown, riskTierOptions } from "../lib/capital.js";
 import { ASSET_GROUPS, assetGroupInfo, assetGroupOf } from "../lib/assetGroups.js";
@@ -673,6 +674,57 @@ function TradeIssues({ items, types, onChange }) {
   );
 }
 
+// Mã lệnh (H4-26-001) + chọn "vào lại của lệnh nào" → mã thành H4-26-001.2. Mã do App cấp khi lưu;
+// ở đây chỉ xem trước. Ứng viên lệnh gốc: cùng mã giao dịch (chưa gõ mã thì cùng tài khoản), vào trước
+// hoặc cùng ngày, mới nhất trước.
+function TradeCodeField({ t, setT, trades, accounts }) {
+  const preview = useMemo(() => previewTradeCode(t, trades, accounts), [t, trades, accounts]);
+  const symKey = (s) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const candidates = useMemo(() => {
+    const all = (trades || []).filter((x) => x && x.id && x.id !== t.id);
+    const byId = new Map(all.map((x) => [x.id, x]));
+    // Bỏ các lệnh đang là "vào lại" của chính lệnh này (tránh vòng lặp).
+    const descendsFromMe = (x) => { let p = x, g = 0; while (p && p.reentryOf && g++ < 20) { if (p.reentryOf === t.id) return true; p = byId.get(p.reentryOf); } return false; };
+    const sym = symKey(t.symbol);
+    const day = t.entryDate || "9999-99-99";
+    const list = all.filter((x) => !descendsFromMe(x) && (sym ? symKey(x.symbol) === sym : x.account === t.account) && (x.entryDate || "") <= day)
+      .sort((a, b) => `${b.entryDate || ""} ${b.entryTime || ""}`.localeCompare(`${a.entryDate || ""} ${a.entryTime || ""}`))
+      .slice(0, 30);
+    const cur = t.reentryOf ? byId.get(t.reentryOf) : null;
+    if (cur && !list.includes(cur)) list.unshift(cur);
+    return list;
+  }, [trades, t.id, t.symbol, t.account, t.entryDate, t.reentryOf]);
+  const acc = (accounts || []).find((a) => a.name === t.account);
+  const saved = parseTradeCode(t.code);
+  const wrongPrefix = saved && acc && !t.reentryOf && saved.prefix !== accountCodePrefix(acc);
+  const ddmmyy = (d) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(2, 4)}` : "—");
+  return (
+    <Field label="Mã lệnh · vào lại"
+      hint={t.reentryOf ? "Lệnh vào lại mượn mã lệnh gốc + đuôi .2, .3…" : "Lệnh vào lại (re-entry) thì chọn lệnh gốc để mã thành H4-26-001.2"}>
+      <div className="trade-code-row">
+        <span className={`trade-code trade-code-lg ${t.reentryOf ? "is-re" : ""}`}
+          title={preview && preview !== t.code ? "Mã sẽ cấp khi lưu" : "Mã lệnh"}>
+          {preview || "—"}{preview && preview !== t.code ? <small> · khi lưu</small> : null}
+        </span>
+        <select className="input" value={t.reentryOf || ""} onChange={(e) => setT((prev) => ({ ...prev, reentryOf: e.target.value }))}>
+          <option value="">Không — lệnh mới</option>
+          {candidates.map((c) => (
+            <option key={c.id} value={c.id}>
+              Vào lại của {c.code || "(chưa có mã)"} · {c.symbol || "—"} {c.direction === "sell" ? "Sell" : "Buy"} · {ddmmyy(c.entryDate)}
+            </option>
+          ))}
+        </select>
+      </div>
+      {wrongPrefix ? (
+        <p className="trade-code-warn">
+          Mã đang là tài khoản <b>{saved.prefix}</b>, tài khoản hiện tại là <b>{accountCodePrefix(acc)}</b>.{" "}
+          <button type="button" className="link-btn" onClick={() => setT((prev) => ({ ...prev, code: "" }))}>Cấp lại mã theo tài khoản mới</button>
+        </p>
+      ) : null}
+    </Field>
+  );
+}
+
 export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills, trades, ledger, onSave, onCancel, onDirtyChange }) {
   const [t, setT] = useState(() => migrateReviewFields(initial || emptyTrade()));
   // Báo cho App biết form đã sửa gì chưa — để nút Back của chuột / trình duyệt hỏi lại trước khi
@@ -1133,6 +1185,7 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
               {ASSET_GROUPS.map((g) => <option key={g.key} value={g.key}>{g.label}</option>)}
             </select>
           </Field>
+          <TradeCodeField t={t} setT={setT} trades={trades} accounts={resources.accounts} />
         </div>
         <MarketCondPicker t={t} setT={setT} resources={resources} trades={trades} />
         <div data-flow="fxCond"><FxCondPicker t={t} setT={setT} trades={trades} /></div>

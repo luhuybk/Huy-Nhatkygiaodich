@@ -1,4 +1,5 @@
 import { supabase } from "../supabaseClient.js";
+import { isCodeQuery, codeMatches, parseTradeCode } from "./tradeCode.js";
 import { DEFAULT_RESOURCES, GRADE_OPTIONS, LEGACY_DEFAULT_SYMBOLS, LEGACY_SYMBOL_ALIASES, NOTE_TYPES, structureScoreNumber, SYMBOL_CATALOG, SYMBOL_CATALOG_VERSION, WEEKDAY_LABEL } from "./constants.js";
 // Vòng import với assetGroups.js là cố ý: hai bên chỉ gọi nhau bên trong hàm, không dùng lúc nạp module.
 import { assetGroupInfo, assetGroupOf } from "./assetGroups.js";
@@ -34,6 +35,9 @@ export function emptyTrade() {
   return {
     id: uid(),
     createdAt: Date.now(),
+    // Mã lệnh "H4-26-001" — App tự cấp khi lưu (lib/tradeCode.js). reentryOf = id lệnh gốc nếu đây là
+    // lệnh vào lại → mã thành "H4-26-001.2".
+    code: "", reentryOf: "",
     symbol: "", entryDate: "", entryTime: "", entryLink: "", entryImage: "",
     direction: "buy", account: "", timeframe: "", session: "",
     // Loại tài sản chọn tay — rỗng là tự nhận theo mã (assetGroups.js). Chỉ cần khi app nhận sai.
@@ -3557,12 +3561,19 @@ export function buildGrowthSeries(curve, initialBalance, granularity) {
 
 // Trả về giá trị dùng để so sánh khi sắp xếp bảng nhật ký. Trả null khi ô trống —
 // những dòng này luôn bị đẩy xuống cuối, dù đang sắp xếp tăng hay giảm dần.
+// Sắp theo mã lệnh: theo năm, mã tài khoản, số, đuôi vào lại — "H4-26-010" sau "H4-26-009".
+function tradeCodeSortKey(code) {
+  const p = parseTradeCode(code);
+  return p ? `${p.yy}|${p.prefix}|${String(p.num).padStart(6, "0")}|${String(p.sub).padStart(3, "0")}` : null;
+}
+
 export function tradeSortValue(t, key, resources) {
   const num = (v) => (v === "" || v === null || v === undefined || Number.isNaN(Number(v)) ? null : Number(v));
   const str = (v) => (v ? String(v).toLowerCase() : null);
   const r = computeResult(t);
   switch (key) {
     case "entryDate": return t.entryDate || null;
+    case "code": return tradeCodeSortKey(t.code);
     case "account": return str(t.account);
     case "symbol": return str(t.symbol);
     case "direction": return t.direction === "buy" ? 0 : t.direction === "sell" ? 1 : null;
@@ -3839,9 +3850,10 @@ export function accountOptions(accounts) {
 export function applyFilters(trades, filters, resources) {
   const accountWanted = expandAccountFilter(filters.account, resources && resources.accounts);
   const q = filters.q ? symbolSearchKey(filters.q) : "";
+  const codeQ = isCodeQuery(filters.q);
   return trades.filter((t) => {
     const r = computeResult(t);
-    if (q && !symbolSearchKey(t.symbol).includes(q)) return false;
+    if (q && (codeQ ? !codeMatches(t.code, filters.q) : !symbolSearchKey(t.symbol).includes(q))) return false;
     if (accountWanted && !accountWanted.has(t.account)) return false;
     if (!filterMatches(yearKey(t.entryDate), filters.year)) return false;
     if (!filterMatches((t.entryDate || "").slice(5, 7), filters.month)) return false;

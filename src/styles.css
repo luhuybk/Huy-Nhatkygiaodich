@@ -3257,3 +3257,12 @@ button.nt-check:hover { filter: brightness(1.25); }
 .risk-chip-todo { color: var(--pending); border-color: rgba(var(--pending-rgb), .5); background: rgba(var(--pending-rgb), .08); }
 .risk-chip-block { display: flex; width: 100%; margin-top: 8px; justify-content: center; }
 @media (max-width: 480px) { .risk-chip small { display: none; } .risk-chip { padding: 4px 7px; } }
+
+/* Mã lệnh H4-26-001 (lib/tradeCode.js) */
+.trade-code { font-family: 'IBM Plex Mono', monospace; font-size: 11.5px; letter-spacing: .2px; color: var(--text-dim); white-space: nowrap; }
+.trade-code.is-re { color: var(--accent); }
+.trade-code-row { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.trade-code-row .input { flex: 1; min-width: 0; }
+.trade-code-lg { flex: none; font-size: 13px; font-weight: 600; color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; }
+.trade-code-lg small { font-weight: 400; color: var(--text-dim); }
+.trade-code-warn { margin: 6px 0 0; font-size: 12.5px; color: var(--accent); }
