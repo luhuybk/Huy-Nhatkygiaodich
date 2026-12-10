@@ -10,6 +10,7 @@ import { BrokerReconcile } from "./BrokerReconcile.jsx";
 import { DnseImport } from "./DnseImport.jsx";
 import { FilterCompare } from "./FilterCompare.jsx";
 import { assetGroupInfo, assetGroupOf, assetGroupOptions } from "../lib/assetGroups.js";
+import { fmtSpreadPct, spreadPctOf, spreadTone, spreadToneClass } from "../lib/spreadLog.js";
 import { GRADE_OPTIONS, RESULT_FILTERS } from "../lib/constants.js";
 import { CHECKLIST_FILTERS, COMPLETION_FILTERS, describeFilters, ERROR_FILTERS, GRADE_FILTERS, ISSUE_FILTERS, HOMERUN_FILTERS, LESSON_FILTERS, MISTAKE_FILTERS, VARIANT_FILTERS, REVIEW_FILTERS, SCORE_FILTERS, SKILL_FILTERS } from "../lib/filterLabels.js";
 import { applyFilters, errorLabel, accountOptions, awaitingJournal, avgPillarScore, brokerPending, openTradeIssues, tradeIssues, issueStatusLabel, cleanFilters, sortedByOrder, countActiveFilters, filterFingerprint, fmtR, saveFilterPreset, tradeSetSummary, computeResult, computeRiskAlerts, dateKey, reviewState, fmt, fmtHold, fmtMoney, heatColor, holdHours, missingCompletionFields, normalizeSort, partialExitR, partialExitShareR, partialExitsOf, partialExitStats, sortTrades, tradeCompletion, skillLabel, tradeCurrency, tradeErrorState, tradeImageShots, tradeProfitUSD, tradesToCsv, yearKey } from "../lib/helpers.js";
@@ -317,6 +318,7 @@ export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setu
               <DetailRow label="Giờ entry" value={t.entryTime} />
               <DetailRow label="Tài khoản" value={t.account ? <AccountTag name={t.account} accounts={resources && resources.accounts} /> : ""} />
               <DetailRow label="Symbol" value={t.symbol} />
+              {spreadPctOf(t) !== null ? <DetailRow label="Spread / SL" value={`${fmtSpreadPct(spreadPctOf(t))}${t.spreadInfo ? ` · spread ${t.spreadInfo.spread} (${t.spreadInfo.broker === "think" ? "ThinkTrader" : "Exness"}${t.spreadInfo.pend ? ", lệnh chờ" : ""})` : ""}`} /> : null}
               {t.homeRun ? <DetailRow prose label="🚀 Home-run" value={t.homeRunNote || "Có — chưa ghi vì sao chạy mạnh"} /> : null}
               {t.ticket ? <DetailRow label="Ticket MT5" value={<span className="mono">#{t.ticket}</span>} /> : null}
               <DetailRow label="Hướng lệnh" value={t.direction === "buy" ? "Buy" : "Sell"} />
@@ -501,6 +503,7 @@ const JOURNAL_COLUMNS = [
   { id: "setup", key: "setup", label: "Setup" },
   { id: "timeframe", key: "timeframe", label: "TF", soft: true },
   { id: "riskPercent", key: "riskPercent", label: "%Risk", num: true, soft: true },
+  { id: "spread", key: "spread", label: "Spread/SL", num: true, soft: true },
   { id: "profit", key: "profit", label: "Lãi/Lỗ", num: true, strong: true },
   { id: "rr", key: "rr", label: "RR", num: true, strong: true },
   { id: "status", key: "status", label: "Kết quả" },
@@ -514,7 +517,7 @@ const JOURNAL_COLUMNS = [
 export const JOURNAL_COLUMN_IDS = JOURNAL_COLUMNS.map((c) => c.id);
 // Cột thêm sau này: bố cục cột đã lưu từ trước chưa có nó nên phải tự chèn vào, không thì không bao
 // giờ hiện. Tắt nó đi thì lưu kèm dấu "!id" để lần sau không bị chèn lại.
-const LATER_COLUMNS = ["asset", "code"];
+const LATER_COLUMNS = ["asset", "code", "spread"];
 const withHiddenMarks = (ids) => [...ids, ...LATER_COLUMNS.filter((id) => !ids.includes(id)).map((id) => `!${id}`)];
 // Sáu cột trả lời được "lệnh gì, theo kịch bản nào, kết quả ra sao" — phần còn lại là ngữ cảnh.
 const JOURNAL_COMPACT = ["code", "entryDate", "symbol", "setup", "profit", "rr", "status"];
@@ -726,6 +729,13 @@ export function JournalTable({ trades, resources, onEdit, onEditForm, onDelete, 
             );
             const C = Object.fromEntries(JOURNAL_COLUMNS.map((c) => [c.id, c]));
             const cells = {
+              spread: td(C.spread, (() => {
+                const v = spreadPctOf(t);
+                if (v === null) return EMPTY;
+                const tn = spreadTone(v, assetGroupOf(t, res) === "us");
+                const sp = t.spreadInfo;
+                return <span className={tn === "win" ? "" : spreadToneClass(tn)} title={sp ? `Spread ${sp.spread} lúc bấm nút ${sp.broker === "think" ? "ThinkTrader" : "Exness"}${sp.pend ? " (lệnh chờ)" : ""} — chiếm ${fmtSpreadPct(v)} khoảng entry→SL ≈ mất ${fmtSpreadPct(v)} R` : "Spread chiếm % khoảng entry→SL"}>{fmtSpreadPct(v)}</span>;
+              })(), { className: "mono" }),
               code: td(C.code, t.code ? <span className={`trade-code ${t.reentryOf ? "is-re" : ""}`} title={t.reentryOf ? "Lệnh vào lại (re-entry)" : "Mã lệnh"}>{t.code}</span> : EMPTY, { className: "mono" }),
               entryDate: td(C.entryDate, t.entryDate || EMPTY, { className: "mono" }),
               account: td(C.account, t.account ? <AccountTag name={t.account} accounts={res.accounts} /> : EMPTY),

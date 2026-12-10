@@ -10,6 +10,7 @@ import { accountCodePrefix, parseTradeCode, previewTradeCode } from "../lib/trad
 import { fxPairOf, fxScore } from "../lib/fxStrength.js";
 import { marketDrawdown, riskTierOptions } from "../lib/capital.js";
 import { ASSET_GROUPS, assetGroupInfo, assetGroupOf } from "../lib/assetGroups.js";
+import { fmtSpreadPct, spreadPctOf, spreadTone, spreadToneClass } from "../lib/spreadLog.js";
 import { GRADE_OPTIONS, sortStructureScores, STRUCTURE_SCORES, structureScoreNumber } from "../lib/constants.js";
 import { accountOpenRisk, accountTimeframes, openAccounts, emptyTradeIssue, ISSUE_MAX_IMAGES, ISSUE_STATUS, openTradeIssues, tradeIssues, avgPillarScore, clearBrokerFilled, computeResult, canonicalSymbol, looksTelexed, emptyReviewEntry, migrateReviewFields, REVIEW_MAX_IMAGES, REVIEW_TARGET_SHARE, reviewShare, MISTAKE_MAX_IMAGES, mistakeImages, todayStr, visibleFormSections, computeRiskAlerts, emptyPartialExit, emptyTrade, errorsForSetup, errorTree, errorLabel, setupErrorImages, fmt, IN_TRADE_MAX_IMAGES, isFieldMissing, isForexSymbol, PARTIAL_MAX, partialExitR, partialExitShareR, partialExitsOf, partialExitStats, sessionFromTime, setTradeClean, toggleTradeError, tradeCompletion, tradeSectionProgress, skillLabel, skillsForSetup, toggleTradeSkill, tradeImageShots } from "../lib/helpers.js";
 
@@ -1219,6 +1220,17 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
             </div>
           </Field>
         </div>
+        </div>
+        <div className="grid-3">
+          <Field label="Spread / SL (%)">
+            <input type="text" inputMode="decimal" className="input mono" value={t.spreadPct ?? ""} onChange={(e) => set("spreadPct")(e.target.value)} placeholder="tự điền khi bấm nút vào lệnh" />
+            <span className="field-hint">
+              {t.spreadInfo
+                ? `Đo lúc bấm nút ${t.spreadInfo.broker === "think" ? "ThinkTrader" : "Exness"}${t.spreadInfo.pend ? " (lệnh chờ)" : ""}: spread ${t.spreadInfo.spread}${t.spreadInfo.entry != null && t.spreadInfo.sl != null ? ` · entry ${t.spreadInfo.entry} → SL ${t.spreadInfo.sl}` : ""}`
+                : "Spread chiếm bao nhiêu % khoảng entry→SL ≈ mất bấy nhiêu % R mỗi lệnh."}
+              {spreadPctOf(t) !== null ? <b className={spreadToneClass(spreadTone(spreadPctOf(t), assetGroupOf(t, resources) === "us"))}> ≈ −{fmtSpreadPct(spreadPctOf(t))} R</b> : null}
+            </span>
+          </Field>
         </div>
         <RegimeRiskNote t={t} resources={resources} />
         <Field label="Quản trị vốn" incomplete={missing("riskAction")} flow="riskAction">

@@ -60,6 +60,8 @@ export function emptyTrade() {
     // Vấn đề kỹ thuật / vận hành của lệnh cần đi sửa (lệch SL với sàn, EA không kéo SL...) — khác
     // "Lỗi" là cái mình đánh sai. Mỗi vấn đề có trạng thái riêng tới khi xử lý xong.
     issues: [],
+    // Spread chiếm bao nhiêu % khoảng entry→SL (tự gắn từ nút điền lệnh — lib/spreadLog.js; sửa tay được)
+    spreadPct: "",
     checklist: {},
     hasLesson: false, lessonNote: "",
   };
@@ -3574,6 +3576,7 @@ export function tradeSortValue(t, key, resources) {
   switch (key) {
     case "entryDate": return t.entryDate || null;
     case "code": return tradeCodeSortKey(t.code);
+    case "spread": { const raw = String(t.spreadPct ?? "").replace(",", ".").replace("%", "").trim(); const v = Number(raw); return raw && Number.isFinite(v) ? v : null; }
     case "account": return str(t.account);
     case "symbol": return str(t.symbol);
     case "direction": return t.direction === "buy" ? 0 : t.direction === "sell" ? 1 : null;

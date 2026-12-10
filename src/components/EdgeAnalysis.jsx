@@ -8,6 +8,7 @@ import { StatCard } from "./ui.jsx";
 import { dateKey, expandAccountFilter, fmtR, inRange } from "../lib/helpers.js";
 import { useAssetFilter, assetGroupInfo, assetGroupOf } from "../lib/assetGroups.js";
 import { regimeGroupsOf } from "../lib/marketRegime.js";
+import { spreadBucket } from "../lib/spreadLog.js";
 import { closedR, EDGE_MIN_SAMPLE, edgeStats, groupEdge, lossShape, maxLossStreak, pctOf, rDistribution, regimeSizing, regimeToneOf, sizingImpact, tailDependence } from "../lib/edge.js";
 
 const pct = (v, d = 0) => (v === null || v === undefined || !Number.isFinite(v) ? "—" : `${(v * 100).toFixed(d)}%`);
@@ -29,6 +30,7 @@ const DIMENSIONS = [
   { id: "regime", label: "Thị trường chung", key: (t, _r, res) => regimeToneOf(t, res) || "Không áp dụng" },
   { id: "month", label: "Tháng", key: (t) => (dateKey(t) || "").slice(0, 7) },
   { id: "direction", label: "Hướng", key: (t) => (t.direction === "sell" ? "Sell" : "Buy") },
+  { id: "spread", label: "Spread / SL", key: (t) => spreadBucket(t) },
 ];
 
 function Bars({ dist }) {
@@ -197,6 +199,7 @@ export function EdgePage({ trades, resources, onOpenTrade }) {
         </table>
       </div>
       <p className="field-hint">Dòng mờ = dưới {EDGE_MIN_SAMPLE} lệnh, chưa đủ để kết luận. "Cần thắng" xanh khi tỉ lệ thắng thực tế đã vượt mức đó.</p>
+      {dim === "spread" ? <p className="field-hint">Spread / SL = spread lúc bấm nút điền lệnh (Exness / ThinkTrader) chiếm bao nhiêu % khoảng entry→SL — tự gắn vào lệnh từ 10/12/2026, lệnh trước đó là "Chưa đo". Mô phỏng 09/12: x% ≈ mất x% R mỗi lệnh; mốc chặn ở nút là 7% (CP Mỹ 12%).</p> : null}
     </div>
   );
 }

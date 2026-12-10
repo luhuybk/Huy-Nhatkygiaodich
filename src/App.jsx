@@ -24,6 +24,7 @@ import { buildLinkIndex } from "./lib/linkIndex.js";
 import { countInlineImages, replaceInlineImages, uploadInlineImage } from "./lib/storage.js";
 import { normalizeJourneyLog } from "./lib/journeyLog.js";
 import { applyMt5Inbox, MT5_INBOX_KEY, MT5_SEEN_KEY } from "./lib/mt5Inbox.js";
+import { attachSpreads, SPREAD_LOG_KEY } from "./lib/spreadLog.js";
 import { applyDnseInbox, DNSE_INBOX_KEY, DNSE_SEEN_KEY } from "./lib/dnseInbox.js";
 import { createTradeSync, mergeTrades } from "./lib/tradeSync.js";
 import { ensureTradeCodes } from "./lib/tradeCode.js";
@@ -468,6 +469,16 @@ function AppShell({ onSignOut, userEmail }) {
           toast.linked.push(...d.linked);
           toast.closed.push(...d.closed);
           toast.partial.push(...d.partial);
+        }
+      }
+      // Số đo spread / SL lúc bấm nút điền lệnh (Exness / ThinkTrader) → gắn vào lệnh vừa khớp — xem lib/spreadLog.js
+      const sLog = await safeGet(SPREAD_LOG_KEY, []);
+      if (Array.isArray(sLog) && sLog.length) {
+        const cur = mt5StateRef.current.trades;
+        const withSpread = attachSpreads(sLog, cur);
+        if (withSpread !== cur) {
+          await persistTrades(withSpread);
+          mt5StateRef.current.trades = withSpread;
         }
       }
       if (toast.added.length || toast.linked.length || toast.closed.length || toast.partial.length) setMt5Toast(toast);
