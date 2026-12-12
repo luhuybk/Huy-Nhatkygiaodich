@@ -90,12 +90,16 @@ export function attachSpreads(log, trades) {
 // ThinkTrader gửi kèm gói khớp (thinktrader-journal.mjs → mt5-journal "price"); Exness lấy ở lịch sử SL của EA
 // (app_data slHist:<số MT5>:<ticket>, ô "open" — có sau khi EA báo dòng SL đầu tiên của lệnh).
 // Dương = khớp TỆ hơn lúc bấm (Mua cao hơn / Bán thấp hơn). Lệnh thị trường gồm cả lúc chần chừ giữa bấm nút và bấm Đặt lệnh.
+// Trước mốc này nút Exness ghi "entry" của lệnh thị trường Fib→TT là entry KẾ HOẠCH chứ không phải giá sàn lúc bấm
+// (sửa 12/12/2026 10:54 VN) → trượt tính ra gồm cả đoạn giá đã chạy qua entry. Số đo thị trường Exness cũ hơn thì bỏ.
+const EXNESS_MARKET_REF_FROM = 1797045240000;
 export const SLIP_ODD = 50; // |trượt| > 50% R = gần như chắc đã sửa giá / SL sau khi bấm — hiện nhưng không tính trung bình
 const num = (v) => Number(String(v ?? "").replace(",", "."));
 export function slipOf(t) {
   const sp = t && t.spreadInfo;
   const fill = num(t && t.fillPrice), ref = num(sp && sp.entry), sl = num(sp && sp.sl);
   if (!sp || !(fill > 0) || !(ref > 0) || !(sl > 0)) return null;
+  if (sp.broker !== "think" && !sp.pend && !(Number(sp.at) >= EXNESS_MARKET_REF_FROM)) return null;
   const dist = Math.abs(ref - sl);
   if (!(dist > 0)) return null;
   const adverse = (t.direction === "sell" ? ref - fill : fill - ref);
