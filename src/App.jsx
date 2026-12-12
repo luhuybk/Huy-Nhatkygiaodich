@@ -10,8 +10,7 @@ import {
   BookOpen, PlusCircle, Database, LayoutDashboard, Star, StickyNote, Settings, Layers,
   Wallet, Hash, Grid3x3, Grid2x2, Target, TrendingUp, AlertTriangle, Ruler, PiggyBank,
   Shapes, GraduationCap, CalendarDays, LineChart as LineChartIcon, Bell, Menu, X, Gauge, ListChecks, Bug, Activity, CalendarRange, Stethoscope, TrendingDown, Scale,
-  NotebookPen, Globe2, Search, Shield, Pin, PinOff, ChevronRight, LogOut,
-} from "lucide-react";
+  NotebookPen, Globe2, Search, Shield, Pin, PinOff, ChevronRight, LogOut, Coins } from "lucide-react";
 import "./styles.css";
 import { DEFAULT_RESOURCES, DEFAULT_UI_SETTINGS, DEFAULT_PRINCIPLES, THEME_PRESETS, ACCENT_PRESETS, SYMBOL_CATALOG_VERSION } from "./lib/constants.js";
 import { migrateNoGo,
@@ -39,6 +38,7 @@ const SystemQualityPage = lazy(() => import("./components/SystemQuality.jsx").th
 const MarketRegimePage = lazy(() => import("./components/MarketRegime.jsx").then((m) => ({ default: m.MarketRegimePage })));
 const MistakeCostPage = lazy(() => import("./components/MistakeCost.jsx").then((m) => ({ default: m.MistakeCostPage })));
 const EdgePage = lazy(() => import("./components/EdgeAnalysis.jsx").then((m) => ({ default: m.EdgePage })));
+const EntryCostPage = lazy(() => import("./components/EntryCost.jsx").then((m) => ({ default: m.EntryCostPage })));
 const StreakPage = lazy(() => import("./components/Streaks.jsx").then((m) => ({ default: m.StreakPage })));
 const WeeklyReportPage = lazy(() => import("./components/WeeklyReport.jsx").then((m) => ({ default: m.WeeklyReportPage })));
 const AccountsSection = lazy(() => import("./components/Accounts.jsx").then((m) => ({ default: m.AccountsSection })));
@@ -90,6 +90,7 @@ const NAV_GROUPS = [
       { key: "streaks", label: "Chuỗi thắng / thua", icon: Activity },
       { key: "systemquality", label: "Chất lượng hệ thống", icon: Gauge },
       { key: "edge", label: "Kỳ vọng & R", icon: Scale },
+      { key: "entrycost", label: "Spread & chi phí vào lệnh", icon: Coins },
       { key: "mistakecost", label: "Lỗi tốn bao nhiêu R", icon: TrendingDown },
     ]
   },
@@ -1126,6 +1127,7 @@ function AppShell({ onSignOut, userEmail }) {
               view === "streaks" ? <StreakPage trades={trades} resources={resources} setupErrors={setupErrors} /> :
               view === "systemquality" ? <SystemQualityPage trades={trades} resources={resources} /> :
               view === "edge" ? <EdgePage trades={trades} resources={resources} onOpenTrade={setViewingTrade} /> :
+              view === "entrycost" ? <EntryCostPage trades={trades} resources={resources} /> :
               view === "marketregime" ? <MarketRegimePage trades={trades} resources={resources} onResourcesChange={handleResourcesChange} onOpenTrade={setViewingTrade} /> :
               view === "mistakecost" ? <MistakeCostPage trades={trades} resources={resources} onOpenTrade={setViewingTrade} /> :
               view === "accounts" ? (

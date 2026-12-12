@@ -247,6 +247,19 @@ export const PAGE_HELP = {
     terms: ["R", "expectancy"],
     tips: ["Các số này chỉ đáng tin khi có từ 30–100 lệnh trở lên."],
   },
+  entrycost: {
+    title: "Spread & chi phí vào lệnh",
+    what: "Spread và trượt giá ăn bao nhiêu R của mình, mã nào và giờ nào tệ nhất. Số đo tự có mỗi lần bấm nút điền lệnh (Exness / ThinkTrader), kể cả lần bị chặn hay bấm rồi không vào.",
+    steps: [
+      "\"Mã nào spread tệ nhất\": spread chiếm bao nhiêu % khoảng SL — con số này gần bằng % R mất mỗi lệnh. Bấm một mã để xem riêng mã đó.",
+      "\"Khung giờ nào spread bao nhiêu\": nhìn cột Giãn TB — spread lúc đó gấp mấy lần mức thường của chính mã đó.",
+      "\"Khung nến nào spread bao nhiêu\": mã spread cao thường chỉ nên đánh ở khung lớn hơn.",
+      "\"Chi phí vào lệnh\": của các lệnh đã vào thật — spread, sàn trượt giá (so với giá lúc bấm xác nhận), đuổi giá so với entry Fib.",
+      "\"Lệnh lớn có bị sàn khớp tệ hơn không\": trượt giá theo mức vốn của lệnh.",
+    ],
+    terms: ["R"],
+    tips: ["Dưới 5% SL là ổn, 5–7% nên cân nhắc, trên 7% (cổ phiếu Mỹ 12%) nút sẽ chặn.", "Dòng mờ là chưa đủ số lần đo để kết luận."],
+  },
   edge: {
     title: "Kỳ vọng & R",
     what: "Trả lời câu hỏi quan trọng nhất: cách đánh của mình có thật sự kiếm tiền không? Lãi hay lỗ không do tỉ lệ thắng quyết định, mà do kỳ vọng mỗi lệnh.",

@@ -289,3 +289,33 @@ export function attachClicks(log, trades) {
     });
   return out;
 }
+
+// ── Spread từ MỌI lần bấm nút điền lệnh (sổ đo, kể cả lần bị chặn / bấm rồi không vào) ───────────────────────────────
+// Mỗi dòng đo có: pct = spread chiếm % khoảng SL (thứ ăn vào R) và spread thô. Spread thô giữa các mã không so được với
+// nhau nên so với CHÍNH MÃ ĐÓ: "giãn ×" = spread lần này ÷ spread thường (trung vị) của mã — cần ≥ 3 lần đo.
+const median = (a) => { const b = [...a].sort((x, y) => x - y); const m = b.length >> 1; return b.length ? (b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2) : null; };
+const avgOf = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+export function spreadMeasures(log) {
+  const rows = (Array.isArray(log) ? log : []).filter((r) => r && r.kind !== "click" && r.sym && Number(r.at) > 0 && Number(r.pct) >= 0 && Number(r.spread) > 0);
+  const bySym = new Map();
+  for (const r of rows) { const k = symKey(r.sym); if (!bySym.has(k)) bySym.set(k, []); bySym.get(k).push(Number(r.spread)); }
+  const base = new Map([...bySym].map(([k, a]) => [k, a.length >= 3 ? median(a) : null]));
+  return rows.map((r) => {
+    const k = symKey(r.sym), b = base.get(k);
+    return { key: k, sym: k, at: Number(r.at), pct: Number(r.pct), spread: Number(r.spread), ratio: b ? Number(r.spread) / b : null, blk: !!r.blk, pend: !!r.pend, tk: String(r.tk || ""), id: r.id, broker: r.broker || "" };
+  });
+}
+// Gom theo keyFn(m) → { key, n, pctAvg, pctMax, over (số lần từ mốc cam trở lên), blocked, ratioAvg, ratioMax, spreadMed }
+export function spreadGroups(measures, keyFn, isStock = () => false) {
+  const m = new Map();
+  for (const x of measures || []) { const k = keyFn(x); if (k === null || k === undefined || k === "") continue; if (!m.has(k)) m.set(k, []); m.get(k).push(x); }
+  return [...m].map(([key, l]) => {
+    const ratios = l.map((x) => x.ratio).filter((v) => v !== null);
+    return {
+      key, n: l.length, pctAvg: avgOf(l.map((x) => x.pct)), pctMax: Math.max(...l.map((x) => x.pct)),
+      over: l.filter((x) => spreadTone(x.pct, isStock(x.sym)) !== "win").length, blocked: l.filter((x) => x.blk).length,
+      ratioAvg: avgOf(ratios), ratioMax: ratios.length ? Math.max(...ratios) : null, spreadMed: median(l.map((x) => x.spread)),
+      stock: isStock(l[0].sym),
+    };
+  });
+}
