@@ -79,32 +79,80 @@ export function attachSpreads(log, trades) {
     out[i] = {
       ...t,
       spreadPct: Math.round(Number(r.pct) * 10) / 10,
-      spreadInfo: { id: r.id, broker: r.broker || "", spread: Number(r.spread) || 0, entry: r.entry ?? null, sl: r.sl ?? null, pend: !!r.pend, at: r.at },
+      spreadInfo: { id: r.id, broker: r.broker || "", spread: Number(r.spread) || 0, entry: r.entry ?? null, sl: r.sl ?? null, pend: !!r.pend, at: r.at,
+        ...(Number(r.plan) > 0 ? { plan: Number(r.plan) } : {}) },
     };
   }
   return out;
 }
 
-// ── Trượt giá: giá khớp thật so với giá lúc bấm nút điền lệnh ─────────────────────────────────────────────────────
-// Giá lúc bấm = spreadInfo.entry (lệnh thị trường: Ask khi Mua / Bid khi Bán; lệnh chờ: giá chờ). Giá khớp = trade.fillPrice:
-// ThinkTrader gửi kèm gói khớp (thinktrader-journal.mjs → mt5-journal "price"); Exness lấy ở lịch sử SL của EA
-// (app_data slHist:<số MT5>:<ticket>, ô "open" — có sau khi EA báo dòng SL đầu tiên của lệnh).
-// Dương = khớp TỆ hơn lúc bấm (Mua cao hơn / Bán thấp hơn). Lệnh thị trường gồm cả lúc chần chừ giữa bấm nút và bấm Đặt lệnh.
-// Trước mốc này nút Exness ghi "entry" của lệnh thị trường Fib→TT là entry KẾ HOẠCH chứ không phải giá sàn lúc bấm
-// (sửa 12/12/2026 10:54 VN) → trượt tính ra gồm cả đoạn giá đã chạy qua entry. Số đo thị trường Exness cũ hơn thì bỏ.
+// ── Trượt giá & đuổi giá ───────────────────────────────────────────────────────────────────────────────────────────
+// Một lệnh thị trường đi qua 4 mốc giá:  kế hoạch (entry Fib) → lúc bấm nút điền → lúc bấm XÁC NHẬN trên sàn → khớp thật.
+//   · ĐUỔI GIÁ  = giá lúc vào (bấm xác nhận, chưa có thì lúc bấm nút điền) so với entry kế hoạch. Dương = vào tệ hơn kế
+//     hoạch (Mua cao hơn / Bán thấp hơn); âm = vào được giá TỐT hơn kế hoạch.
+//   · TRƯỢT GIÁ = giá khớp thật so với giá sàn lúc bấm xác nhận (spreadInfo.click, exness_lenh.js ghi lúc bấm) = phần của
+//     SÀN. Chưa có lần bấm xác nhận thì so với giá lúc bấm nút điền (gồm cả lúc chần chừ) — via "press".
+//     Lệnh chờ: so với giá chờ (via "pend"). Dương = khớp tệ hơn.
+// Giá khớp = trade.fillPrice: ThinkTrader gửi kèm gói khớp; Exness lấy ở lịch sử SL của EA (slHist:<số MT5>:<ticket>, ô open).
+// Đơn vị % R: chia cho khoảng entry→SL (entry kế hoạch nếu có, không thì giá lúc bấm nút).
+// Trước mốc dưới, nút Exness ghi "entry" của lệnh thị trường Fib→TT là entry KẾ HOẠCH chứ không phải giá sàn lúc bấm
+// (sửa 12/12/2026 ~10:14 VN) → số đo thị trường Exness cũ hơn mà không có lần bấm xác nhận thì bỏ.
 const EXNESS_MARKET_REF_FROM = 1797045240000;
 export const SLIP_ODD = 50; // |trượt| > 50% R = gần như chắc đã sửa giá / SL sau khi bấm — hiện nhưng không tính trung bình
 const num = (v) => Number(String(v ?? "").replace(",", "."));
 export function slipOf(t) {
   const sp = t && t.spreadInfo;
-  const fill = num(t && t.fillPrice), ref = num(sp && sp.entry), sl = num(sp && sp.sl);
-  if (!sp || !(fill > 0) || !(ref > 0) || !(sl > 0)) return null;
-  if (sp.broker !== "think" && !sp.pend && !(Number(sp.at) >= EXNESS_MARKET_REF_FROM)) return null;
-  const dist = Math.abs(ref - sl);
+  const fill = num(t && t.fillPrice), press = num(sp && sp.entry), sl = num(sp && sp.sl);
+  if (!sp || !(fill > 0) || !(press > 0) || !(sl > 0)) return null;
+  const click = !sp.pend && sp.click && num(sp.click.px) > 0 ? num(sp.click.px) : null;
+  if (sp.broker !== "think" && !sp.pend && click === null && !(Number(sp.at) >= EXNESS_MARKET_REF_FROM)) return null;
+  const plan = !sp.pend && num(sp.plan) > 0 ? num(sp.plan) : null;
+  const dist = Math.abs((plan ?? press) - sl);
   if (!(dist > 0)) return null;
-  const adverse = (t.direction === "sell" ? ref - fill : fill - ref);
+  const dir = t.direction === "sell" ? -1 : 1;
+  const ref = click ?? press;
+  const adverse = dir * (fill - ref);
   const pctR = (adverse / dist) * 100;
-  return { fill, ref, adverse, pctR, inSpread: sp.spread > 0 ? adverse / sp.spread : null, pend: !!sp.pend, odd: Math.abs(pctR) > SLIP_ODD };
+  const risk = num(t.riskAmount);
+  return {
+    fill, ref, press, click, plan, adverse, pctR, pend: !!sp.pend, via: sp.pend ? "pend" : click !== null ? "click" : "press",
+    inSpread: sp.spread > 0 ? adverse / sp.spread : null, odd: Math.abs(pctR) > SLIP_ODD,
+    chaseR: plan === null ? null : (dir * (ref - plan) / dist) * 100, // đuổi giá so với kế hoạch
+    money: risk > 0 ? (pctR / 100) * risk : null, // trượt quy ra tiền theo Rủi ro (tiền) của lệnh
+    lot: sp.click && num(sp.click.lot) > 0 ? num(sp.click.lot) : null,
+  };
+}
+// Đuổi giá khi chưa có giá khớp (lệnh thị trường có entry kế hoạch): tính ngay từ giá lúc bấm
+export function chaseOf(t) {
+  const s = slipOf(t);
+  if (s) return s.chaseR;
+  const sp = t && t.spreadInfo;
+  if (!sp || sp.pend || !(num(sp.plan) > 0) || !(num(sp.sl) > 0)) return null;
+  const ref = sp.click && num(sp.click.px) > 0 ? num(sp.click.px) : num(sp.entry);
+  const dist = Math.abs(num(sp.plan) - num(sp.sl));
+  if (!(ref > 0) || !(dist > 0)) return null;
+  return ((t.direction === "sell" ? -1 : 1) * (ref - num(sp.plan)) / dist) * 100;
+}
+// Một dòng chữ kể lại đường đi của giá — dùng cho ô rê chuột, dòng chi tiết và gợi ý ở form
+export function slipText(t) {
+  const s = slipOf(t);
+  if (!s) return "";
+  const parts = [];
+  if (s.plan !== null) parts.push(`kế hoạch ${s.plan}`);
+  if (s.pend) parts.push(`giá chờ ${s.press}`);
+  else if (s.click !== null) parts.push(`lúc bấm xác nhận ${s.click}`);
+  else parts.push(`lúc bấm nút điền ${s.press}`);
+  parts.push(`khớp ${s.fill}`);
+  const how = s.adverse > 0 ? "tệ hơn" : s.adverse < 0 ? "tốt hơn" : "đúng giá";
+  let out = `${parts.join(" → ")}: ${s.via === "click" ? "sàn khớp" : "khớp"} ${how}${s.adverse ? ` ${fmtPx(Math.abs(s.adverse), s.ref, s.fill)}` : ""}`;
+  if (s.inSpread !== null && s.adverse) out += ` (${Math.abs(s.inSpread).toFixed(1)} spread)`;
+  out += ` = ${fmtSlip(s.pctR)}`;
+  if (s.money !== null && Math.abs(s.money) >= 0.005) out += ` ≈ ${s.money > 0 ? "mất" : "lợi"} ${Math.abs(s.money).toFixed(2)} (tiền tài khoản)`;
+  if (s.lot !== null) out += ` · ${s.lot} lot`;
+  if (s.chaseR !== null) out += ` · ${s.chaseR > 0.05 ? "đuổi giá" : s.chaseR < -0.05 ? "vào tốt hơn kế hoạch" : "đúng kế hoạch"} ${fmtSlip(s.chaseR)}`;
+  if (s.via === "press") out += " · chưa có giá lúc bấm xác nhận nên gồm cả lúc chần chừ";
+  if (s.odd) out += " · lệch quá 50% R, chắc đã sửa giá / SL sau khi bấm — không tính trung bình";
+  return out;
 }
 export const fmtSlip = (v) => {
   if (v === null || v === undefined || !Number.isFinite(v)) return "";
@@ -144,15 +192,43 @@ export async function attachFills(trades, accounts, getHist) {
 }
 
 // Chi phí vào lệnh của một nhóm lệnh: spread (% R) + trượt giá (% R, tách lệnh thị trường / lệnh chờ, bỏ lệnh lệch lạ)
+// + đuổi giá so với entry kế hoạch (không cộng vào chi phí: âm là vào tốt hơn kế hoạch).
 export function entryCostStats(trades) {
   const withSp = (trades || []).filter((t) => t && spreadPctOf(t) !== null);
   const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
-  const slips = withSp.map((t) => slipOf(t)).filter((s) => s && !s.odd);
-  const mk = slips.filter((s) => !s.pend).map((s) => s.pctR), pd = slips.filter((s) => s.pend).map((s) => s.pctR);
+  const all = withSp.map((t) => slipOf(t)).filter(Boolean);
+  const slips = all.filter((s) => !s.odd);
+  const mk = slips.filter((s) => !s.pend), pd = slips.filter((s) => s.pend);
   const spreads = withSp.map(spreadPctOf);
-  const totalR = (spreads.reduce((x, y) => x + y, 0) + slips.reduce((x, s) => x + s.pctR, 0)) / 100;
-  return { n: withSp.length, spreadAvg: avg(spreads), slipN: slips.length, odd: withSp.filter((t) => { const s = slipOf(t); return s && s.odd; }).length,
-    marketN: mk.length, marketAvg: avg(mk), pendN: pd.length, pendAvg: avg(pd), totalR };
+  const chases = (trades || []).map((t) => (t ? chaseOf(t) : null)).filter((v) => v !== null && Math.abs(v) <= 300);
+  const money = slips.map((s) => s.money).filter((v) => v !== null);
+  return {
+    n: withSp.length, spreadAvg: avg(spreads), slipN: slips.length, odd: all.length - slips.length,
+    marketN: mk.length, marketAvg: avg(mk.map((s) => s.pctR)), marketClickN: mk.filter((s) => s.via === "click").length,
+    pendN: pd.length, pendAvg: avg(pd.map((s) => s.pctR)),
+    chaseN: chases.length, chaseAvg: avg(chases), chaseLate: chases.filter((v) => v > 0.05).length, chaseBetter: chases.filter((v) => v < -0.05).length,
+    slipMoney: money.length ? money.reduce((x, y) => x + y, 0) : null,
+    totalR: (spreads.reduce((x, y) => x + y, 0) + slips.reduce((x, s) => x + s.pctR, 0)) / 100,
+  };
+}
+
+// Trượt giá theo cỡ lệnh (nỗi lo "lot lớn thì sàn khớp tệ hơn"): nhóm theo Rủi ro (%) của lệnh — lot càng lớn rủi ro
+// càng cao. keyFn(t) → tên nhóm. Chỉ lệnh có giá khớp, bỏ lệnh lệch lạ.
+export function slipBySize(trades, keyFn) {
+  const m = new Map();
+  for (const t of trades || []) {
+    const s = t ? slipOf(t) : null;
+    if (!s || s.odd) continue;
+    const k = keyFn(t) || "—";
+    if (!m.has(k)) m.set(k, []);
+    m.get(k).push(s);
+  }
+  const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+  return [...m].map(([key, l]) => ({
+    key, n: l.length, slipAvg: avg(l.map((s) => s.pctR)), worst: Math.max(...l.map((s) => s.pctR)),
+    spreadsAvg: avg(l.map((s) => s.inSpread).filter((v) => v !== null)), money: l.some((s) => s.money !== null) ? l.reduce((x, s) => x + (s.money || 0), 0) : null,
+    lotAvg: avg(l.map((s) => s.lot).filter((v) => v !== null)),
+  }));
 }
 
 // Chi phí vào lệnh theo từng mã: lệnh đã vào (spread + trượt, % R) + mọi lần bấm nút trong sổ đo (kể cả lần bị chặn /
@@ -189,4 +265,27 @@ export function entryCostBySymbol(trades, log) {
       pressN: r.press.length, pressAvg: avg(r.press), blocked: r.blocked,
     };
   }).sort((a, b) => (b.n > 0) - (a.n > 0) || (b.costAvg ?? b.pressAvg ?? 0) - (a.costAvg ?? a.pressAvg ?? 0));
+}
+
+// Gắn lần bấm XÁC NHẬN trên sàn (dòng kind "click" trong sổ đo) vào lệnh đã có số đo spread: cùng mã (+ chiều nếu ghi được),
+// bấm sau lần bấm nút điền ≤ 10 phút và không muộn hơn giờ vào lệnh; nhiều lần thì lấy lần CUỐI (sàn từ chối giá → bấm lại).
+const CLICK_AFTER = 10 * 60 * 1000;
+export function attachClicks(log, trades) {
+  const rows = (Array.isArray(log) ? log : []).filter((r) => r && r.kind === "click" && r.id && Number(r.at) > 0 && Number(r.bid) > 0 && Number(r.ask) > 0);
+  if (!rows.length || !Array.isArray(trades)) return trades;
+  const used = new Set(trades.map((t) => t && t.spreadInfo && t.spreadInfo.click && t.spreadInfo.click.id).filter(Boolean));
+  let out = trades;
+  trades.map((t, i) => ({ t, i })).filter((x) => x.t && x.t.spreadInfo && x.t.spreadInfo.broker !== "think" && !x.t.spreadInfo.click)
+    .sort((a, b) => a.t.spreadInfo.at - b.t.spreadInfo.at)
+    .forEach(({ t, i }) => {
+      const sp = t.spreadInfo, k = symKey(t.symbol), side = t.direction === "sell" ? "sell" : "buy", w = entryWindow(t);
+      const cands = rows.filter((r) => !used.has(r.id) && symKey(r.sym) === k && (!r.side || r.side === side)
+        && r.at >= sp.at - 1000 && r.at <= sp.at + CLICK_AFTER && (!w || r.at <= w.to + AFTER));
+      if (!cands.length) return;
+      const r = cands.reduce((a, b) => (b.at > a.at ? b : a));
+      used.add(r.id);
+      if (out === trades) out = trades.slice();
+      out[i] = { ...t, spreadInfo: { ...sp, click: { id: r.id, px: side === "sell" ? Number(r.bid) : Number(r.ask), bid: Number(r.bid), ask: Number(r.ask), at: r.at, lot: Number(r.lot) || null } } };
+    });
+  return out;
 }

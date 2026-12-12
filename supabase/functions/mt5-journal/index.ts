@@ -34,8 +34,9 @@
 // → ghi đè cả bảng vào app_data "thinktraderSl"; trang "SL hiện tại" trên web hiện thành mục riêng.
 //
 // Số đo spread lúc bấm nút điền lệnh (tradingview/_cdp exness_fill.mjs / think_fill.mjs): "event": "spread",
-// {broker, tk, sym, side, entry, sl, spread, pct, pend, blk, at} → nối vào app_data "spreadLog" (giữ 600 dòng mới
-// nhất); app tự gắn vào lệnh khớp sau đó cùng mã + chiều (src/lib/spreadLog.js).
+// {broker, tk, sym, side, entry, plan, sl, spread, pct, pend, blk, at} → nối vào app_data "spreadLog" (giữ 900 dòng mới
+// nhất); app tự gắn vào lệnh khớp sau đó cùng mã + chiều (src/lib/spreadLog.js). Thêm "kind": "click" = giá Bán/Mua
+// đúng lúc bấm nút xác nhận trên sàn {sym, side, bid, ask, at, lot, open, sl, txt} → app đo trượt giá của sàn.
 //
 // Deploy: supabase functions deploy mt5-journal --no-verify-jwt
 
@@ -312,20 +313,36 @@ async function ttslEvent(body: Record<string, unknown>) {
 
 // Số đo spread lúc điền lệnh: chỉ giữ các ô đã biết, số là số
 const SPREAD_KEY = "spreadLog";
-const SPREAD_KEEP = 600;
+const SPREAD_KEEP = 900; // số đo lúc bấm nút + dòng "click" (giá lúc bấm xác nhận)
+const body_num = (v: unknown) => (v === null || v === undefined || v === "" ? NaN : Number(v));
 async function spreadEvent(body: Record<string, unknown>) {
   const n = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : NaN);
   const sym = clean(body.sym, 32).toUpperCase();
   const at = Math.round(n(body.at));
-  const spread = n(body.spread), pct = n(body.pct), entry = n(body.entry), sl = n(body.sl);
-  if (!sym || !(at > 0) || !(spread > 0) || !(pct >= 0)) return json({ ok: false, error: "bad spread" }, 400);
   const broker = clean(body.broker, 16).toLowerCase() === "think" ? "think" : "exness";
-  const row = {
-    id: `${broker}-${sym}-${at}`, broker, tk: clean(body.tk, 40), sym,
-    side: clean(body.side).toLowerCase() === "sell" ? "sell" : "buy",
-    entry: Number.isFinite(entry) ? entry : null, sl: Number.isFinite(sl) ? sl : null,
-    spread, pct: Math.round(pct * 100) / 100, pend: body.pend === true, blk: body.blk === true, at,
-  };
+  const pos = (v: unknown) => (body_num(v) > 0 ? body_num(v) : null);
+  let row: Record<string, unknown>;
+  if (body.kind === "click") {
+    // Giá Bán/Mua đúng lúc bấm nút xác nhận đặt lệnh trên sàn → app so với giá khớp thật = trượt giá của sàn
+    const bid = n(body.bid), ask = n(body.ask);
+    if (!sym || !(at > 0) || !(bid > 0) || !(ask > 0)) return json({ ok: false, error: "bad spread" }, 400);
+    const side = clean(body.side).toLowerCase();
+    row = {
+      id: `click-${broker}-${sym}-${at}`, kind: "click", broker, tk: clean(body.tk, 40), sym,
+      side: side === "sell" || side === "buy" ? side : "", bid, ask, at,
+      lot: pos(body.lot), open: pos(body.open), sl: pos(body.sl), txt: clean(body.txt, 60), how: clean(body.how, 12),
+    };
+  } else {
+    const spread = n(body.spread), pct = n(body.pct), entry = n(body.entry), sl = n(body.sl);
+    if (!sym || !(at > 0) || !(spread > 0) || !(pct >= 0)) return json({ ok: false, error: "bad spread" }, 400);
+    row = {
+      id: `${broker}-${sym}-${at}`, broker, tk: clean(body.tk, 40), sym,
+      side: clean(body.side).toLowerCase() === "sell" ? "sell" : "buy",
+      entry: Number.isFinite(entry) ? entry : null, sl: Number.isFinite(sl) ? sl : null,
+      plan: pos(body.plan), // entry kế hoạch (Fib) của lệnh thị trường → đo "đuổi giá"
+      spread, pct: Math.round(pct * 100) / 100, pend: body.pend === true, blk: body.blk === true, at,
+    };
+  }
   if (body.test === true) return json({ ok: true, test: true, row });
   const supabase = createClient(SUPABASE_URL, SERVICE_ROLE_KEY);
   const userId = await ownerId(supabase);

@@ -10,7 +10,7 @@ import { BrokerReconcile } from "./BrokerReconcile.jsx";
 import { DnseImport } from "./DnseImport.jsx";
 import { FilterCompare } from "./FilterCompare.jsx";
 import { assetGroupInfo, assetGroupOf, assetGroupOptions } from "../lib/assetGroups.js";
-import { fmtPx, fmtSlip, fmtSpreadPct, slipOf, spreadPctOf, spreadTone, spreadToneClass } from "../lib/spreadLog.js";
+import { chaseOf, fmtSlip, fmtSpreadPct, slipOf, slipText, spreadPctOf, spreadTone, spreadToneClass } from "../lib/spreadLog.js";
 import { GRADE_OPTIONS, RESULT_FILTERS } from "../lib/constants.js";
 import { CHECKLIST_FILTERS, COMPLETION_FILTERS, describeFilters, ERROR_FILTERS, GRADE_FILTERS, ISSUE_FILTERS, HOMERUN_FILTERS, LESSON_FILTERS, MISTAKE_FILTERS, VARIANT_FILTERS, REVIEW_FILTERS, SCORE_FILTERS, SKILL_FILTERS } from "../lib/filterLabels.js";
 import { applyFilters, errorLabel, accountOptions, awaitingJournal, avgPillarScore, brokerPending, openTradeIssues, tradeIssues, issueStatusLabel, cleanFilters, sortedByOrder, countActiveFilters, filterFingerprint, fmtR, saveFilterPreset, tradeSetSummary, computeResult, computeRiskAlerts, dateKey, reviewState, fmt, fmtHold, fmtMoney, heatColor, holdHours, missingCompletionFields, normalizeSort, partialExitR, partialExitShareR, partialExitsOf, partialExitStats, sortTrades, tradeCompletion, skillLabel, tradeCurrency, tradeErrorState, tradeImageShots, tradeProfitUSD, tradesToCsv, yearKey } from "../lib/helpers.js";
@@ -318,7 +318,7 @@ export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setu
               <DetailRow label="Giờ entry" value={t.entryTime} />
               <DetailRow label="Tài khoản" value={t.account ? <AccountTag name={t.account} accounts={resources && resources.accounts} /> : ""} />
               <DetailRow label="Symbol" value={t.symbol} />
-              {slipOf(t) ? <DetailRow label="Trượt giá" value={(() => { const s = slipOf(t); return `${fmtSlip(s.pctR)} · bấm ${s.ref} → khớp ${s.fill}${s.pend ? " (lệnh chờ)" : ""}${s.odd ? " · lệch lạ, có thể đã sửa giá sau khi bấm" : ""}`; })()} /> : null}
+              {slipOf(t) ? <DetailRow prose label="Trượt giá" value={slipText(t)} /> : null}
               {spreadPctOf(t) !== null ? <DetailRow label="Spread / SL" value={`${fmtSpreadPct(spreadPctOf(t))}${t.spreadInfo ? ` · spread ${t.spreadInfo.spread} (${t.spreadInfo.broker === "think" ? "ThinkTrader" : "Exness"}${t.spreadInfo.pend ? ", lệnh chờ" : ""})` : ""}`} /> : null}
               {t.homeRun ? <DetailRow prose label="🚀 Home-run" value={t.homeRunNote || "Có — chưa ghi vì sao chạy mạnh"} /> : null}
               {t.ticket ? <DetailRow label="Ticket MT5" value={<span className="mono">#{t.ticket}</span>} /> : null}
@@ -740,10 +740,9 @@ export function JournalTable({ trades, resources, onEdit, onEditForm, onDelete, 
               })(), { className: "mono" }),
               slip: td(C.slip, (() => {
                 const s = slipOf(t);
-                if (!s) return EMPTY;
-                return <span className={s.odd ? "text-dim" : s.pctR > 5 ? "text-loss" : s.pctR < -0.05 ? "text-win" : ""}
-                  title={`Bấm nút ở ${s.ref} → khớp ${s.fill}: ${s.adverse > 0 ? "tệ hơn" : s.adverse < 0 ? "tốt hơn" : "đúng"} ${fmtPx(Math.abs(s.adverse), s.ref, s.fill)}${s.inSpread !== null ? ` (${Math.abs(s.inSpread).toFixed(1)} spread)` : ""}${s.pend ? " · lệnh chờ" : " · lệnh thị trường (gồm lúc chần chừ trước khi bấm Đặt)"}${s.odd ? " · lệch quá 50% R — chắc đã sửa giá sau khi bấm, không tính trung bình" : ""}`}>
-                  {fmtSlip(s.pctR)}{s.odd ? " ?" : ""}
+                if (!s) { const c = chaseOf(t); return c === null ? EMPTY : <span className="text-dim" title={`Chưa có giá khớp. So với entry kế hoạch: ${c > 0.05 ? "đuổi giá" : c < -0.05 ? "vào tốt hơn kế hoạch" : "đúng kế hoạch"} ${fmtSlip(c)}`}>…</span>; }
+                return <span className={s.odd ? "text-dim" : s.pctR > 5 ? "text-loss" : s.pctR < -0.05 ? "text-win" : ""} title={slipText(t)}>
+                  {fmtSlip(s.pctR)}{s.odd ? " ?" : s.via === "press" ? " ~" : ""}
                 </span>;
               })(), { className: "mono" }),
               code: td(C.code, t.code ? <span className={`trade-code ${t.reentryOf ? "is-re" : ""}`} title={t.reentryOf ? "Lệnh vào lại (re-entry)" : "Mã lệnh"}>{t.code}</span> : EMPTY, { className: "mono" }),

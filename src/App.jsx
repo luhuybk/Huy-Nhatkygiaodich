@@ -24,7 +24,7 @@ import { buildLinkIndex } from "./lib/linkIndex.js";
 import { countInlineImages, replaceInlineImages, uploadInlineImage } from "./lib/storage.js";
 import { normalizeJourneyLog } from "./lib/journeyLog.js";
 import { applyMt5Inbox, MT5_INBOX_KEY, MT5_SEEN_KEY } from "./lib/mt5Inbox.js";
-import { attachFills, attachSpreads, SPREAD_LOG_KEY } from "./lib/spreadLog.js";
+import { attachClicks, attachFills, attachSpreads, SPREAD_LOG_KEY } from "./lib/spreadLog.js";
 import { applyDnseInbox, DNSE_INBOX_KEY, DNSE_SEEN_KEY } from "./lib/dnseInbox.js";
 import { createTradeSync, mergeTrades } from "./lib/tradeSync.js";
 import { ensureTradeCodes } from "./lib/tradeCode.js";
@@ -475,7 +475,8 @@ function AppShell({ onSignOut, userEmail }) {
       const sLog = await safeGet(SPREAD_LOG_KEY, []);
       if (Array.isArray(sLog) && sLog.length) {
         const cur = mt5StateRef.current.trades;
-        const withSpread = attachSpreads(sLog, cur);
+        // + giá sàn đúng lúc bấm nút xác nhận (dòng "click") → đo trượt giá của sàn
+        const withSpread = attachClicks(sLog, attachSpreads(sLog, cur));
         // Giá khớp thật của lệnh Exness (lịch sử SL của EA) → đo trượt giá so với lúc bấm nút
         const withFill = await attachFills(withSpread, mt5StateRef.current.resources.accounts, (k) => safeGet(k, null));
         if (withFill !== cur) {

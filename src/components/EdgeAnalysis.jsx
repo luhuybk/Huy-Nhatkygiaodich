@@ -5,10 +5,11 @@ import { useEffect, useMemo, useState } from "react";
 import { Scale } from "lucide-react";
 import { DashboardFilters } from "./Dashboard.jsx";
 import { StatCard } from "./ui.jsx";
-import { dateKey, expandAccountFilter, fmtR, inRange, safeGet } from "../lib/helpers.js";
+import { dateKey, expandAccountFilter, fmtR, inRange, safeGet, safeList } from "../lib/helpers.js";
+import { reentryCandidates, reentryChains } from "../lib/reentry.js";
 import { useAssetFilter, assetGroupInfo, assetGroupOf } from "../lib/assetGroups.js";
 import { regimeGroupsOf } from "../lib/marketRegime.js";
-import { COST_MIN_SAMPLE, entryCostBySymbol, entryCostStats, fmtSlip, fmtSpreadPct, SPREAD_LOG_KEY, spreadBucket } from "../lib/spreadLog.js";
+import { COST_MIN_SAMPLE, entryCostBySymbol, entryCostStats, fmtSlip, fmtSpreadPct, slipBySize, SPREAD_LOG_KEY, spreadBucket } from "../lib/spreadLog.js";
 import { closedR, EDGE_MIN_SAMPLE, edgeStats, groupEdge, lossShape, maxLossStreak, pctOf, rDistribution, regimeSizing, regimeToneOf, sizingImpact, tailDependence } from "../lib/edge.js";
 
 const pct = (v, d = 0) => (v === null || v === undefined || !Number.isFinite(v) ? "—" : `${(v * 100).toFixed(d)}%`);
@@ -64,6 +65,13 @@ export function EdgePage({ trades, resources, onOpenTrade }) {
   const costTrades = useMemo(() => trades.filter((t) => asset.match(t) && (!inScope || inScope.has(t.account))
     && inRange(dateKey(t) || t.entryDate, range, rangeFrom, rangeTo)), [trades, asset.match, inScope, range, rangeFrom, rangeTo]);
   const cost = useMemo(() => entryCostStats(costTrades), [costTrades]);
+  const sizeRows = useMemo(() => { const order = ["≤ 0,4%", "0,5 – 0,7%", "0,8 – 1%", "trên 1%", "Chưa ghi % rủi ro"]; return slipBySize(costTrades, riskLevel).sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key)); }, [costTrades]);
+  // Re-entry: chuỗi lệnh gốc + lệnh vào lại (lib/reentry.js). Giá vào / SL thiếu thì lấy ở lịch sử SL của EA.
+  const [slHist, setSlHist] = useState(null);
+  useEffect(() => { let alive = true; safeList("slHist:").then((l) => { if (alive) setSlHist(new Map((l || []).map((x) => x && x.value).filter((v) => v && v.ticket).map((v) => [String(v.ticket), v]))); }); return () => { alive = false; }; }, []);
+  const scopeFn = useMemo(() => (t) => asset.match(t) && (!inScope || inScope.has(t.account)) && inRange(dateKey(t) || t.entryDate, range, rangeFrom, rangeTo), [asset.match, inScope, range, rangeFrom, rangeTo]);
+  const re = useMemo(() => reentryChains(trades, slHist, scopeFn), [trades, slHist, scopeFn]);
+  const reCands = useMemo(() => reentryCandidates(trades, scopeFn).slice(0, 12), [trades, scopeFn]);
   // Sổ đo lúc bấm nút (mọi lần bấm, kể cả bị chặn / không vào) — cho bảng chi phí theo mã; lọc theo khoảng ngày đang chọn
   const [spreadLog, setSpreadLog] = useState([]);
   useEffect(() => { let alive = true; safeGet(SPREAD_LOG_KEY, []).then((v) => { if (alive && Array.isArray(v)) setSpreadLog(v); }); return () => { alive = false; }; }, []);
@@ -196,12 +204,43 @@ export function EdgePage({ trades, resources, onOpenTrade }) {
           {cost.n ? (
           <div className="stat-grid">
             <StatCard label="Spread TB" value={`−${fmtSpreadPct(cost.spreadAvg)} R`} sub={`${cost.n} lệnh có số đo lúc bấm nút`} />
-            <StatCard label="Trượt TB · lệnh thị trường" value={cost.marketN ? fmtSlip(cost.marketAvg) : "—"} sub={cost.marketN ? `${cost.marketN} lệnh · gồm lúc chần chừ trước khi bấm Đặt` : "chưa có giá khớp"} tone={cost.marketAvg > 0 ? "loss" : undefined} />
-            <StatCard label="Trượt TB · lệnh chờ" value={cost.pendN ? fmtSlip(cost.pendAvg) : "—"} sub={cost.pendN ? `${cost.pendN} lệnh` : "chưa có giá khớp"} tone={cost.pendAvg > 0 ? "loss" : undefined} />
-            <StatCard label="Tổng R đã mất vào chi phí" value={fmtR(-cost.totalR)} tone="loss" sub={`spread ${cost.n} lệnh + trượt ${cost.slipN} lệnh${cost.odd ? ` · bỏ ${cost.odd} lệnh lệch lạ` : ""}`} />
+            <StatCard label="Sàn trượt TB · lệnh thị trường" value={cost.marketN ? fmtSlip(cost.marketAvg) : "—"} tone={cost.marketAvg > 0 ? "loss" : undefined}
+              sub={cost.marketN ? `${cost.marketN} lệnh · ${cost.marketClickN} đo đúng lúc bấm xác nhận${cost.marketN > cost.marketClickN ? `, ${cost.marketN - cost.marketClickN} gồm cả lúc chần chừ` : ""}` : "chưa có giá khớp"} />
+            <StatCard label="Sàn trượt TB · lệnh chờ" value={cost.pendN ? fmtSlip(cost.pendAvg) : "—"} sub={cost.pendN ? `${cost.pendN} lệnh · so với giá chờ` : "chưa có giá khớp"} tone={cost.pendAvg > 0 ? "loss" : undefined} />
+            <StatCard label="Đuổi giá TB so với entry Fib" value={cost.chaseN ? fmtSlip(cost.chaseAvg) : "—"} tone={cost.chaseAvg > 0 ? "loss" : cost.chaseAvg < 0 ? "win" : undefined}
+              sub={cost.chaseN ? `${cost.chaseN} lệnh thị trường · ${cost.chaseLate} đuổi giá, ${cost.chaseBetter} vào tốt hơn kế hoạch` : "lệnh thị trường vào từ Fib mới có"} />
+            <StatCard label="Tổng R đã mất vào chi phí" value={fmtR(-cost.totalR)} tone="loss"
+              sub={`spread ${cost.n} lệnh + trượt ${cost.slipN} lệnh${cost.slipMoney !== null ? ` (trượt ≈ ${cost.slipMoney > 0 ? "−" : "+"}${Math.abs(cost.slipMoney).toFixed(2)} tiền TK)` : ""}${cost.odd ? ` · bỏ ${cost.odd} lệnh lệch lạ` : ""}`} />
           </div>
           ) : <p className="field-hint">Chưa có lệnh nào trong phạm vi này có số đo spread — bảng dưới là các lần bấm nút điền lệnh.</p>}
-          <p className="field-hint">Trượt dương = khớp tệ hơn giá lúc bấm nút (Mua cao hơn / Bán thấp hơn). Lệnh lệch quá 50% R (chắc đã sửa giá / SL sau khi bấm) không tính trung bình. Giá khớp Exness có sau khi EA báo SL lần đầu.</p>
+          <p className="field-hint">
+            <b>Sàn trượt</b> = giá khớp thật so với giá sàn đúng lúc bấm nút xác nhận đặt lệnh (lệnh chờ: so với giá chờ); dương = khớp tệ hơn (Mua cao hơn / Bán thấp hơn).
+            {" "}<b>Đuổi giá</b> = giá lúc vào so với entry kế hoạch trên Fib; âm = vào được giá tốt hơn kế hoạch — không cộng vào chi phí.
+            {" "}Lệnh lệch quá 50% R (chắc đã sửa giá / SL sau khi bấm) không tính trung bình. Giá khớp Exness có sau khi EA báo SL lần đầu.
+          </p>
+          {sizeRows.length ? (
+            <>
+              <h3 className="block-title">Lệnh lớn có bị sàn khớp tệ hơn không</h3>
+              <div className="table-wrap">
+                <table className="table">
+                  <thead><tr><th>Mức vốn của lệnh</th><th className="num">Lệnh có giá khớp</th><th className="num">Sàn trượt TB</th><th className="num">Tệ nhất</th><th className="num">Trượt TB (lần spread)</th><th className="num">Lot TB</th><th className="num">Trượt quy ra tiền</th></tr></thead>
+                  <tbody>
+                    {sizeRows.map((x) => (
+                      <tr key={x.key} className={x.n < COST_MIN_SAMPLE ? "edge-few" : ""}>
+                        <td>{x.key}</td><td className="num mono">{x.n}</td>
+                        <td className={`num mono ${x.slipAvg > 0 ? "text-loss" : x.slipAvg < 0 ? "text-win" : ""}`}><b>{fmtSlip(x.slipAvg)}</b></td>
+                        <td className="num mono">{fmtSlip(x.worst)}</td>
+                        <td className="num mono">{x.spreadsAvg === null ? "—" : `${x.spreadsAvg > 0 ? "+" : ""}${x.spreadsAvg.toFixed(1)}`}</td>
+                        <td className="num mono">{x.lotAvg === null ? "—" : x.lotAvg.toFixed(2)}</td>
+                        <td className={`num mono ${x.money > 0 ? "text-loss" : ""}`}>{x.money === null ? "—" : `${x.money > 0 ? "−" : "+"}${Math.abs(x.money).toFixed(2)}`}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="field-hint">Nếu sàn khớp lệnh lớn tệ hơn thì "Sàn trượt TB" (tính bằng % R nên đã chia theo cỡ lệnh) và "lần spread" sẽ tăng dần theo mức vốn. Bằng nhau giữa các mức = cỡ lệnh hiện tại chưa làm sàn khớp tệ đi. Dòng mờ = dưới {COST_MIN_SAMPLE} lệnh.</p>
+            </>
+          ) : null}
           {costRows.length ? (
             <>
               <h3 className="block-title">Mã nào tốn chi phí nhất</h3>
@@ -226,6 +265,66 @@ export function EdgePage({ trades, resources, onOpenTrade }) {
                 </table>
               </div>
               <p className="field-hint">Xếp theo chi phí trung bình mỗi lệnh (spread + trượt), mã tốn nhất ở trên; dòng mờ = dưới {COST_MIN_SAMPLE} lệnh. "Lần bấm nút / Spread lúc bấm / Bị chặn" tính mọi lần bấm nút điền lệnh của mã đó (kể cả bấm rồi không vào) — mã hay bị chặn hoặc spread lúc bấm cao là mã nên vào bằng lệnh chờ hoặc tránh giờ spread giãn.</p>
+            </>
+          ) : null}
+        </>
+      ) : null}
+
+      {re.chains.length || reCands.length ? (
+        <>
+          <h3 className="block-title">Vào lại (re-entry) có đáng không</h3>
+          {re.chains.length ? (
+            <>
+              <div className="stat-grid">
+                <StatCard label="Chuỗi có vào lại" value={`${re.stats.n}`} sub={`${re.stats.reN} lệnh vào lại`} />
+                <StatCard label="Lệnh gốc TB" value={r2(re.stats.rootAvg)} tone={re.stats.rootAvg > 0 ? "win" : re.stats.rootAvg < 0 ? "loss" : undefined} />
+                <StatCard label="Lệnh vào lại TB" value={r2(re.stats.reAvg)} tone={re.stats.reAvg > 0 ? "win" : re.stats.reAvg < 0 ? "loss" : undefined} sub={`thắng ${pct(re.stats.reWin)} · mọi lệnh TB ${r2(s.expectancy)}`} />
+                <StatCard label="Vào lại đã thêm" value={fmtR(re.stats.added)} tone={re.stats.added >= 0 ? "win" : "loss"} sub={`lệnh gốc cộng lại ${fmtR(re.stats.rootSum)} · cả chuỗi TB ${r2(re.stats.chainAvg)}`} />
+                <StatCard label="Nhờ entry tốt hơn" value={re.stats.gainN ? fmtR(re.stats.gainSum) : "—"} tone={re.stats.gainSum > 0 ? "win" : re.stats.gainSum < 0 ? "loss" : undefined}
+                  sub={re.stats.gainN ? `${re.stats.gainN} lệnh có đủ giá · hệ số R TB ×${re.stats.ratioAvg.toFixed(2)}` : "cần giá vào + SL của cả hai lệnh"} />
+              </div>
+              <div className="table-wrap">
+                <table className="table">
+                  <thead><tr><th>Chuỗi</th><th>Mã</th><th className="num">Lệnh gốc</th><th className="num">Vào lại</th><th className="num">Cả chuỗi</th><th className="num">Hệ số R</th><th className="num">Nếu vẫn entry gốc</th><th className="num">Nhờ entry tốt hơn</th></tr></thead>
+                  <tbody>
+                    {re.chains.map((c) => c.res.map((x, i) => (
+                      <tr key={x.t.id} className={onOpenTrade ? "row-click" : ""} onClick={onOpenTrade ? () => onOpenTrade(x.t) : undefined}>
+                        <td className="mono">{i === 0 ? (c.root.code || c.root.entryDate) : ""}</td>
+                        <td>{i === 0 ? c.root.symbol : ""}</td>
+                        <td className={`num mono ${i === 0 ? tone(c.rootR) : ""}`}>{i === 0 ? (c.rootR === null ? "đang mở" : fmtR(c.rootR)) : ""}</td>
+                        <td className={`num mono ${tone(x.rr)}`}>{x.t.code ? <span className="text-dim">{String(x.t.code).replace(/^.*(\.\d+)$/, "$1")} </span> : null}{x.rr === null ? "đang mở" : fmtR(x.rr)}</td>
+                        <td className={`num mono ${i === c.res.length - 1 ? tone(c.totalR) : ""}`}>{i === c.res.length - 1 ? <b>{fmtR(c.totalR)}{c.done ? "" : " …"}</b> : ""}</td>
+                        <td className="num mono" title="Khoảng SL lệnh gốc ÷ khoảng SL lệnh vào lại — cùng một đoạn giá chạy, lệnh vào lại được gấp bấy nhiêu lần R">{x.ratio === null ? "—" : `×${x.ratio.toFixed(2)}`}</td>
+                        <td className="num mono" title="Cùng điểm thoát của lệnh vào lại, nhưng tính theo entry + SL của lệnh gốc">{x.ifRoot === null ? "—" : fmtR(x.ifRoot)}</td>
+                        <td className={`num mono ${tone(x.gain)}`}>{x.gain === null ? "—" : <b>{fmtR(x.gain)}</b>}</td>
+                      </tr>
+                    )))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="field-hint">
+                <b>Hệ số R</b> = khoảng SL lệnh gốc ÷ khoảng SL lệnh vào lại: vào lại ở giá tốt hơn, SL ngắn hơn thì cùng một đoạn giá chạy được nhiều R hơn (gốc 5R, hệ số ×2 → 10R).
+                {" "}<b>Nếu vẫn entry gốc</b> = cùng điểm thoát đó nhưng tính theo entry + SL của lệnh gốc; <b>Nhờ entry tốt hơn</b> = R thật − con số đó.
+                {" "}Cần giá vào + SL ban đầu của cả hai lệnh (lệnh vào bằng nút điền lệnh, hoặc lệnh MT5 có lịch sử SL của EA) — thiếu thì để "—". Bấm dòng để mở lệnh.
+              </p>
+            </>
+          ) : <p className="field-hint">Chưa có lệnh nào được nối "Vào lại của" trong phạm vi này. Nối ở form lệnh (mục 1, ô "Mã lệnh · vào lại") — mã lệnh sẽ thành .2 .3.</p>}
+          {reCands.length ? (
+            <>
+              <p className="field-hint" style={{ marginTop: 10 }}><b>Có thể là lệnh vào lại nhưng chưa nối</b> — cùng tài khoản, mã, chiều; lệnh trước bị quét (≤ 0,3R) và lệnh sau vào trong 5 ngày. Bấm để mở lệnh sau rồi chọn "Vào lại của":</p>
+              <div className="table-wrap">
+                <table className="table">
+                  <thead><tr><th>Lệnh sau</th><th>Mã</th><th>Ngày vào</th><th>Lệnh trước</th><th className="num">Lệnh trước</th><th className="num">Cách</th></tr></thead>
+                  <tbody>
+                    {reCands.map((x) => (
+                      <tr key={x.cur.id} className={onOpenTrade ? "row-click" : ""} onClick={onOpenTrade ? () => onOpenTrade(x.cur) : undefined}>
+                        <td className="mono">{x.cur.code || "—"}</td><td>{x.cur.symbol} {x.cur.direction === "sell" ? "Sell" : "Buy"}</td><td className="mono">{x.cur.entryDate}</td>
+                        <td className="mono">{x.prev.code || x.prev.entryDate}</td><td className={`num mono ${tone(x.prevR)}`}>{fmtR(x.prevR)}</td><td className="num mono">{x.gap === 0 ? "cùng ngày" : `${x.gap} ngày`}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </>
           ) : null}
         </>
