@@ -6,6 +6,7 @@
 //   Lệnh đóng hẳn: thêm "event": "close", "volume": 0.5 (lot lúc vào), "fees": -1.2 (hoa hồng + qua đêm),
 //   "closes": [{"time": 1761800000, "lots": 0.2, "profit": 30.5}, ...] (mỗi lần đóng / chốt bớt một dòng).
 //   Lệnh có SL thì cả hai gói kèm "risk": 146.2 (tiền mất nếu chạm SL ban đầu), "currency": "USD".
+//   Có giá khớp thì kèm "price": "2650.80" (chuỗi số) → app đo trượt giá so với lúc bấm nút điền lệnh.
 //   EA v2.94 vừa nới SL ban đầu thêm spread thì gói khớp kèm "slFrom": "87.435", "slTo": "87.445", "padSpread": "1.0"
 //   → tin 📥 thêm dòng "🛡 SL nới +1 spread: 87.435 → 87.445".
 //
@@ -56,6 +57,7 @@ type Item = {
   id: string; login: string; accountName: string; ticket: string; symbol: string; side: string; time: number; receivedAt: string;
   event?: "close"; volume?: number; fees?: number; closes?: Close[]; risk?: number; currency?: string;
   slFrom?: string; slTo?: string; padSpread?: string; // EA v2.94: SL ban đầu đã được nới thêm spread
+  price?: string; // giá khớp thật (thinktrader-journal.mjs gửi; EA chưa gửi — Exness lấy ở slHist) → đo trượt giá
 };
 
 function json(body: unknown, status = 200) {
@@ -106,6 +108,7 @@ Deno.serve(async (req) => {
   }
   // EA v2.94 nới SL ban đầu thêm spread → gửi kèm SL gốc / SL mới (giữ nguyên chuỗi số để đúng số lẻ của mã)
   const num = (v: unknown) => { const t = clean(v, 24); return /^\d+(\.\d+)?$/.test(t) ? t : ""; };
+  if (num(body.price) && Number(num(body.price)) > 0) item.price = num(body.price);
   if (num(body.slFrom) && num(body.slTo)) {
     item.slFrom = num(body.slFrom);
     item.slTo = num(body.slTo);

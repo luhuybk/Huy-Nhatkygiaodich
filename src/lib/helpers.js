@@ -1,5 +1,6 @@
 import { supabase } from "../supabaseClient.js";
 import { isCodeQuery, isNumberQuery, codeMatches, parseTradeCode } from "./tradeCode.js";
+import { slipOf } from "./spreadLog.js";
 import { DEFAULT_RESOURCES, GRADE_OPTIONS, LEGACY_DEFAULT_SYMBOLS, LEGACY_SYMBOL_ALIASES, NOTE_TYPES, structureScoreNumber, SYMBOL_CATALOG, SYMBOL_CATALOG_VERSION, WEEKDAY_LABEL } from "./constants.js";
 // Vòng import với assetGroups.js là cố ý: hai bên chỉ gọi nhau bên trong hàm, không dùng lúc nạp module.
 import { assetGroupInfo, assetGroupOf } from "./assetGroups.js";
@@ -62,6 +63,8 @@ export function emptyTrade() {
     issues: [],
     // Spread chiếm bao nhiêu % khoảng entry→SL (tự gắn từ nút điền lệnh — lib/spreadLog.js; sửa tay được)
     spreadPct: "",
+    // Giá khớp thật (ThinkTrader gửi kèm / Exness lấy ở lịch sử SL của EA) — đo trượt giá so với lúc bấm nút
+    fillPrice: "",
     checklist: {},
     hasLesson: false, lessonNote: "",
   };
@@ -3576,6 +3579,7 @@ export function tradeSortValue(t, key, resources) {
   switch (key) {
     case "entryDate": return t.entryDate || null;
     case "code": return tradeCodeSortKey(t.code);
+    case "slip": { const s = slipOf(t); return s ? s.pctR : null; }
     case "spread": { const raw = String(t.spreadPct ?? "").replace(",", ".").replace("%", "").trim(); const v = Number(raw); return raw && Number.isFinite(v) ? v : null; }
     case "account": return str(t.account);
     case "symbol": return str(t.symbol);

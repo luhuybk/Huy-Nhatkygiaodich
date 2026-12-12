@@ -8,7 +8,7 @@ import { StatCard } from "./ui.jsx";
 import { dateKey, expandAccountFilter, fmtR, inRange } from "../lib/helpers.js";
 import { useAssetFilter, assetGroupInfo, assetGroupOf } from "../lib/assetGroups.js";
 import { regimeGroupsOf } from "../lib/marketRegime.js";
-import { spreadBucket } from "../lib/spreadLog.js";
+import { entryCostStats, fmtSlip, fmtSpreadPct, spreadBucket } from "../lib/spreadLog.js";
 import { closedR, EDGE_MIN_SAMPLE, edgeStats, groupEdge, lossShape, maxLossStreak, pctOf, rDistribution, regimeSizing, regimeToneOf, sizingImpact, tailDependence } from "../lib/edge.js";
 
 const pct = (v, d = 0) => (v === null || v === undefined || !Number.isFinite(v) ? "—" : `${(v * 100).toFixed(d)}%`);
@@ -60,6 +60,9 @@ export function EdgePage({ trades, resources, onOpenTrade }) {
   const list = useMemo(() => closedR(trades.filter((t) => asset.match(t) && (!inScope || inScope.has(t.account))
     && inRange(dateKey(t) || t.entryDate, range, rangeFrom, rangeTo))), [trades, asset.match, inScope, range, rangeFrom, rangeTo]);
   const s = useMemo(() => edgeStats(list), [list]);
+  // Chi phí vào lệnh tính trên mọi lệnh trong phạm vi (cả lệnh đang mở) — spread / trượt giá có ngay lúc vào
+  const cost = useMemo(() => entryCostStats(trades.filter((t) => asset.match(t) && (!inScope || inScope.has(t.account))
+    && inRange(dateKey(t) || t.entryDate, range, rangeFrom, rangeTo))), [trades, asset.match, inScope, range, rangeFrom, rangeTo]);
   const dist = useMemo(() => rDistribution(list), [list]);
   const tail = useMemo(() => tailDependence(list), [list]);
   const loss = useMemo(() => lossShape(list), [list]);
@@ -178,6 +181,19 @@ export function EdgePage({ trades, resources, onOpenTrade }) {
           Tick trạng thái thị trường ở form lệnh (mục Thông tin lệnh) cho mỗi lệnh US / VN Stock.
         </p>
       )}
+
+      {cost.n ? (
+        <>
+          <h3 className="block-title">Chi phí vào lệnh (spread + trượt giá)</h3>
+          <div className="stat-grid">
+            <StatCard label="Spread TB" value={`−${fmtSpreadPct(cost.spreadAvg)} R`} sub={`${cost.n} lệnh có số đo lúc bấm nút`} />
+            <StatCard label="Trượt TB · lệnh thị trường" value={cost.marketN ? fmtSlip(cost.marketAvg) : "—"} sub={cost.marketN ? `${cost.marketN} lệnh · gồm lúc chần chừ trước khi bấm Đặt` : "chưa có giá khớp"} tone={cost.marketAvg > 0 ? "loss" : undefined} />
+            <StatCard label="Trượt TB · lệnh chờ" value={cost.pendN ? fmtSlip(cost.pendAvg) : "—"} sub={cost.pendN ? `${cost.pendN} lệnh` : "chưa có giá khớp"} tone={cost.pendAvg > 0 ? "loss" : undefined} />
+            <StatCard label="Tổng R đã mất vào chi phí" value={fmtR(-cost.totalR)} tone="loss" sub={`spread ${cost.n} lệnh + trượt ${cost.slipN} lệnh${cost.odd ? ` · bỏ ${cost.odd} lệnh lệch lạ` : ""}`} />
+          </div>
+          <p className="field-hint">Trượt dương = khớp tệ hơn giá lúc bấm nút (Mua cao hơn / Bán thấp hơn). Lệnh lệch quá 50% R (chắc đã sửa giá / SL sau khi bấm) không tính trung bình. Giá khớp Exness có sau khi EA báo SL lần đầu.</p>
+        </>
+      ) : null}
 
       <h3 className="block-title">Tách theo</h3>
       <div className="seg" style={{ maxWidth: 760, flexWrap: "wrap", marginBottom: 10 }}>

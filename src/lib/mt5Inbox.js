@@ -99,6 +99,8 @@ function openDraft(item, acc, known, trades, resources) {
     entryDate: valid ? `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}` : "",
     entryTime: valid && accountSyncsTime(acc) ? `${pad(when.getHours())}:${pad(when.getMinutes())}` : "",
     ticket: String(item.ticket || "").trim(),
+    // Giá khớp thật (ThinkTrader gửi kèm; Exness lấy sau ở lịch sử SL của EA) → đo trượt giá (lib/spreadLog.js)
+    fillPrice: item.price ? String(item.price) : "",
     // Còn cờ này thì mở form là chạy luồng vào lệnh như lệnh mới; lưu một lần là gỡ.
     mt5Draft: true,
   };
@@ -165,7 +167,7 @@ export function applyMt5Inbox(inbox, seen, trades, resources, extra = {}) {
     const draft = withMt5Risk(openDraft(item, acc, known, trades, resources), item, acc, ctx);
     const twin = next.find((t) => sameTrade(t, draft));
     if (twin) {
-      next = next.map((t) => (t === twin ? withMt5Risk({ ...t, ticket: draft.ticket }, item, acc, ctx) : t));
+      next = next.map((t) => (t === twin ? withMt5Risk({ ...t, ticket: draft.ticket, fillPrice: t.fillPrice || draft.fillPrice }, item, acc, ctx) : t));
       linked.push(twin);
       return;
     }

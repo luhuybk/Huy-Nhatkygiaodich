@@ -51,6 +51,7 @@ const ticketOf = (p) => String(Math.round(num(p.openTime)));
 function fillPacket(p) {
   const pkt = { login, accountName: ACCOUNT_NAME, ticket: ticketOf(p), symbol: ticker(p), side: side(p), time: Math.round(num(p.openTime) / 1000) };
   const price = num(p.price), sl = num(p.stopLoss), units = num(p.units);
+  if (price > 0) pkt.price = String(p.price); // giá khớp thật → nhật ký đo trượt giá so với lúc bấm nút
   // Rủi ro chỉ khi SL còn bên lỗ (Buy: SL dưới giá vào; Sell: SL trên giá vào)
   if (price > 0 && sl > 0 && units > 0 && (pkt.side === "buy" ? sl < price : sl > price)) {
     pkt.risk = r2(Math.abs(price - sl) * units);
@@ -62,7 +63,7 @@ function fillPacket(p) {
 function closePacket(parts) {
   const first = parts[0];
   const pkt = fillPacket(first);
-  delete pkt.risk; delete pkt.currency; // SL ở lệnh đã đóng là SL cuối, không phải SL ban đầu
+  delete pkt.risk; delete pkt.currency; delete pkt.price; // SL ở lệnh đã đóng là SL cuối, không phải SL ban đầu
   pkt.event = "close";
   pkt.volume = r2(parts.reduce((s, p) => s + num(p.units), 0) * 10) / 10;
   // Phí = hoa hồng + qua đêm (+ cổ tức nếu có, số dương), như cột phí của MT5

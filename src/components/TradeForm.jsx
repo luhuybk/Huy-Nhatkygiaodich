@@ -10,7 +10,7 @@ import { accountCodePrefix, parseTradeCode, previewTradeCode } from "../lib/trad
 import { fxPairOf, fxScore } from "../lib/fxStrength.js";
 import { marketDrawdown, riskTierOptions } from "../lib/capital.js";
 import { ASSET_GROUPS, assetGroupInfo, assetGroupOf } from "../lib/assetGroups.js";
-import { fmtSpreadPct, spreadPctOf, spreadTone, spreadToneClass } from "../lib/spreadLog.js";
+import { fmtPx, fmtSlip, fmtSpreadPct, slipOf, spreadPctOf, spreadTone, spreadToneClass } from "../lib/spreadLog.js";
 import { GRADE_OPTIONS, sortStructureScores, STRUCTURE_SCORES, structureScoreNumber } from "../lib/constants.js";
 import { accountOpenRisk, accountTimeframes, openAccounts, emptyTradeIssue, ISSUE_MAX_IMAGES, ISSUE_STATUS, openTradeIssues, tradeIssues, avgPillarScore, clearBrokerFilled, computeResult, canonicalSymbol, looksTelexed, emptyReviewEntry, migrateReviewFields, REVIEW_MAX_IMAGES, REVIEW_TARGET_SHARE, reviewShare, MISTAKE_MAX_IMAGES, mistakeImages, todayStr, visibleFormSections, computeRiskAlerts, emptyPartialExit, emptyTrade, errorsForSetup, errorTree, errorLabel, setupErrorImages, fmt, IN_TRADE_MAX_IMAGES, isFieldMissing, isForexSymbol, PARTIAL_MAX, partialExitR, partialExitShareR, partialExitsOf, partialExitStats, sessionFromTime, setTradeClean, toggleTradeError, tradeCompletion, tradeSectionProgress, skillLabel, skillsForSetup, toggleTradeSkill, tradeImageShots } from "../lib/helpers.js";
 
@@ -1231,6 +1231,21 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
               {spreadPctOf(t) !== null ? <b className={spreadToneClass(spreadTone(spreadPctOf(t), assetGroupOf(t, resources) === "us"))}> ≈ −{fmtSpreadPct(spreadPctOf(t))} R</b> : null}
             </span>
           </Field>
+          {t.spreadInfo ? (
+            <Field label="Giá khớp thật">
+              <input type="text" inputMode="decimal" className="input mono" value={t.fillPrice ?? ""} onChange={(e) => set("fillPrice")(e.target.value)}
+                placeholder={t.spreadInfo.broker === "think" ? "tự điền từ ThinkTrader" : "tự điền khi EA báo SL lần đầu"} />
+              <span className="field-hint">
+                {(() => {
+                  const s = slipOf(t);
+                  if (!s) return `Giá lúc bấm nút: ${t.spreadInfo.entry ?? "—"}. Có giá khớp là tính được trượt giá.`;
+                  return <>Bấm {s.ref} → khớp {s.fill}: {s.adverse > 0 ? "tệ hơn" : s.adverse < 0 ? "tốt hơn" : "đúng giá"} {fmtPx(Math.abs(s.adverse), s.ref, s.fill)}{s.inSpread !== null ? ` (${Math.abs(s.inSpread).toFixed(1)} spread)` : ""}
+                    {" "}<b className={s.odd ? "text-dim" : s.pctR > 5 ? "text-loss" : s.pctR < -0.05 ? "text-win" : ""}>= {fmtSlip(s.pctR)}</b>
+                    {s.odd ? " — lệch quá 50% R, chắc đã sửa giá / SL sau khi bấm" : ""}</>;
+                })()}
+              </span>
+            </Field>
+          ) : null}
         </div>
         <RegimeRiskNote t={t} resources={resources} />
         <Field label="Quản trị vốn" incomplete={missing("riskAction")} flow="riskAction">
