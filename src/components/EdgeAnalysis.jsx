@@ -1,14 +1,14 @@
 // Trang "Kỳ vọng & R" (menu Phân tích): hệ thống đang lãi hay lỗ vì đâu — tỉ lệ thắng, cỡ thắng / thua, mấy lệnh
 // home-run gánh bao nhiêu, dời SL sớm giữ lại bao nhiêu R, chia vốn theo niềm tin / thị trường đã giúp hay hại.
 // Tính toán ở lib/edge.js.
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Scale } from "lucide-react";
 import { DashboardFilters } from "./Dashboard.jsx";
 import { StatCard } from "./ui.jsx";
-import { dateKey, expandAccountFilter, fmtR, inRange } from "../lib/helpers.js";
+import { dateKey, expandAccountFilter, fmtR, inRange, safeGet } from "../lib/helpers.js";
 import { useAssetFilter, assetGroupInfo, assetGroupOf } from "../lib/assetGroups.js";
 import { regimeGroupsOf } from "../lib/marketRegime.js";
-import { entryCostStats, fmtSlip, fmtSpreadPct, spreadBucket } from "../lib/spreadLog.js";
+import { COST_MIN_SAMPLE, entryCostBySymbol, entryCostStats, fmtSlip, fmtSpreadPct, SPREAD_LOG_KEY, spreadBucket } from "../lib/spreadLog.js";
 import { closedR, EDGE_MIN_SAMPLE, edgeStats, groupEdge, lossShape, maxLossStreak, pctOf, rDistribution, regimeSizing, regimeToneOf, sizingImpact, tailDependence } from "../lib/edge.js";
 
 const pct = (v, d = 0) => (v === null || v === undefined || !Number.isFinite(v) ? "—" : `${(v * 100).toFixed(d)}%`);
@@ -61,8 +61,16 @@ export function EdgePage({ trades, resources, onOpenTrade }) {
     && inRange(dateKey(t) || t.entryDate, range, rangeFrom, rangeTo))), [trades, asset.match, inScope, range, rangeFrom, rangeTo]);
   const s = useMemo(() => edgeStats(list), [list]);
   // Chi phí vào lệnh tính trên mọi lệnh trong phạm vi (cả lệnh đang mở) — spread / trượt giá có ngay lúc vào
-  const cost = useMemo(() => entryCostStats(trades.filter((t) => asset.match(t) && (!inScope || inScope.has(t.account))
-    && inRange(dateKey(t) || t.entryDate, range, rangeFrom, rangeTo))), [trades, asset.match, inScope, range, rangeFrom, rangeTo]);
+  const costTrades = useMemo(() => trades.filter((t) => asset.match(t) && (!inScope || inScope.has(t.account))
+    && inRange(dateKey(t) || t.entryDate, range, rangeFrom, rangeTo)), [trades, asset.match, inScope, range, rangeFrom, rangeTo]);
+  const cost = useMemo(() => entryCostStats(costTrades), [costTrades]);
+  // Sổ đo lúc bấm nút (mọi lần bấm, kể cả bị chặn / không vào) — cho bảng chi phí theo mã; lọc theo khoảng ngày đang chọn
+  const [spreadLog, setSpreadLog] = useState([]);
+  useEffect(() => { let alive = true; safeGet(SPREAD_LOG_KEY, []).then((v) => { if (alive && Array.isArray(v)) setSpreadLog(v); }); return () => { alive = false; }; }, []);
+  const costRows = useMemo(() => {
+    const day = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+    return entryCostBySymbol(costTrades, spreadLog.filter((x) => x && Number(x.at) > 0 && inRange(day(Number(x.at)), range, rangeFrom, rangeTo)));
+  }, [costTrades, spreadLog, range, rangeFrom, rangeTo]);
   const dist = useMemo(() => rDistribution(list), [list]);
   const tail = useMemo(() => tailDependence(list), [list]);
   const loss = useMemo(() => lossShape(list), [list]);
@@ -182,16 +190,44 @@ export function EdgePage({ trades, resources, onOpenTrade }) {
         </p>
       )}
 
-      {cost.n ? (
+      {cost.n || costRows.length ? (
         <>
           <h3 className="block-title">Chi phí vào lệnh (spread + trượt giá)</h3>
+          {cost.n ? (
           <div className="stat-grid">
             <StatCard label="Spread TB" value={`−${fmtSpreadPct(cost.spreadAvg)} R`} sub={`${cost.n} lệnh có số đo lúc bấm nút`} />
             <StatCard label="Trượt TB · lệnh thị trường" value={cost.marketN ? fmtSlip(cost.marketAvg) : "—"} sub={cost.marketN ? `${cost.marketN} lệnh · gồm lúc chần chừ trước khi bấm Đặt` : "chưa có giá khớp"} tone={cost.marketAvg > 0 ? "loss" : undefined} />
             <StatCard label="Trượt TB · lệnh chờ" value={cost.pendN ? fmtSlip(cost.pendAvg) : "—"} sub={cost.pendN ? `${cost.pendN} lệnh` : "chưa có giá khớp"} tone={cost.pendAvg > 0 ? "loss" : undefined} />
             <StatCard label="Tổng R đã mất vào chi phí" value={fmtR(-cost.totalR)} tone="loss" sub={`spread ${cost.n} lệnh + trượt ${cost.slipN} lệnh${cost.odd ? ` · bỏ ${cost.odd} lệnh lệch lạ` : ""}`} />
           </div>
+          ) : <p className="field-hint">Chưa có lệnh nào trong phạm vi này có số đo spread — bảng dưới là các lần bấm nút điền lệnh.</p>}
           <p className="field-hint">Trượt dương = khớp tệ hơn giá lúc bấm nút (Mua cao hơn / Bán thấp hơn). Lệnh lệch quá 50% R (chắc đã sửa giá / SL sau khi bấm) không tính trung bình. Giá khớp Exness có sau khi EA báo SL lần đầu.</p>
+          {costRows.length ? (
+            <>
+              <h3 className="block-title">Mã nào tốn chi phí nhất</h3>
+              <div className="table-wrap">
+                <table className="table">
+                  <thead><tr><th>Mã</th><th className="num">Lệnh</th><th className="num">Spread TB</th><th className="num">Trượt TB</th><th className="num">Chi phí / lệnh</th><th className="num">Tổng R mất</th><th className="num">Lần bấm nút</th><th className="num">Spread lúc bấm</th><th className="num">Bị chặn</th></tr></thead>
+                  <tbody>
+                    {costRows.map((x) => (
+                      <tr key={x.key} className={x.n < COST_MIN_SAMPLE ? "edge-few" : ""} title={x.n < COST_MIN_SAMPLE ? `Dưới ${COST_MIN_SAMPLE} lệnh — chưa đủ để kết luận` : ""}>
+                        <td style={{ fontWeight: 600 }}>{x.symbol}</td>
+                        <td className="num mono">{x.n || "—"}</td>
+                        <td className="num mono">{x.spreadAvg === null ? "—" : `${fmtSpreadPct(x.spreadAvg)} R`}</td>
+                        <td className={`num mono ${x.slipAvg > 0 ? "text-loss" : x.slipAvg < 0 ? "text-win" : ""}`} title={x.slipN ? `${x.slipN} lệnh có giá khớp${x.odd ? ` · bỏ ${x.odd} lệnh lệch lạ` : ""}` : "chưa có giá khớp"}>{x.slipN ? fmtSlip(x.slipAvg) : "—"}</td>
+                        <td className="num mono"><b>{x.costAvg === null ? "—" : `−${fmtSpreadPct(Math.max(0, x.costAvg))} R`}</b></td>
+                        <td className={`num mono ${x.totalR > 0 ? "text-loss" : ""}`}>{x.n ? fmtR(-x.totalR) : "—"}</td>
+                        <td className="num mono">{x.pressN || "—"}</td>
+                        <td className="num mono">{x.pressAvg === null ? "—" : fmtSpreadPct(x.pressAvg)}</td>
+                        <td className={`num mono ${x.blocked ? "text-warn" : ""}`}>{x.blocked || "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="field-hint">Xếp theo chi phí trung bình mỗi lệnh (spread + trượt), mã tốn nhất ở trên; dòng mờ = dưới {COST_MIN_SAMPLE} lệnh. "Lần bấm nút / Spread lúc bấm / Bị chặn" tính mọi lần bấm nút điền lệnh của mã đó (kể cả bấm rồi không vào) — mã hay bị chặn hoặc spread lúc bấm cao là mã nên vào bằng lệnh chờ hoặc tránh giờ spread giãn.</p>
+            </>
+          ) : null}
         </>
       ) : null}
 

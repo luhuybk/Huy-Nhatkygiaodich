@@ -154,3 +154,39 @@ export function entryCostStats(trades) {
   return { n: withSp.length, spreadAvg: avg(spreads), slipN: slips.length, odd: withSp.filter((t) => { const s = slipOf(t); return s && s.odd; }).length,
     marketN: mk.length, marketAvg: avg(mk), pendN: pd.length, pendAvg: avg(pd), totalR };
 }
+
+// Chi phí vào lệnh theo từng mã: lệnh đã vào (spread + trượt, % R) + mọi lần bấm nút trong sổ đo (kể cả lần bị chặn /
+// bấm rồi không vào). Xếp mã tốn nhất lên đầu; mã chỉ có lần bấm (chưa vào lệnh nào) xếp sau theo spread lúc bấm.
+export const COST_MIN_SAMPLE = 5;
+export function entryCostBySymbol(trades, log) {
+  const m = new Map();
+  const row = (k, label) => {
+    if (!m.has(k)) m.set(k, { key: k, symbol: label, spreads: [], slips: [], odd: 0, press: [], blocked: 0 });
+    return m.get(k);
+  };
+  for (const t of trades || []) {
+    const sp = t ? spreadPctOf(t) : null;
+    if (sp === null) continue;
+    const r = row(symKey(t.symbol), t.symbol);
+    r.symbol = t.symbol; // tên mã như trong nhật ký
+    r.spreads.push(sp);
+    const s = slipOf(t);
+    if (s && s.odd) r.odd += 1; else if (s) r.slips.push(s.pctR);
+  }
+  for (const x of Array.isArray(log) ? log : []) {
+    if (!x || !x.sym || !(Number(x.pct) >= 0)) continue;
+    const r = row(symKey(x.sym), String(x.sym).toUpperCase());
+    r.press.push(Number(x.pct));
+    if (x.blk) r.blocked += 1;
+  }
+  const avg = (a) => (a.length ? a.reduce((p, q) => p + q, 0) / a.length : null);
+  const sum = (a) => a.reduce((p, q) => p + q, 0);
+  return [...m.values()].map((r) => {
+    const spreadAvg = avg(r.spreads), slipAvg = avg(r.slips);
+    return {
+      key: r.key, symbol: r.symbol, n: r.spreads.length, spreadAvg, slipN: r.slips.length, slipAvg, odd: r.odd,
+      costAvg: spreadAvg === null ? null : spreadAvg + (slipAvg || 0), totalR: (sum(r.spreads) + sum(r.slips)) / 100,
+      pressN: r.press.length, pressAvg: avg(r.press), blocked: r.blocked,
+    };
+  }).sort((a, b) => (b.n > 0) - (a.n > 0) || (b.costAvg ?? b.pressAvg ?? 0) - (a.costAvg ?? a.pressAvg ?? 0));
+}
