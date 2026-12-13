@@ -285,7 +285,7 @@ export function attachClicks(log, trades) {
       const r = cands.reduce((a, b) => (b.at > a.at ? b : a));
       used.add(r.id);
       if (out === trades) out = trades.slice();
-      out[i] = { ...t, spreadInfo: { ...sp, click: { id: r.id, px: side === "sell" ? Number(r.bid) : Number(r.ask), bid: Number(r.bid), ask: Number(r.ask), at: r.at, lot: Number(r.lot) || null } } };
+      out[i] = { ...t, spreadInfo: { ...sp, click: { id: r.id, px: side === "sell" ? Number(r.bid) : Number(r.ask), bid: Number(r.bid), ask: Number(r.ask), at: r.at, lot: Number(r.lot) || null, open: Number(r.open) || null } } };
     });
   return out;
 }
@@ -318,4 +318,43 @@ export function spreadGroups(measures, keyFn, isStock = () => false) {
       stock: isStock(l[0].sym),
     };
   });
+}
+
+// ── Kiểu vào lệnh: lệnh thị trường hay lệnh chờ (ô "Kiểu vào lệnh" ở form) ───────────────────────────────────────────
+// Tự ghi từ nút điền lệnh: lúc bấm nút đang ở chế độ Thị trường hay Đang chờ (spreadInfo.pend). Có lần bấm XÁC NHẬN
+// (spreadInfo.click) thì theo đúng lúc đó: ô "Giá mở lệnh" có giá = lệnh chờ, và giá chờ so với giá sàn cho biết
+// Limit (chờ giá tốt hơn: Mua dưới giá / Bán trên giá) hay Stop (chờ phá: Mua trên giá / Bán dưới giá).
+// Lệnh vào tay trên điện thoại / không qua nút thì chọn tay. Đã chọn tay (entryTypeAuto = false) thì không tự đổi nữa.
+export const ENTRY_TYPES = [
+  { id: "market", label: "Thị trường", short: "Thị trường" },
+  { id: "pending", label: "Lệnh chờ", short: "Chờ" },
+  { id: "limit", label: "Lệnh chờ · Limit", short: "Chờ limit" },
+  { id: "stop", label: "Lệnh chờ · Stop", short: "Chờ stop" },
+];
+export const entryTypeLabel = (v, short) => { const x = ENTRY_TYPES.find((e) => e.id === v); return x ? (short ? x.short : x.label) : ""; };
+export const isPendingEntry = (v) => v === "pending" || v === "limit" || v === "stop";
+export function autoEntryType(t) {
+  const sp = t && t.spreadInfo;
+  if (!sp) return "";
+  const c = sp.click;
+  if (c && "open" in c) {
+    if (!(num(c.open) > 0)) return "market";
+    const sell = t.direction === "sell", px = sell ? num(c.bid) : num(c.ask);
+    if (!(px > 0)) return "pending";
+    return (sell ? num(c.open) > px : num(c.open) < px) ? "limit" : "stop";
+  }
+  return sp.pend ? "pending" : "market";
+}
+// Điền / cập nhật kiểu vào lệnh cho các lệnh có số đo. Trả danh sách mới (cùng mảng nếu không đổi gì).
+export function applyEntryTypes(trades) {
+  if (!Array.isArray(trades)) return trades;
+  let out = trades;
+  trades.forEach((t, i) => {
+    if (!t || !t.spreadInfo || (t.entryType && t.entryTypeAuto !== true)) return;
+    const v = autoEntryType(t);
+    if (!v || v === t.entryType) return;
+    if (out === trades) out = trades.slice();
+    out[i] = { ...t, entryType: v, entryTypeAuto: true };
+  });
+  return out;
 }

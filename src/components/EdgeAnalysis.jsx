@@ -9,7 +9,7 @@ import { dateKey, expandAccountFilter, fmtR, inRange, safeList } from "../lib/he
 import { reentryCandidates, reentryChains } from "../lib/reentry.js";
 import { useAssetFilter, assetGroupInfo, assetGroupOf } from "../lib/assetGroups.js";
 import { regimeGroupsOf } from "../lib/marketRegime.js";
-import { spreadBucket } from "../lib/spreadLog.js";
+import { entryTypeLabel, spreadBucket } from "../lib/spreadLog.js";
 import { closedR, EDGE_MIN_SAMPLE, edgeStats, groupEdge, lossShape, maxLossStreak, pctOf, rDistribution, regimeSizing, regimeToneOf, sizingImpact, tailDependence } from "../lib/edge.js";
 
 const pct = (v, d = 0) => (v === null || v === undefined || !Number.isFinite(v) ? "—" : `${(v * 100).toFixed(d)}%`);
@@ -32,6 +32,7 @@ const DIMENSIONS = [
   { id: "month", label: "Tháng", key: (t) => (dateKey(t) || "").slice(0, 7) },
   { id: "direction", label: "Hướng", key: (t) => (t.direction === "sell" ? "Sell" : "Buy") },
   { id: "spread", label: "Spread / SL", key: (t) => spreadBucket(t) },
+  { id: "entryType", label: "Vào bằng", key: (t) => entryTypeLabel(t.entryType) || "Chưa ghi" },
 ];
 
 function Bars({ dist }) {

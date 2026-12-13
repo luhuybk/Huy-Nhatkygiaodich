@@ -10,7 +10,7 @@ import { accountCodePrefix, parseTradeCode, previewTradeCode } from "../lib/trad
 import { fxPairOf, fxScore } from "../lib/fxStrength.js";
 import { marketDrawdown, riskTierOptions } from "../lib/capital.js";
 import { ASSET_GROUPS, assetGroupInfo, assetGroupOf } from "../lib/assetGroups.js";
-import { fmtSlip, fmtSpreadPct, slipOf, slipText, spreadPctOf, spreadTone, spreadToneClass } from "../lib/spreadLog.js";
+import { ENTRY_TYPES, fmtSlip, fmtSpreadPct, slipOf, slipText, spreadPctOf, spreadTone, spreadToneClass } from "../lib/spreadLog.js";
 import { GRADE_OPTIONS, sortStructureScores, STRUCTURE_SCORES, structureScoreNumber } from "../lib/constants.js";
 import { accountOpenRisk, accountTimeframes, openAccounts, emptyTradeIssue, ISSUE_MAX_IMAGES, ISSUE_STATUS, openTradeIssues, tradeIssues, avgPillarScore, clearBrokerFilled, computeResult, canonicalSymbol, looksTelexed, emptyReviewEntry, migrateReviewFields, REVIEW_MAX_IMAGES, REVIEW_TARGET_SHARE, reviewShare, MISTAKE_MAX_IMAGES, mistakeImages, todayStr, visibleFormSections, computeRiskAlerts, emptyPartialExit, emptyTrade, errorsForSetup, errorTree, errorLabel, setupErrorImages, fmt, IN_TRADE_MAX_IMAGES, isFieldMissing, isForexSymbol, PARTIAL_MAX, partialExitR, partialExitShareR, partialExitsOf, partialExitStats, sessionFromTime, setTradeClean, toggleTradeError, tradeCompletion, tradeSectionProgress, skillLabel, skillsForSetup, toggleTradeSkill, tradeImageShots } from "../lib/helpers.js";
 
@@ -1145,6 +1145,12 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
                 <ArrowDownRight size={14} /> Sell
               </button>
             </div>
+          </Field>
+          <Field label="Vào bằng" hint={t.entryType && t.entryTypeAuto ? "Tự ghi từ nút điền lệnh — sai thì chọn lại." : "Lệnh thị trường hay lệnh chờ. Vào bằng nút điền lệnh thì tự ghi."}>
+            <select className="input" value={t.entryType || ""} onChange={(e) => setT((prev) => ({ ...prev, entryType: e.target.value, entryTypeAuto: false }))}>
+              <option value="">— chưa ghi —</option>
+              {ENTRY_TYPES.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+            </select>
           </Field>
           <Field label="Ngày entry" incomplete={missing("entryDate")} flow="entryDate">
             <input type="date" className="input" value={t.entryDate} onChange={(e) => set("entryDate")(e.target.value)} />

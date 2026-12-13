@@ -1,6 +1,6 @@
 import { supabase } from "../supabaseClient.js";
 import { isCodeQuery, isNumberQuery, codeMatches, parseTradeCode } from "./tradeCode.js";
-import { slipOf } from "./spreadLog.js";
+import { entryTypeLabel, slipOf, spreadPctOf } from "./spreadLog.js";
 import { DEFAULT_RESOURCES, GRADE_OPTIONS, LEGACY_DEFAULT_SYMBOLS, LEGACY_SYMBOL_ALIASES, NOTE_TYPES, structureScoreNumber, SYMBOL_CATALOG, SYMBOL_CATALOG_VERSION, WEEKDAY_LABEL } from "./constants.js";
 // Vòng import với assetGroups.js là cố ý: hai bên chỉ gọi nhau bên trong hàm, không dùng lúc nạp module.
 import { assetGroupInfo, assetGroupOf } from "./assetGroups.js";
@@ -65,6 +65,8 @@ export function emptyTrade() {
     spreadPct: "",
     // Giá khớp thật (ThinkTrader gửi kèm / Exness lấy ở lịch sử SL của EA) — đo trượt giá so với lúc bấm nút
     fillPrice: "",
+    // Kiểu vào lệnh: "market" | "pending" | "limit" | "stop" — tự ghi từ nút điền lệnh (lib/spreadLog.js), chọn tay được
+    entryType: "",
     checklist: {},
     hasLesson: false, lessonNote: "",
   };
@@ -3579,6 +3581,7 @@ export function tradeSortValue(t, key, resources) {
   switch (key) {
     case "entryDate": return t.entryDate || null;
     case "code": return tradeCodeSortKey(t.code);
+    case "entryType": return str(t.entryType);
     case "slip": { const s = slipOf(t); return s ? s.pctR : null; }
     case "spread": { const raw = String(t.spreadPct ?? "").replace(",", ".").replace("%", "").trim(); const v = Number(raw); return raw && Number.isFinite(v) ? v : null; }
     case "account": return str(t.account);
@@ -3639,11 +3642,15 @@ export function sortTrades(trades, sort, resources) {
 }
 
 const CSV_COLUMNS = [
+  ["Mã lệnh", (t) => t.code],
   ["Ngày entry", (t) => t.entryDate],
   ["Giờ entry", (t) => t.entryTime],
   ["Tài khoản", (t) => t.account],
   ["Symbol", (t) => t.symbol],
   ["Hướng", (t) => (t.direction === "buy" ? "Buy" : "Sell")],
+  ["Kiểu vào lệnh", (t) => entryTypeLabel(t.entryType)],
+  ["Spread/SL (%)", (t) => { const v = spreadPctOf(t); return v === null ? "" : v; }],
+  ["Trượt giá (% R)", (t) => { const s = slipOf(t); return s ? Number(s.pctR.toFixed(2)) : ""; }],
   ["Khung TG", (t) => t.timeframe],
   ["Phiên", (t) => t.session],
   ["Setup", (t) => t.setup],
