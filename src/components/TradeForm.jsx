@@ -1146,12 +1146,6 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
               </button>
             </div>
           </Field>
-          <Field label="Vào bằng" hint={t.entryType && t.entryTypeAuto ? "Tự ghi từ nút điền lệnh — sai thì chọn lại." : "Lệnh thị trường hay lệnh chờ. Vào bằng nút điền lệnh thì tự ghi."}>
-            <select className="input" value={t.entryType || ""} onChange={(e) => setT((prev) => ({ ...prev, entryType: e.target.value, entryTypeAuto: false }))}>
-              <option value="">— chưa ghi —</option>
-              {ENTRY_TYPES.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
-            </select>
-          </Field>
           <Field label="Ngày entry" incomplete={missing("entryDate")} flow="entryDate">
             <input type="date" className="input" value={t.entryDate} onChange={(e) => set("entryDate")(e.target.value)} />
           </Field>
@@ -1199,6 +1193,12 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
             </select>
           </Field>
           <TradeCodeField t={t} setT={setT} trades={trades} accounts={resources.accounts} />
+          <Field label="Vào bằng" hint={t.entryType && t.entryTypeAuto ? "Tự ghi từ nút điền lệnh — sai thì chọn lại." : "Lệnh thị trường hay lệnh chờ. Vào bằng nút điền lệnh thì tự ghi."}>
+            <select className="input" value={t.entryType || ""} onChange={(e) => setT((prev) => ({ ...prev, entryType: e.target.value, entryTypeAuto: false }))}>
+              <option value="">— chưa ghi —</option>
+              {ENTRY_TYPES.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+            </select>
+          </Field>
         </div>
         <MarketCondPicker t={t} setT={setT} resources={resources} trades={trades} />
         <div data-flow="fxCond"><FxCondPicker t={t} setT={setT} trades={trades} /></div>
