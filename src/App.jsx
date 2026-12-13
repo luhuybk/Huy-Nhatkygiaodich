@@ -439,7 +439,22 @@ function AppShell({ onSignOut, userEmail }) {
         mt5StateRef.current.trades = mergeTrades(fresh.from, mt5StateRef.current.trades, fresh.to);
       }
       const toast = { added: [], linked: [], closed: [], partial: [] };
-      const inbox = await safeGet(MT5_INBOX_KEY, []);
+      // Danh sách tài khoản RỖNG trong khi lệnh cũ có ghi tài khoản = lúc mở app lần tải "resources" bị lỗi mạng (safeGet
+      // trả bộ mặc định, không báo gì) → lệnh sàn mới sẽ vào nhật ký KHÔNG có tài khoản (13/12: XZNUSD ra mã TK-26-001).
+      // Tải lại danh sách; vẫn rỗng thì bỏ lượt này, chờ lượt sau — không tạo lệnh thiếu tài khoản.
+      let accountsOk = true;
+      {
+        const cur = mt5StateRef.current;
+        if (!((cur.resources && cur.resources.accounts) || []).length && (cur.trades || []).some((t) => t && String(t.account || "").trim())) {
+          const rs = await safeGet("resources", null);
+          if (rs && Array.isArray(rs.accounts) && rs.accounts.length) {
+            const norm = normalizeResources(rs);
+            setResources(norm);
+            mt5StateRef.current.resources = norm;
+          } else accountsOk = false;
+        }
+      }
+      const inbox = accountsOk ? await safeGet(MT5_INBOX_KEY, []) : [];
       if (Array.isArray(inbox) && inbox.length) {
         const seen = await safeGet(MT5_SEEN_KEY, []);
         const cur = mt5StateRef.current;
@@ -464,7 +479,7 @@ function AppShell({ onSignOut, userEmail }) {
         }
       }
       // Lệnh khớp trên DNSE (function dnse-sync hỏi DNSE Open API) — xem lib/dnseInbox.js
-      const dInbox = await safeGet(DNSE_INBOX_KEY, []);
+      const dInbox = accountsOk ? await safeGet(DNSE_INBOX_KEY, []) : [];
       if (Array.isArray(dInbox) && dInbox.length) {
         const dSeen = await safeGet(DNSE_SEEN_KEY, []);
         const cur = mt5StateRef.current;
