@@ -152,7 +152,22 @@ Deno.serve(async (req) => {
   let dup = false;
   for (let attempt = 0; attempt < 3 && !stored; attempt++) {
     const inbox = await readInbox(supabase, userId);
-    if (inbox.some((x) => x.id === item.id)) {
+    const had = inbox.find((x) => x.id === item.id);
+    if (had) {
+      // Gói khớp gửi lại (EA khởi động lại quét bù 3 ngày) mà bản đã lưu chưa có số của EA v2.97 (kiểu lệnh, giá đặt, giá
+      // khớp, spread…) → bù các ô còn thiếu vào bản đã lưu. Vẫn tính là gửi trùng: không báo Telegram, app không tạo lệnh mới.
+      const extra: Partial<Item> = {};
+      for (const k of ["otype", "oprice", "osetup", "lot", "sl", "spread", "spreadN", "price"] as const) {
+        if (item[k] !== undefined && had[k] === undefined) (extra as Record<string, unknown>)[k] = item[k];
+      }
+      if (!item.event && !had.event && Object.keys(extra).length) {
+        const next = inbox.map((x) => (x === had ? { ...x, ...extra } : x));
+        const { error } = await supabase.from("app_data").upsert(
+          { user_id: userId, key: INBOX_KEY, value: next, updated_at: new Date().toISOString() },
+          { onConflict: "user_id,key" },
+        );
+        if (error) return json({ ok: false, error: error.message }, 500);
+      }
       dup = attempt === 0;
       stored = true;
       break;
