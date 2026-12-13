@@ -22,7 +22,7 @@ import { LinkIndexProvider, SloganBar, useStickyTab } from "./components/ui.jsx"
 import { buildLinkIndex } from "./lib/linkIndex.js";
 import { countInlineImages, replaceInlineImages, uploadInlineImage } from "./lib/storage.js";
 import { normalizeJourneyLog } from "./lib/journeyLog.js";
-import { applyMt5Inbox, MT5_INBOX_KEY, MT5_SEEN_KEY } from "./lib/mt5Inbox.js";
+import { applyMt5Inbox, healMt5Accounts, MT5_INBOX_KEY, MT5_SEEN_KEY } from "./lib/mt5Inbox.js";
 import { attachClicks, attachFills, attachSpreads, SPREAD_LOG_KEY } from "./lib/spreadLog.js";
 import { applyDnseInbox, DNSE_INBOX_KEY, DNSE_SEEN_KEY } from "./lib/dnseInbox.js";
 import { createTradeSync, mergeTrades } from "./lib/tradeSync.js";
@@ -454,6 +454,13 @@ function AppShell({ onSignOut, userEmail }) {
           toast.added.push(...r.added.filter((t) => !r.closed.includes(t)));
           toast.linked.push(...r.linked);
           toast.closed.push(...r.closed);
+        }
+        // Lệnh MT5 chưa có tài khoản: ghi số MT5 của lệnh; đã khai số đó ở trang Tài khoản thì lệnh tự nhận tài khoản
+        const before = mt5StateRef.current.trades;
+        const healed = healMt5Accounts(inbox, before, mt5StateRef.current.resources, { capitalPlan: mt5StateRef.current.capitalPlan, ledger: mt5StateRef.current.ledger });
+        if (healed !== before) {
+          await persistTrades(healed);
+          mt5StateRef.current.trades = healed;
         }
       }
       // Lệnh khớp trên DNSE (function dnse-sync hỏi DNSE Open API) — xem lib/dnseInbox.js

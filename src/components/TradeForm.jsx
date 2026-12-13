@@ -1169,6 +1169,12 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
           </Field>
           <Field label="Tài khoản" incomplete={missing("account")} flow="account">
             <ResourceSelect value={t.account} onChange={pickAccount} options={accountNames} groups={accountBrokers} placeholder="Chọn tài khoản" />
+            {!t.account && t.mt5Login ? (
+              <span className="field-hint text-warn">
+                Lệnh này đi từ MT5 <b>#{t.mt5Login}</b>{t.mt5Name ? ` (${t.mt5Name})` : ""} — số này chưa khai ở tài khoản nào nên nhật ký không tự chọn được.
+                Chọn tài khoản ở đây, hoặc điền "Số MT5" = {t.mt5Login} cho đúng tài khoản ở trang Tài khoản (lệnh sẽ tự nhận).
+              </span>
+            ) : null}
           </Field>
           <Field label="Khung thời gian" incomplete={missing("timeframe")} hint={tfHint} flow="timeframe">
             <ResourceSelect value={t.timeframe} onChange={pickTimeframe} options={resources.timeframes} placeholder="Chọn timeframe" />

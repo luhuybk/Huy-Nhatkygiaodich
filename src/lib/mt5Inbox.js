@@ -101,6 +101,8 @@ function openDraft(item, acc, known, trades, resources) {
     ticket: String(item.ticket || "").trim(),
     // Giá khớp thật (ThinkTrader gửi kèm; Exness lấy sau ở lịch sử SL của EA) → đo trượt giá (lib/spreadLog.js)
     fillPrice: item.price ? String(item.price) : "",
+    // Không khớp được tài khoản nào: giữ số MT5 + tên tài khoản bên sàn để thấy lệnh đi từ đâu (healMt5Accounts)
+    ...(acc ? {} : { mt5Login: String(item.login || "").trim(), mt5Name: String(item.accountName || "").trim() }),
     // Còn cờ này thì mở form là chạy luồng vào lệnh như lệnh mới; lưu một lần là gỡ.
     mt5Draft: true,
   };
@@ -180,4 +182,36 @@ export function applyMt5Inbox(inbox, seen, trades, resources, extra = {}) {
     trades: next, added, linked, closed, filled,
     seen: [...new Set([...(seen || []).filter((id) => inboxIds.has(id)), ...fresh.map((x) => x.id)])],
   };
+}
+
+// Lệnh từ MT5 mà chưa có tài khoản (số MT5 của lệnh không trùng "Số MT5" của tài khoản nào, tên tài khoản bên sàn cũng
+// không trùng tên trong app — vd tài khoản demo / tài khoản mới chưa khai):
+//   · ghi số MT5 + tên tài khoản bên sàn vào lệnh (mt5Login, mt5Name — lấy ở gói còn trong hộp chờ) để nhìn là biết;
+//   · về sau khai Số MT5 đó ở trang Tài khoản thì lệnh TỰ NHẬN tài khoản + khung + rủi ro, mã lệnh cấp lại theo tài khoản.
+// Trả danh sách mới (cùng mảng nếu không đổi gì).
+export function healMt5Accounts(inbox, trades, resources, extra = {}) {
+  if (!Array.isArray(trades)) return trades;
+  const items = new Map();
+  for (const x of Array.isArray(inbox) ? inbox : []) {
+    const k = x && String(x.ticket || "").trim();
+    if (k && (!items.has(k) || (items.get(k).event === "close" && x.event !== "close"))) items.set(k, x); // ưu tiên gói khớp
+  }
+  const ctx = { ...extra, accounts: resources.accounts, riskActions: resources.riskActions, trades };
+  let out = trades;
+  trades.forEach((t, i) => {
+    if (!t || !String(t.ticket || "").trim() || String(t.account || "").trim()) return;
+    const item = items.get(String(t.ticket).trim());
+    const login = String(t.mt5Login || (item && item.login) || "").trim();
+    const name = String(t.mt5Name || (item && item.accountName) || "").trim();
+    if (!login && !name) return;
+    let nt = t;
+    if (String(t.mt5Login || "") !== login || String(t.mt5Name || "") !== name) nt = { ...nt, mt5Login: login, mt5Name: name };
+    const acc = mt5Account({ login, accountName: name }, resources.accounts);
+    if (acc) {
+      nt = { ...nt, account: acc.name, timeframe: nt.timeframe || accountTimeframes(acc, trades).list[0] || "", code: "" };
+      if (item) nt = withMt5Risk(nt, item, acc, ctx);
+    }
+    if (nt !== t) { if (out === trades) out = trades.slice(); out[i] = nt; }
+  });
+  return out;
 }

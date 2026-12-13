@@ -747,7 +747,9 @@ export function JournalTable({ trades, resources, onEdit, onEditForm, onDelete, 
               })(), { className: "mono" }),
               code: td(C.code, t.code ? <span className={`trade-code ${t.reentryOf ? "is-re" : ""}`} title={t.reentryOf ? "Lệnh vào lại (re-entry)" : "Mã lệnh"}>{t.code}</span> : EMPTY, { className: "mono" }),
               entryDate: td(C.entryDate, t.entryDate || EMPTY, { className: "mono" }),
-              account: td(C.account, t.account ? <AccountTag name={t.account} accounts={res.accounts} /> : EMPTY),
+              account: td(C.account, t.account ? <AccountTag name={t.account} accounts={res.accounts} />
+                : t.mt5Login ? <span className="text-warn mono" title={`Lệnh đi từ MT5 #${t.mt5Login}${t.mt5Name ? ` (${t.mt5Name})` : ""} — số này chưa khai ở tài khoản nào. Điền "Số MT5" = ${t.mt5Login} cho đúng tài khoản ở trang Tài khoản thì lệnh tự nhận, hoặc mở lệnh chọn tài khoản tay.`}>MT5 #{t.mt5Login}</span>
+                : EMPTY),
               symbol: td(C.symbol, <>{t.symbol}{t.homeRun ? <span className="homerun-tag" title={t.homeRunNote || "Lệnh home-run"}>🚀</span> : null}</>, { style: { fontWeight: 600 } }),
               asset: td(C.asset, (() => {
                 const g = assetGroupInfo(assetGroupOf(t, res));
