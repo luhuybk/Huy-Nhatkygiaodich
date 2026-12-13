@@ -66,7 +66,7 @@ export function attachSpreads(log, trades) {
   if (!bySym.size) return trades;
   // Lệnh cũ trước, để hai lệnh cùng mã cùng chiều nối nhau mỗi lệnh lấy đúng lần đo của nó
   const order = trades.map((t, i) => ({ t, i, w: t ? entryWindow(t) : null }))
-    .filter((x) => x.t && x.w && x.w.to >= first && !x.t.spreadInfo && spreadPctOf(x.t) === null)
+    .filter((x) => x.t && x.w && x.w.to >= first && !x.t.spreadInfo && (spreadPctOf(x.t) === null || x.t.spreadSrc === "ea"))
     .sort((a, b) => a.w.from - b.w.from);
   let out = trades;
   for (const { t, i, w } of order) {
@@ -78,7 +78,7 @@ export function attachSpreads(log, trades) {
     if (out === trades) out = trades.slice();
     out[i] = {
       ...t,
-      spreadPct: Math.round(Number(r.pct) * 10) / 10,
+      spreadPct: Math.round(Number(r.pct) * 10) / 10, spreadSrc: "",
       spreadInfo: { id: r.id, broker: r.broker || "", spread: Number(r.spread) || 0, entry: r.entry ?? null, sl: r.sl ?? null, pend: !!r.pend, at: r.at,
         ...(Number(r.plan) > 0 ? { plan: Number(r.plan) } : {}) },
     };
@@ -101,25 +101,36 @@ const EXNESS_MARKET_REF_FROM = 1797045240000;
 export const SLIP_ODD = 50; // |trượt| > 50% R = gần như chắc đã sửa giá / SL sau khi bấm — hiện nhưng không tính trung bình
 const num = (v) => Number(String(v ?? "").replace(",", "."));
 export function slipOf(t) {
-  const sp = t && t.spreadInfo;
-  const fill = num(t && t.fillPrice), press = num(sp && sp.entry), sl = num(sp && sp.sl);
-  if (!sp || !(fill > 0) || !(press > 0) || !(sl > 0)) return null;
-  const click = !sp.pend && sp.click && num(sp.click.px) > 0 ? num(sp.click.px) : null;
-  if (sp.broker !== "think" && !sp.pend && click === null && !(Number(sp.at) >= EXNESS_MARKET_REF_FROM)) return null;
-  const plan = !sp.pend && num(sp.plan) > 0 ? num(sp.plan) : null;
-  const dist = Math.abs((plan ?? press) - sl);
+  const sp = (t && t.spreadInfo) || null, mo = (t && t.mt5Order) || null;
+  if (!sp && !mo) return null;
+  const fill = num(t.fillPrice) > 0 ? num(t.fillPrice) : mo ? num(mo.fill) : NaN;
+  const pend = mo && mo.type ? mo.type !== "market" : !!(sp && sp.pend);
+  const sl = sp && num(sp.sl) > 0 ? num(sp.sl) : mo ? num(mo.sl) : NaN;
+  const press = sp ? num(sp.entry) : NaN;
+  const click = !pend && sp && sp.click && num(sp.click.px) > 0 ? num(sp.click.px) : null;
+  // Mốc so. Lệnh chờ: giá đặt MT5 ghi (EA v2.97 — đúng cả khi sửa giá chờ sau lúc bấm, có cả cho lệnh đặt trên điện
+  // thoại), không có thì giá chờ lúc bấm nút. Lệnh thị trường: giá sàn lúc bấm xác nhận, không có thì giá lúc bấm nút
+  // điền. Lệnh thị trường KHÔNG dùng giá đặt của MT5 (MT5 thường ghi luôn giá khớp → trượt luôn bằng 0, vô nghĩa).
+  let ref = null, via = "";
+  if (pend) { ref = mo && num(mo.price) > 0 ? num(mo.price) : press > 0 ? press : null; via = "pend"; }
+  else if (click !== null) { ref = click; via = "click"; }
+  else if (sp && press > 0 && (sp.broker === "think" || Number(sp.at) >= EXNESS_MARKET_REF_FROM)) { ref = press; via = "press"; }
+  if (ref === null || !(fill > 0) || !(sl > 0)) return null;
+  const plan = !pend && sp && num(sp.plan) > 0 ? num(sp.plan) : null;
+  const dist = Math.abs((plan ?? ref) - sl);
   if (!(dist > 0)) return null;
   const dir = t.direction === "sell" ? -1 : 1;
-  const ref = click ?? press;
   const adverse = dir * (fill - ref);
   const pctR = (adverse / dist) * 100;
   const risk = num(t.riskAmount);
+  const spread = sp && sp.spread > 0 ? sp.spread : mo && mo.spread > 0 ? mo.spread : 0;
   return {
-    fill, ref, press, click, plan, adverse, pctR, pend: !!sp.pend, via: sp.pend ? "pend" : click !== null ? "click" : "press",
-    inSpread: sp.spread > 0 ? adverse / sp.spread : null, odd: Math.abs(pctR) > SLIP_ODD,
+    fill, ref, press: press > 0 ? press : null, click, plan, adverse, pctR, pend, via,
+    kind: mo && mo.type ? mo.type : "", // limit / stop theo MT5
+    inSpread: spread > 0 ? adverse / spread : null, odd: Math.abs(pctR) > SLIP_ODD,
     chaseR: plan === null ? null : (dir * (ref - plan) / dist) * 100, // đuổi giá so với kế hoạch
     money: risk > 0 ? (pctR / 100) * risk : null, // trượt quy ra tiền theo Rủi ro (tiền) của lệnh
-    lot: sp.click && num(sp.click.lot) > 0 ? num(sp.click.lot) : null,
+    lot: sp && sp.click && num(sp.click.lot) > 0 ? num(sp.click.lot) : mo && num(mo.lot) > 0 ? num(mo.lot) : null,
   };
 }
 // Đuổi giá khi chưa có giá khớp (lệnh thị trường có entry kế hoạch): tính ngay từ giá lúc bấm
@@ -139,9 +150,9 @@ export function slipText(t) {
   if (!s) return "";
   const parts = [];
   if (s.plan !== null) parts.push(`kế hoạch ${s.plan}`);
-  if (s.pend) parts.push(`giá chờ ${s.press}`);
+  if (s.pend) parts.push(`giá chờ${s.kind ? ` (${s.kind === "limit" ? "Limit" : "Stop"})` : ""} ${s.ref}`);
   else if (s.click !== null) parts.push(`lúc bấm xác nhận ${s.click}`);
-  else parts.push(`lúc bấm nút điền ${s.press}`);
+  else parts.push(`lúc bấm nút điền ${s.ref}`);
   parts.push(`khớp ${s.fill}`);
   const how = s.adverse > 0 ? "tệ hơn" : s.adverse < 0 ? "tốt hơn" : "đúng giá";
   let out = `${parts.join(" → ")}: ${s.via === "click" ? "sàn khớp" : "khớp"} ${how}${s.adverse ? ` ${fmtPx(Math.abs(s.adverse), s.ref, s.fill)}` : ""}`;
@@ -350,11 +361,37 @@ export function applyEntryTypes(trades) {
   if (!Array.isArray(trades)) return trades;
   let out = trades;
   trades.forEach((t, i) => {
-    if (!t || !t.spreadInfo || (t.entryType && t.entryTypeAuto !== true)) return;
-    const v = autoEntryType(t);
+    if (!t || (!t.spreadInfo && !t.mt5Order) || (t.entryType && t.entryTypeAuto !== true)) return;
+    // EA v2.97 gửi kiểu lệnh MT5 ghi (đúng tuyệt đối, có cả cho lệnh đặt trên điện thoại) → hơn suy đoán từ nút
+    const v = (t.mt5Order && t.mt5Order.type) || autoEntryType(t);
     if (!v || v === t.entryType) return;
     if (out === trades) out = trades.slice();
     out[i] = { ...t, entryType: v, entryTypeAuto: true };
   });
   return out;
+}
+
+// Spread / SL cho lệnh KHÔNG qua nút điền lệnh (đặt trên điện thoại): EA v2.97 gửi spread lúc báo lệnh khớp + SL + giá
+// khớp → spreadPct = spread ÷ |giá khớp − SL|. Đánh dấu spreadSrc "ea"; về sau có số đo từ nút thì số đo đó thay vào.
+export function applyMt5Spreads(trades) {
+  if (!Array.isArray(trades)) return trades;
+  let out = trades;
+  trades.forEach((t, i) => {
+    const mo = t && t.mt5Order;
+    if (!mo || t.spreadInfo || spreadPctOf(t) !== null) return;
+    const spread = num(mo.spread) > 0 ? num(mo.spread) : num(mo.spreadN), fill = num(t.fillPrice) > 0 ? num(t.fillPrice) : num(mo.fill), sl = num(mo.sl);
+    if (!(spread > 0) || !(fill > 0) || !(sl > 0) || !(Math.abs(fill - sl) > 0)) return;
+    const sell = t.direction === "sell";
+    if (sell ? !(sl > fill) : !(sl < fill)) return; // SL không còn ở bên lỗ = không phải SL ban đầu
+    if (out === trades) out = trades.slice();
+    out[i] = { ...t, spreadPct: Math.round((spread / Math.abs(fill - sl)) * 1000) / 10, spreadSrc: "ea" };
+  });
+  return out;
+}
+// Các lần đo của EA dưới dạng dòng sổ đo — để bảng spread theo mã / giờ / khung tính cả lệnh đặt trên điện thoại
+export function mt5SpreadRows(trades) {
+  return (trades || []).filter((t) => t && t.spreadSrc === "ea" && t.mt5Order && spreadPctOf(t) !== null && num(t.mt5Order.at) > 0).map((t) => ({
+    id: `ea-${t.id}`, broker: "mt5", tk: String(t.mt5Order.login || ""), sym: t.symbol, side: t.direction === "sell" ? "sell" : "buy",
+    spread: num(t.mt5Order.spread) > 0 ? num(t.mt5Order.spread) : num(t.mt5Order.spreadN), pct: spreadPctOf(t), pend: t.mt5Order.type !== "market", blk: false, at: num(t.mt5Order.at),
+  }));
 }

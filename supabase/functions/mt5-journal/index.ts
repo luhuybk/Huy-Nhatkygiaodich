@@ -7,6 +7,9 @@
 //   "closes": [{"time": 1761800000, "lots": 0.2, "profit": 30.5}, ...] (mỗi lần đóng / chốt bớt một dòng).
 //   Lệnh có SL thì cả hai gói kèm "risk": 146.2 (tiền mất nếu chạm SL ban đầu), "currency": "USD".
 //   Có giá khớp thì kèm "price": "2650.80" (chuỗi số) → app đo trượt giá so với lúc bấm nút điền lệnh.
+//   EA v2.97 kèm thêm "otype": "market|limit|stop", "oprice": "<giá đặt>", "osetup": <giây UTC lúc đặt>, "lot": 0.5,
+//   "sl": "<SL>", "spread": "<spread lúc báo>", "spreadN": "<spread thường>" → app ghi "Vào bằng", trượt giá (khớp so với
+//   giá đặt), Spread/SL cho mọi lệnh kể cả đặt trên điện thoại. Mọi ô đều tuỳ chọn.
 //   EA v2.94 vừa nới SL ban đầu thêm spread thì gói khớp kèm "slFrom": "87.435", "slTo": "87.445", "padSpread": "1.0"
 //   → tin 📥 thêm dòng "🛡 SL nới +1 spread: 87.435 → 87.445".
 //
@@ -58,7 +61,9 @@ type Item = {
   id: string; login: string; accountName: string; ticket: string; symbol: string; side: string; time: number; receivedAt: string;
   event?: "close"; volume?: number; fees?: number; closes?: Close[]; risk?: number; currency?: string;
   slFrom?: string; slTo?: string; padSpread?: string; // EA v2.94: SL ban đầu đã được nới thêm spread
-  price?: string; // giá khớp thật (thinktrader-journal.mjs gửi; EA chưa gửi — Exness lấy ở slHist) → đo trượt giá
+  price?: string; // giá khớp thật (thinktrader-journal.mjs + EA v2.97 gửi) → đo trượt giá
+  // EA v2.97: kiểu lệnh + giá đặt + lot + SL + spread lúc báo → "Vào bằng", trượt giá, Spread/SL cho cả lệnh điện thoại
+  otype?: "market" | "limit" | "stop"; oprice?: string; osetup?: number; lot?: number; sl?: string; spread?: string; spreadN?: string;
 };
 
 function json(body: unknown, status = 200) {
@@ -110,6 +115,11 @@ Deno.serve(async (req) => {
   // EA v2.94 nới SL ban đầu thêm spread → gửi kèm SL gốc / SL mới (giữ nguyên chuỗi số để đúng số lẻ của mã)
   const num = (v: unknown) => { const t = clean(v, 24); return /^\d+(\.\d+)?$/.test(t) ? t : ""; };
   if (num(body.price) && Number(num(body.price)) > 0) item.price = num(body.price);
+  const otype = clean(body.otype, 8).toLowerCase();
+  if (otype === "market" || otype === "limit" || otype === "stop") item.otype = otype;
+  for (const k of ["oprice", "sl", "spread", "spreadN"] as const) if (num(body[k]) && Number(num(body[k])) > 0) item[k] = num(body[k]);
+  if (Number(body.lot) > 0) item.lot = Math.round(Number(body.lot) * 100) / 100;
+  if (Number(body.osetup) > 0) item.osetup = Math.round(Number(body.osetup));
   if (num(body.slFrom) && num(body.slTo)) {
     item.slFrom = num(body.slFrom);
     item.slTo = num(body.slTo);

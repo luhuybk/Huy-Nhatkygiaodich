@@ -1239,17 +1239,20 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
             <span className="field-hint">
               {t.spreadInfo
                 ? `Đo lúc bấm nút ${t.spreadInfo.broker === "think" ? "ThinkTrader" : "Exness"}${t.spreadInfo.pend ? " (lệnh chờ)" : ""}: spread ${t.spreadInfo.spread}${t.spreadInfo.entry != null && t.spreadInfo.sl != null ? ` · entry ${t.spreadInfo.entry} → SL ${t.spreadInfo.sl}` : ""}`
-                : "Spread chiếm bao nhiêu % khoảng entry→SL ≈ mất bấy nhiêu % R mỗi lệnh."}
+                : t.spreadSrc === "ea" && t.mt5Order ? `EA đo lúc lệnh khớp: spread ${t.mt5Order.spread || t.mt5Order.spreadN} · khớp ${t.mt5Order.fill} → SL ${t.mt5Order.sl}` : "Spread chiếm bao nhiêu % khoảng entry→SL ≈ mất bấy nhiêu % R mỗi lệnh."}
               {spreadPctOf(t) !== null ? <b className={spreadToneClass(spreadTone(spreadPctOf(t), assetGroupOf(t, resources) === "us"))}> ≈ −{fmtSpreadPct(spreadPctOf(t))} R</b> : null}
             </span>
           </Field>
-          {t.spreadInfo ? (
+          {t.spreadInfo || t.mt5Order ? (
             <Field label="Giá khớp thật">
               <input type="text" inputMode="decimal" className="input mono" value={t.fillPrice ?? ""} onChange={(e) => set("fillPrice")(e.target.value)}
-                placeholder={t.spreadInfo.broker === "think" ? "tự điền từ ThinkTrader" : "tự điền khi EA báo SL lần đầu"} />
+                placeholder={t.spreadInfo && t.spreadInfo.broker === "think" ? "tự điền từ ThinkTrader" : "tự điền khi EA báo lệnh khớp"} />
               <span className="field-hint">
                 {(() => {
                   const s = slipOf(t);
+                  if (!s && !t.spreadInfo) return t.mt5Order.type === "market"
+                    ? "Lệnh thị trường không qua nút điền lệnh: không có giá lúc bấm để so nên không tính được trượt giá."
+                    : `Giá đặt ${t.mt5Order.price ?? "—"}. Có giá khớp và SL là tính được trượt giá.`;
                   if (!s) return `Giá lúc bấm nút: ${t.spreadInfo.entry ?? "—"}${t.spreadInfo.plan ? ` · kế hoạch ${t.spreadInfo.plan}` : ""}. Có giá khớp là tính được trượt giá.`;
                   return <>{slipText(t)} <b className={s.odd ? "text-dim" : s.pctR > 5 ? "text-loss" : s.pctR < -0.05 ? "text-win" : ""}>({fmtSlip(s.pctR)})</b></>;
                 })()}

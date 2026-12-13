@@ -23,7 +23,7 @@ import { buildLinkIndex } from "./lib/linkIndex.js";
 import { countInlineImages, replaceInlineImages, uploadInlineImage } from "./lib/storage.js";
 import { normalizeJourneyLog } from "./lib/journeyLog.js";
 import { applyMt5Inbox, healMt5Accounts, MT5_INBOX_KEY, MT5_SEEN_KEY } from "./lib/mt5Inbox.js";
-import { applyEntryTypes, attachClicks, attachFills, attachSpreads, SPREAD_LOG_KEY } from "./lib/spreadLog.js";
+import { applyEntryTypes, applyMt5Spreads, attachClicks, attachFills, attachSpreads, SPREAD_LOG_KEY } from "./lib/spreadLog.js";
 import { applyDnseInbox, DNSE_INBOX_KEY, DNSE_SEEN_KEY } from "./lib/dnseInbox.js";
 import { createTradeSync, mergeTrades } from "./lib/tradeSync.js";
 import { ensureTradeCodes } from "./lib/tradeCode.js";
@@ -495,12 +495,14 @@ function AppShell({ onSignOut, userEmail }) {
         }
       }
       // Số đo spread / SL lúc bấm nút điền lệnh (Exness / ThinkTrader) → gắn vào lệnh vừa khớp — xem lib/spreadLog.js
-      const sLog = await safeGet(SPREAD_LOG_KEY, []);
-      if (Array.isArray(sLog) && sLog.length) {
+      const sLogRaw = await safeGet(SPREAD_LOG_KEY, []);
+      const sLog = Array.isArray(sLogRaw) ? sLogRaw : [];
+      {
         const cur = mt5StateRef.current.trades;
         // + giá sàn đúng lúc bấm nút xác nhận (dòng "click") → đo trượt giá của sàn
-        //   + kiểu vào lệnh (thị trường / lệnh chờ) theo chế độ lúc bấm
-        const withSpread = applyEntryTypes(attachClicks(sLog, attachSpreads(sLog, cur)));
+        // + lệnh không qua nút (điện thoại): Spread/SL theo số EA v2.97 gửi kèm gói khớp
+        // + kiểu vào lệnh (thị trường / limit / stop): theo MT5 nếu EA có gửi, không thì theo chế độ lúc bấm nút
+        const withSpread = applyEntryTypes(applyMt5Spreads(attachClicks(sLog, attachSpreads(sLog, cur))));
         // Giá khớp thật của lệnh Exness (lịch sử SL của EA) → đo trượt giá so với lúc bấm nút
         const withFill = await attachFills(withSpread, mt5StateRef.current.resources.accounts, (k) => safeGet(k, null));
         if (withFill !== cur) {

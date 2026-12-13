@@ -8,7 +8,7 @@ import { StatCard } from "./ui.jsx";
 import { accountTimeframes, dateKey, expandAccountFilter, fmtR, inRange, safeGet } from "../lib/helpers.js";
 import { assetGroupOfSymbol, useAssetFilter } from "../lib/assetGroups.js";
 import { pctOf } from "../lib/edge.js";
-import { COST_MIN_SAMPLE, entryCostBySymbol, entryCostStats, fmtSlip, fmtSpreadPct, slipBySize, SPREAD_LOG_KEY, spreadGroups, spreadMeasures, spreadTone, spreadToneClass } from "../lib/spreadLog.js";
+import { COST_MIN_SAMPLE, entryCostBySymbol, entryCostStats, fmtSlip, fmtSpreadPct, mt5SpreadRows, slipBySize, SPREAD_LOG_KEY, spreadGroups, spreadMeasures, spreadTone, spreadToneClass } from "../lib/spreadLog.js";
 
 const riskLevel = (t) => {
   const p = pctOf(t);
@@ -70,7 +70,8 @@ export function EntryCostPage({ trades, resources }) {
   // Số MT5 → tài khoản; lần đo → khung nến (khung của tài khoản, không có thì khung của lệnh đã gắn số đo đó)
   const accByLogin = useMemo(() => new Map((resources.accounts || []).filter((a) => a && a.mt5Login).map((a) => [String(a.mt5Login).replace(/\D/g, ""), a])), [resources.accounts]);
   const tfById = useMemo(() => new Map(trades.filter((t) => t && t.spreadInfo && t.spreadInfo.id && t.timeframe).map((t) => [t.spreadInfo.id, t.timeframe])), [trades]);
-  const logInRange = useMemo(() => (spreadLog || []).filter((x) => x && Number(x.at) > 0 && inRange(dayOf(Number(x.at)), range, rangeFrom, rangeTo)), [spreadLog, range, rangeFrom, rangeTo]);
+  // Sổ đo từ nút + các lần EA đo cho lệnh đặt trên điện thoại (lệnh đã có số đo từ nút thì không tính hai lần)
+  const logInRange = useMemo(() => [...(spreadLog || []), ...mt5SpreadRows(trades)].filter((x) => x && Number(x.at) > 0 && inRange(dayOf(Number(x.at)), range, rangeFrom, rangeTo)), [spreadLog, trades, range, rangeFrom, rangeTo]);
   const measures = useMemo(() => spreadMeasures(logInRange).map((m) => {
     const acc = accByLogin.get(m.tk) || null;
     const tf = (acc ? accountTimeframes(acc, trades).list[0] : "") || tfById.get(m.id) || "";
@@ -101,7 +102,7 @@ export function EntryCostPage({ trades, resources }) {
     <div>
       {scopeBar}
       <p className="field-hint" style={{ marginBottom: 12 }}>
-        {measures.length} lần bấm nút điền lệnh có số đo{measures.length ? ` · từ ${dayOf(Math.min(...measures.map((m) => m.at))).split("-").reverse().join("/")}` : ""} (sổ giữ 900 lần gần nhất).
+        {measures.length} lần đo (bấm nút điền lệnh + lệnh đặt trên điện thoại do EA đo lúc khớp){measures.length ? ` · từ ${dayOf(Math.min(...measures.map((m) => m.at))).split("-").reverse().join("/")}` : ""} (sổ giữ 900 lần gần nhất).
         {" "}<b>Spread / SL</b> = spread chiếm bao nhiêu % khoảng entry→SL ≈ mất bấy nhiêu % R mỗi lệnh. <b>Giãn</b> = spread lần đó ÷ spread thường (trung vị) của chính mã đó.
       </p>
 

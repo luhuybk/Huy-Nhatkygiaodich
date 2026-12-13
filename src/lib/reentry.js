@@ -17,8 +17,9 @@ const rrOf = (t) => { const r = computeResult(t); return r.status === "closed" &
 export function tradePrices(t, hist) {
   const sp = (t && t.spreadInfo) || {};
   const h = hist && t && t.ticket ? hist.get(String(t.ticket)) : null;
-  const entry = num(t && t.fillPrice) > 0 ? num(t.fillPrice) : h && num(h.open) > 0 ? num(h.open) : num(sp.entry) > 0 ? num(sp.entry) : null;
-  let sl = num(sp.sl) > 0 ? num(sp.sl) : null;
+  const mo = (t && t.mt5Order) || {};
+  const entry = num(t && t.fillPrice) > 0 ? num(t.fillPrice) : num(mo.fill) > 0 ? num(mo.fill) : h && num(h.open) > 0 ? num(h.open) : num(sp.entry) > 0 ? num(sp.entry) : null;
+  let sl = num(sp.sl) > 0 ? num(sp.sl) : num(mo.sl) > 0 ? num(mo.sl) : null;
   if (sl === null && h && Array.isArray(h.entries)) {
     const first = h.entries.filter((e) => e && num(e.old) > 0).sort((a, b) => (a.bar || 0) - (b.bar || 0))[0];
     if (first) sl = num(first.old);

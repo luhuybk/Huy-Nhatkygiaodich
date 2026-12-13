@@ -19,6 +19,17 @@ export function mt5Symbol(raw, known) {
   return canonicalSymbol(s, known);
 }
 
+// EA v2.97 gửi kèm gói khớp: kiểu lệnh, giá đặt, giá khớp, lot, SL, spread lúc báo — giữ nguyên trên lệnh (mt5Order) để
+// nhật ký ghi "Vào bằng", trượt giá và Spread/SL cho cả lệnh đặt trên điện thoại (lib/spreadLog.js).
+export function mt5OrderOf(item) {
+  if (!item || item.event === "close") return null;
+  const n = (v) => (Number(v) > 0 ? Number(v) : null);
+  const o = { type: ["market", "limit", "stop"].includes(item.otype) ? item.otype : "", price: n(item.oprice), fill: n(item.price), lot: n(item.lot),
+    sl: n(item.sl), spread: n(item.spread), spreadN: n(item.spreadN), setup: n(item.osetup), at: n(item.time) ? Number(item.time) * 1000 : null,
+    login: String(item.login || "") };
+  return o.type || o.spread || o.price ? o : null;
+}
+
 export function mt5Account(item, accounts) {
   const list = (accounts || []).filter((a) => a && a.name);
   const login = String(item.login || "").trim();
@@ -101,6 +112,7 @@ function openDraft(item, acc, known, trades, resources) {
     ticket: String(item.ticket || "").trim(),
     // Giá khớp thật (ThinkTrader gửi kèm; Exness lấy sau ở lịch sử SL của EA) → đo trượt giá (lib/spreadLog.js)
     fillPrice: item.price ? String(item.price) : "",
+    ...(mt5OrderOf(item) ? { mt5Order: mt5OrderOf(item) } : {}),
     // Không khớp được tài khoản nào: giữ số MT5 + tên tài khoản bên sàn để thấy lệnh đi từ đâu (healMt5Accounts)
     ...(acc ? {} : { mt5Login: String(item.login || "").trim(), mt5Name: String(item.accountName || "").trim() }),
     // Còn cờ này thì mở form là chạy luồng vào lệnh như lệnh mới; lưu một lần là gỡ.
@@ -169,7 +181,7 @@ export function applyMt5Inbox(inbox, seen, trades, resources, extra = {}) {
     const draft = withMt5Risk(openDraft(item, acc, known, trades, resources), item, acc, ctx);
     const twin = next.find((t) => sameTrade(t, draft));
     if (twin) {
-      next = next.map((t) => (t === twin ? withMt5Risk({ ...t, ticket: draft.ticket, fillPrice: t.fillPrice || draft.fillPrice }, item, acc, ctx) : t));
+      next = next.map((t) => (t === twin ? withMt5Risk({ ...t, ticket: draft.ticket, fillPrice: t.fillPrice || draft.fillPrice, ...(draft.mt5Order && !t.mt5Order ? { mt5Order: draft.mt5Order } : {}) }, item, acc, ctx) : t));
       linked.push(twin);
       return;
     }
@@ -198,7 +210,17 @@ export function healMt5Accounts(inbox, trades, resources, extra = {}) {
   }
   const ctx = { ...extra, accounts: resources.accounts, riskActions: resources.riskActions, trades };
   let out = trades;
+  // Lệnh có ticket mà thiếu số của EA v2.97 (một tab chạy bản app cũ đã tạo lệnh): bù từ gói còn trong hộp chờ
   trades.forEach((t, i) => {
+    if (!t || !String(t.ticket || "").trim() || t.mt5Order) return;
+    const item = items.get(String(t.ticket).trim());
+    const ord = mt5OrderOf(item);
+    if (!ord) return;
+    if (out === trades) out = trades.slice();
+    out[i] = { ...t, mt5Order: ord, fillPrice: String(t.fillPrice ?? "").trim() ? t.fillPrice : item.price ? String(item.price) : t.fillPrice };
+  });
+  const base = out;
+  base.forEach((t, i) => {
     if (!t || !String(t.ticket || "").trim() || String(t.account || "").trim()) return;
     const item = items.get(String(t.ticket).trim());
     const login = String(t.mt5Login || (item && item.login) || "").trim();
@@ -211,7 +233,7 @@ export function healMt5Accounts(inbox, trades, resources, extra = {}) {
       nt = { ...nt, account: acc.name, timeframe: nt.timeframe || accountTimeframes(acc, trades).list[0] || "", code: "" };
       if (item) nt = withMt5Risk(nt, item, acc, ctx);
     }
-    if (nt !== t) { if (out === trades) out = trades.slice(); out[i] = nt; }
+    if (nt !== t) { if (out === base) out = base.slice(); out[i] = nt; }
   });
   return out;
 }

@@ -738,7 +738,7 @@ export function JournalTable({ trades, resources, onEdit, onEditForm, onDelete, 
                 if (v === null) return EMPTY;
                 const tn = spreadTone(v, assetGroupOf(t, res) === "us");
                 const sp = t.spreadInfo;
-                return <span className={tn === "win" ? "" : spreadToneClass(tn)} title={sp ? `Spread ${sp.spread} lúc bấm nút ${sp.broker === "think" ? "ThinkTrader" : "Exness"}${sp.pend ? " (lệnh chờ)" : ""} — chiếm ${fmtSpreadPct(v)} khoảng entry→SL ≈ mất ${fmtSpreadPct(v)} R` : "Spread chiếm % khoảng entry→SL"}>{fmtSpreadPct(v)}</span>;
+                return <span className={tn === "win" ? "" : spreadToneClass(tn)} title={sp ? `Spread ${sp.spread} lúc bấm nút ${sp.broker === "think" ? "ThinkTrader" : "Exness"}${sp.pend ? " (lệnh chờ)" : ""} — chiếm ${fmtSpreadPct(v)} khoảng entry→SL ≈ mất ${fmtSpreadPct(v)} R` : t.spreadSrc === "ea" ? "EA đo lúc lệnh khớp (lệnh không qua nút điền lệnh): spread ÷ khoảng giá khớp→SL" : "Spread chiếm % khoảng entry→SL"}>{fmtSpreadPct(v)}</span>;
               })(), { className: "mono" }),
               entryType: td(C.entryType, t.entryType
                 ? <span title={`${entryTypeLabel(t.entryType)}${t.entryTypeAuto ? " — tự ghi từ nút điền lệnh" : ""}`}>{entryTypeLabel(t.entryType, true)}</span> : EMPTY),
