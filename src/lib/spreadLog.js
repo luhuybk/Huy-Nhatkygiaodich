@@ -50,10 +50,51 @@ export function spreadBucket(t) {
   return v < 3 ? "< 3%" : v < 5 ? "3 – 5%" : v < 7 ? "5 – 7%" : v <= 12 ? "7 – 12%" : "trên 12%";
 }
 
+// 14/12/2026 (AUDJPY H4-26-158): nút điền đọc nhầm giá ngay sau khi đổi mã → spread 0,7 thay vì 0,008 → lần bấm bị chặn,
+// người dùng vẫn đặt lệnh. Số đo bị chặn bị bỏ nên lệnh lấy nhầm một lần đo lệnh chờ 4 ngày trước của lệnh khác
+// (giá chờ lệch giá khớp 70% khoảng SL) → Spread / SL sai và trượt giá "lệch lạ". Ba lớp sửa:
+//   1. Lần bấm bị chặn mà ≤ 10 phút sau có bấm XÁC NHẬN trên sàn → vẫn là lần đo của lệnh đó, spread lấy theo giá
+//      Bán / Mua lúc bấm xác nhận (blockedFix).
+//   2. Số đo lệnh chờ chỉ gắn khi giá chờ lúc đo cách giá khớp ≤ 10% khoảng SL (lệnh chờ khớp đúng giá chờ; xa hơn là
+//      lần đo của lệnh khác). Lệnh thị trường ≤ 50%. Chưa biết giá khớp mà số đo cũ hơn 6 giờ thì chờ có giá khớp.
+//   3. Lệnh đã gắn nhầm kiểu đó thì gỡ ra để gắn lại.
+const PEND_FILL_TOL = 0.10, MARKET_FILL_TOL = 0.5, NO_FILL_MAX_AGE = 6 * 3600 * 1000;
+const numPx = (v) => Number(String(v ?? "").replace(",", "."));
+const fillOfTrade = (t) => (numPx(t.fillPrice) > 0 ? numPx(t.fillPrice) : t.mt5Order && numPx(t.mt5Order.fill) > 0 ? numPx(t.mt5Order.fill) : null);
+// giá khớp lệch giá lúc đo bao nhiêu phần khoảng SL của lần đo (null = không tính được)
+const fillOffset = (fill, entry, sl) => { const d = Math.abs(numPx(entry) - numPx(sl)); return fill > 0 && d > 0 && numPx(entry) > 0 ? Math.abs(fill - numPx(entry)) / d : null; };
+const clickRowsOf = (log) => (Array.isArray(log) ? log : []).filter((r) => r && r.kind === "click" && Number(r.at) > 0 && Number(r.bid) > 0 && Number(r.ask) > Number(r.bid));
+// Lần bấm bị chặn có bấm xác nhận theo sau → trả dòng đo đã tính lại theo spread lúc bấm xác nhận; không có thì null
+function blockedFix(r, clicks) {
+  if (!r || !r.blk || !(Number(r.at) > 0)) return null;
+  const k = symKey(r.sym), d = Math.abs(numPx(r.entry) - numPx(r.sl));
+  if (!(d > 0)) return null;
+  const c = clicks.filter((x) => symKey(x.sym) === k && (!x.side || !r.side || x.side === r.side) && x.at >= r.at - 1000 && x.at <= r.at + 10 * 60 * 1000)
+    .reduce((a, b) => (!a || b.at < a.at ? b : a), null);
+  if (!c) return null;
+  const spread = Number((Number(c.ask) - Number(c.bid)).toPrecision(6));
+  return { ...r, blk: false, spread, pct: Math.round((spread / d) * 10000) / 100, fixed: true };
+}
+
 // Gắn số đo vào lệnh chưa có. Trả danh sách mới (cùng mảng nếu không đổi gì).
 export function attachSpreads(log, trades) {
-  const rows = (Array.isArray(log) ? log : []).filter((r) => r && r.id && !r.blk && Number(r.at) > 0 && Number(r.pct) >= 0 && r.sym);
-  if (!rows.length || !Array.isArray(trades)) return trades;
+  if (!Array.isArray(trades)) return trades;
+  const clicks = clickRowsOf(log);
+  const rows = (Array.isArray(log) ? log : []).map((r) => (r && r.blk ? blockedFix(r, clicks) : r))
+    .filter((r) => r && r.id && !r.blk && Number(r.at) > 0 && Number(r.pct) >= 0 && r.sym);
+  // gỡ số đo lệnh chờ đã gắn nhầm (giá chờ lúc đo quá xa giá khớp) — Spread / SL do nó điền cũng bỏ, để gắn lại bên dưới
+  let healed = trades;
+  trades.forEach((t, i) => {
+    const sp = t && t.spreadInfo;
+    if (!sp || !sp.pend) return;
+    const off = fillOffset(fillOfTrade(t), sp.entry, sp.sl);
+    if (off === null || off <= PEND_FILL_TOL) return;
+    if (healed === trades) healed = trades.slice();
+    const { spreadInfo: _bo, ...rest } = t;
+    healed[i] = { ...rest, spreadPct: "", spreadSrc: "" };
+  });
+  trades = healed;
+  if (!rows.length) return trades;
   const used = new Set(trades.map((t) => t && t.spreadInfo && t.spreadInfo.id).filter(Boolean));
   const first = Math.min(...rows.map((r) => r.at)) - AFTER;
   const bySym = new Map();
@@ -70,8 +111,14 @@ export function attachSpreads(log, trades) {
     .sort((a, b) => a.w.from - b.w.from);
   let out = trades;
   for (const { t, i, w } of order) {
+    const fill = fillOfTrade(t);
     const cands = (bySym.get(symKey(t.symbol)) || []).filter((r) => !used.has(r.id) && (r.side === "sell" ? "sell" : "buy") === (t.direction === "sell" ? "sell" : "buy")
-      && r.at <= w.to + AFTER && r.at >= w.from - (r.pend ? PENDING_BEFORE : MARKET_BEFORE));
+      && r.at <= w.to + AFTER && r.at >= w.from - (r.pend ? PENDING_BEFORE : MARKET_BEFORE))
+      .filter((r) => {
+        const off = fillOffset(fill, r.entry, r.sl);
+        if (off === null) return !(r.pend && fill === null && r.at < w.from - NO_FILL_MAX_AGE); // chưa có giá khớp: số đo cũ thì chờ
+        return off <= (r.pend ? PEND_FILL_TOL : MARKET_FILL_TOL);
+      });
     if (!cands.length) continue;
     const r = cands.reduce((a, b) => (b.at > a.at ? b : a));
     used.add(r.id);
@@ -307,7 +354,10 @@ export function attachClicks(log, trades) {
 const median = (a) => { const b = [...a].sort((x, y) => x - y); const m = b.length >> 1; return b.length ? (b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2) : null; };
 const avgOf = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
 export function spreadMeasures(log) {
-  const rows = (Array.isArray(log) ? log : []).filter((r) => r && r.kind !== "click" && r.sym && Number(r.at) > 0 && Number(r.pct) >= 0 && Number(r.spread) > 0);
+  // lần bấm bị chặn mà sau đó vẫn bấm xác nhận: tính theo spread lúc bấm xác nhận (14/12 — nút từng đọc nhầm giá), không còn là "bị chặn"
+  const clicks = clickRowsOf(log);
+  const rows = (Array.isArray(log) ? log : []).filter((r) => r && r.kind !== "click" && r.sym && Number(r.at) > 0 && Number(r.pct) >= 0 && Number(r.spread) > 0)
+    .map((r) => (r.blk ? blockedFix(r, clicks) || r : r));
   const bySym = new Map();
   for (const r of rows) { const k = symKey(r.sym); if (!bySym.has(k)) bySym.set(k, []); bySym.get(k).push(Number(r.spread)); }
   const base = new Map([...bySym].map(([k, a]) => [k, a.length >= 3 ? median(a) : null]));
