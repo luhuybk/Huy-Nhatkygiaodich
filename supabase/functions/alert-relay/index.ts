@@ -59,7 +59,7 @@ import {
   NEWS_KEY, newsEvents, newsHits, newsLine, newsStrong, TIER_ICON, newsTimeVn, parseNewsPaste, upcomingNews, type NewsEvent, type NewsGuard,
   type NewsStore,
 } from "../_shared/newsCalendar.ts";
-import { flushSlBoards, slStatus } from "../_shared/slBoard.ts";
+import { flushSlBoards, openPositions, SL_MOVE_PREFIX, type SlRow, slStatus } from "../_shared/slBoard.ts";
 import { EA_WATCH_KEY, eaTick, type EaWatchCfg } from "../_shared/eaWatch.ts";
 import { chanChat } from "../_shared/mt5Fill.ts";
 import { type DnseCond, type DnsePending, type DnsePos, VN_DNSE_KEY, vnDnseReport, vnSlRun } from "../_shared/vnSl.ts";
@@ -508,6 +508,47 @@ Deno.serve(async (req) => {
     if (!owner) return json({ error: "no settings" });
     const { data: ew } = await supabase.from("app_data").select("value").eq("user_id", owner.userId).eq("key", EA_WATCH_KEY).maybeSingle();
     return json({ ...(await slStatus(supabase, owner.userId)), eaWatch: ew?.value || null });
+  }
+  // Nút "SL → đường" trên Stream Deck (tradingview/_cdp/sl_line.mjs, 15/12): lệnh đang mở + SL hiện tại, tính y như trang
+  // "SL hiện tại" của web (openPositions). Lệnh mới khớp chưa có dòng nến nào → lấy SL lúc vào lệnh trong hộp chờ mt5Inbox.
+  if (url.searchParams.get("slnow")) {
+    if (!RELAY_KEY || url.searchParams.get("key") !== RELAY_KEY) return json({ error: "Sai khoá" }, 401);
+    const owner = await loadOwner(supabase);
+    if (!owner) return json({ error: "no settings" });
+    const one = async (key: string) =>
+      (await supabase.from("app_data").select("value").eq("user_id", owner.userId).eq("key", key).maybeSingle()).data?.value;
+    const [mv, ew, inbox, tt] = await Promise.all([
+      supabase.from("app_data").select("value").eq("user_id", owner.userId).like("key", `${SL_MOVE_PREFIX}%`),
+      one(EA_WATCH_KEY), one("mt5Inbox"), one("thinktraderSl"),
+    ]);
+    const rows = ((mv.data || []) as { value: SlRow }[]).map((r) => r.value).filter(Boolean);
+    const gone = ((ew as { closed?: Record<string, string> } | null)?.closed) || {};
+    const fills = new Map<string, { sl?: string | number; price?: string | number; time?: number }>();
+    const shut = new Set<string>();
+    for (const m of (Array.isArray(inbox) ? inbox : []) as { id?: string; event?: string; login?: string; ticket?: string; sl?: string; price?: string; time?: number }[]) {
+      if (!m?.login || !m.ticket) continue;
+      if (m.event === "close") shut.add(`${m.login}:${m.ticket}`);
+      else if (!m.event) fills.set(`${m.login}:${m.ticket}`, m);
+    }
+    const ttLogin = String((tt as { login?: string } | null)?.login || "");
+    const positions = openPositions(rows, (login, ticket) => login === ttLogin || !!gone[`${login}:${ticket}`] || shut.has(`${login}:${ticket}`))
+      .map((p) => {
+        const f = fills.get(p.key);
+        const slInit = Number(f?.sl) || 0;
+        const fromFill = !(p.sl > 0) && slInit > 0;
+        return {
+          login: p.login, accountName: p.accountName, ticket: p.ticket, symbol: p.symbol, side: p.side, tf: p.tf,
+          sl: fromFill ? slInit : p.sl, src: fromFill ? "fill" : p.marker ? "none" : "ea", slInit,
+          open: p.open || Number(f?.price) || 0, digits: p.digits, be: p.be, status: p.status, no: p.no, note: p.note,
+          bar: p.bar, at: p.at, openedAt: p.openedAt || f?.time || 0,
+        };
+      });
+    const ttRows = ((tt as { rows?: Record<string, unknown>[] } | null)?.rows || []).map((r) => ({
+      login: ttLogin, accountName: "ThinkTrader", ticket: String(r.ticket || ""), symbol: String(r.ticker || r.symbol || ""),
+      name: String(r.symbol || ""), side: r.side === "sell" ? "sell" : "buy", tf: "D1", sl: Number(r.sl) || 0, src: "think",
+      slInit: 0, open: Number(r.open) || 0, newSl: Number(r.newSl) || 0, note: String(r.note || ""),
+    }));
+    return json({ ok: true, now: new Date().toISOString(), positions, think: ttRows, thinkAt: (tt as { receivedAt?: string } | null)?.receivedAt || null });
   }
   const cleanMode = url.searchParams.get("clean");
   if (cleanMode) {
