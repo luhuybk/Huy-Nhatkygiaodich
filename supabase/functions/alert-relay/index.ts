@@ -75,6 +75,9 @@ const MAX_TEXT = 4000; // Telegram giới hạn 4096 ký tự, chừa chỗ cho 
 const REPEAT_KEY = "alertRepeats";
 const KEEP_HOURS = 24; // tin nhắc lại đã xong giữ thêm 1 ngày để bấm nút cũ vẫn ra đúng thông báo
 // Máy chủ gửi webhook của TradingView (TradingView công bố, mục "About webhooks")
+// tin TradingView: quá chừng này mà Telegram chưa nhận thì trả lời trước. TradingView chờ tối đa 3 giây, tính cả lúc hàm khởi động
+// nguội (đo 15/12: chạy ấm cả lượt ~1 giây, vừa khởi động ~2 giây) nên để mốc thấp cho còn dư.
+const TV_REPLY_MS = 1200;
 const TV_WEBHOOK_IPS = ["52.89.214.238", "34.212.75.30", "54.218.53.128", "52.32.178.7"];
 
 type Settings = HotSettings & { telegramBotToken?: string; telegramChatId?: string; newsGuard?: NewsGuard; eaWatch?: EaWatchCfg };
@@ -515,6 +518,7 @@ Deno.serve(async (req) => {
     }
   }
 
+  const t0 = Date.now();
   // TradingView gửi chữ thường (text/plain) khi ô Tin nhắn không phải JSON; EA gửi JSON
   const raw = await req.text();
   let body: Record<string, unknown> = {};
@@ -570,13 +574,9 @@ Deno.serve(async (req) => {
   const tf = fromTv ? tfOf(text) : null;
   if (repeat) payload.reply_markup = alertButtons(id, tf);
 
-  const sent = await sendTelegram(owner.settings.telegramBotToken!, payload);
-  if (typeof sent !== "number") {
-    console.error("sendMessage failed", sent);
-    return json({ error: sent }, 502);
-  }
-
-  if (repeat) {
+  const ownerId = owner.userId;
+  // Lưu bản ghi nhắc lại sau khi Telegram đã nhận tin
+  const saveRepeat = async (sent: number) => {
     const every = clampInt(pick("every"), 2, 1, 60);
     const times = clampInt(pick("times"), 5, 2, 20);
     const record: Repeat = {
@@ -590,19 +590,46 @@ Deno.serve(async (req) => {
     // TradingView bắn nhiều cảnh báo cùng giây (cùng nến đóng) → nhiều lượt cùng đọc-ghi cả khối, lượt sau
     // đè mất bản ghi của lượt trước. Ghi xong đợi chút rồi đọc lại: mất thì ghi lại (tối đa 5 lần).
     for (let attempt = 0; attempt < 5; attempt++) {
-      const list = await readRepeats(supabase, owner.userId);
+      const list = await readRepeats(supabase, ownerId);
       if (!list.some((r) => r.id === id)) {
         list.push(record);
-        const { error } = await writeRepeats(supabase, owner.userId, list);
+        const { error } = await writeRepeats(supabase, ownerId, list);
         if (error) console.error("save repeat failed", error.message);
       }
       await new Promise((r) => setTimeout(r, 400 + Math.random() * 900));
-      if ((await readRepeats(supabase, owner.userId)).some((r) => r.id === id)) break;
+      if ((await readRepeats(supabase, ownerId)).some((r) => r.id === id)) break;
       console.warn("repeat record lost, retry", id, attempt + 1);
     }
-  }
-  return json({
+  };
+  const okBody = (extra: Record<string, unknown> = {}) => ({
     ok: true, repeat: repeat ? id : undefined, hot: hits.length ? hits.map((h) => h.name) : undefined,
-    news: newsHit.length ? newsHit.map((e) => `${e.cur} ${e.name}`) : undefined,
+    news: newsHit.length ? newsHit.map((e) => `${e.cur} ${e.name}`) : undefined, ...extra,
   });
+
+  // 15/12/2026 — TradingView chỉ chờ webhook 3 giây: trước đây hàm gửi Telegram rồi lưu bản ghi nhắc lại (3 lượt đọc-ghi + chờ
+  // 0,4–1,3 giây) xong mới trả lời → ~90% lần nổ bị TradingView ghi "request took too long and timed out" dù tin vẫn tới.
+  // Tin từ TradingView: trả lời ngay khi Telegram nhận tin, phần lưu bản ghi chạy nền (EdgeRuntime.waitUntil giữ hàm sống tới
+  // khi xong). Telegram chậm quá TV_REPLY_MS thì trả lời trước { late: true }, việc gửi + lưu vẫn chạy tiếp ở nền.
+  const bg = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime;
+  if (fromTv && bg?.waitUntil) {
+    const sendP = sendTelegram(owner.settings.telegramBotToken!, payload);
+    const work = sendP.then(async (sent) => {
+      if (typeof sent !== "number") { console.error("sendMessage failed", sent); return; }
+      if (repeat) await saveRepeat(sent);
+    }).catch((e) => console.error("alert-relay background failed", String((e as Error)?.message || e)));
+    bg.waitUntil(work);
+    const left = Math.max(0, TV_REPLY_MS - (Date.now() - t0));
+    const first = await Promise.race([sendP, new Promise<"late">((r) => setTimeout(() => r("late"), left))]);
+    if (first === "late") return json(okBody({ late: true }), 202);
+    if (typeof first !== "number") return json({ error: first }, 502);
+    return json(okBody());
+  }
+
+  const sent = await sendTelegram(owner.settings.telegramBotToken!, payload);
+  if (typeof sent !== "number") {
+    console.error("sendMessage failed", sent);
+    return json({ error: sent }, 502);
+  }
+  if (repeat) await saveRepeat(sent);
+  return json(okBody());
 });
