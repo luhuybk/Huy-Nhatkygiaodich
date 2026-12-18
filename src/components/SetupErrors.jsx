@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useNavTab } from "../lib/useBackNav.js";
-import { ArrowDown, ArrowUp, Bug, Check, CornerDownRight, GripVertical, Image as ImageIcon, Pencil, Plus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Bug, Check, ClipboardPaste, Copy, CornerDownRight, GripVertical, Image as ImageIcon, Pencil, Plus, Undo2, X } from "lucide-react";
 import { ConfirmButton, MultiImageOrLink, ShotGallery, StatCard } from "./ui.jsx";
 import { emptySetupError, errorLabel, fmt, fmtR, moveSetupError, moveSetupErrorTo, nextOrder, SETUP_ERROR_MAX_IMAGES, setupErrorGroupKey, setupErrorImages, setupErrorStats, sortSetupErrors, stripSetupError, uid } from "../lib/helpers.js";
 
@@ -27,13 +27,91 @@ function SetupPicker({ names, value, onChange }) {
   );
 }
 
+// ───── Copy / dán lỗi giữa các setup (18/12/2026) ─────
+// Bộ lỗi nhiều setup giống nhau: sửa xong một setup → "Copy cả bộ" (hoặc copy từng lỗi) → chọn setup khác → "Dán".
+// Bản copy giữ trong localStorage (đổi setup, tải lại trang vẫn còn). Chỉ chép tên, mô tả, ảnh; mục con đi theo mục cha.
+// Dán: lỗi trùng tên (không phân biệt hoa thường) đã có ở setup đích thì bỏ qua, nhưng mục con còn thiếu vẫn được thêm vào.
+const CLIP_KEY = "setupErrorClipboard";
+const readClip = () => { try { const c = JSON.parse(localStorage.getItem(CLIP_KEY) || "null"); return c && Array.isArray(c.items) && c.items.length ? c : null; } catch { return null; } };
+const writeClip = (c) => { if (c && c.items.length) localStorage.setItem(CLIP_KEY, JSON.stringify(c)); else localStorage.removeItem(CLIP_KEY); };
+const sameName = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
+const bare = (e) => ({ name: e.name, note: e.note || "", ...(Array.isArray(e.images) && e.images.length ? { images: e.images } : {}) });
+
+// Một lỗi (kèm các mục con) → dạng copy. Mục con copy lẻ thì nhớ tên mục cha để dán vào đúng chỗ.
+function packError(all, e) {
+  const parent = e.parentId ? all.find((x) => x && x.id === e.parentId) : null;
+  if (parent) return { ...bare(parent), kids: [bare(e)], onlyKids: true };
+  return { ...bare(e), kids: sortSetupErrors(all.filter((x) => x && x.parentId === e.id)).map(bare) };
+}
+function mergeClip(items, add) {
+  const out = items.map((x) => ({ ...x, kids: [...(x.kids || [])] }));
+  for (const a of add) {
+    const hit = out.find((x) => sameName(x.name, a.name));
+    if (!hit) { out.push({ ...a, kids: [...(a.kids || [])] }); continue; }
+    if (hit.onlyKids && !a.onlyKids) Object.assign(hit, bare(a), { onlyKids: false });
+    for (const k of a.kids || []) if (!hit.kids.some((x) => sameName(x.name, k.name))) hit.kids.push(k);
+  }
+  return out;
+}
+const clipCount = (c) => (c ? c.items.reduce((n, x) => n + (x.onlyKids ? 0 : 1) + (x.kids || []).length, 0) : 0);
+
+function pasteErrors(all, target, clip) {
+  const next = [...all];
+  const ids = new Set(next.map((e) => e && e.id));
+  const roots = () => next.filter((e) => (e.setup || "") === target && (!e.parentId || !ids.has(e.parentId)));
+  let added = 0, skipped = 0;
+  for (const it of clip.items) {
+    let parent = roots().find((e) => sameName(e.name, it.name));
+    if (!parent) {
+      parent = { ...emptySetupError(target), ...bare(it), id: uid(), order: nextOrder(roots()) };
+      next.push(parent); ids.add(parent.id); added++;
+    } else if (!it.onlyKids) skipped++;
+    for (const k of it.kids || []) {
+      const kids = next.filter((e) => e.parentId === parent.id);
+      if (kids.some((e) => sameName(e.name, k.name))) { skipped++; continue; }
+      next.push({ ...emptySetupError(target, parent.id), ...bare(k), id: uid(), order: nextOrder(kids) });
+      added++;
+    }
+  }
+  return { items: next, added, skipped };
+}
+
+function ClipBar({ clip, target, targetLabel, canPaste, ownCount, onCopyAll, onPaste, onClear, undo, onUndo, msg }) {
+  const n = clipCount(clip);
+  return (
+    <div className="err-clip">
+      {canPaste ? (
+        <button type="button" className="btn btn-ghost btn-xs" onClick={onCopyAll} disabled={!ownCount}
+          title="Chép mọi lỗi (kèm mục con, mô tả, ảnh) của setup này để dán sang setup khác">
+          <Copy size={12} /> Copy cả bộ lỗi ({ownCount})
+        </button>
+      ) : null}
+      {clip ? (
+        <span className="err-clip-held">
+          📋 Đang giữ <b>{n} lỗi</b>{clip.from ? <> từ <b>{clip.from}</b></> : null}
+          <span className="err-clip-names">{clip.items.map((x) => x.name).join(" · ")}</span>
+        </span>
+      ) : <span className="field-hint" style={{ margin: 0 }}>Bấm <Copy size={11} style={{ verticalAlign: -1 }} /> ở từng lỗi hoặc "Copy cả bộ", rồi sang setup khác bấm Dán.</span>}
+      <span style={{ flex: 1 }} />
+      {clip && canPaste ? (
+        <button type="button" className="btn btn-primary btn-xs" onClick={onPaste} title={`Dán vào ${targetLabel} — lỗi trùng tên đã có thì bỏ qua`}>
+          <ClipboardPaste size={12} /> Dán vào {targetLabel}
+        </button>
+      ) : null}
+      {clip ? <button type="button" className="btn btn-ghost btn-xs" onClick={onClear}><X size={12} /> Bỏ bản copy</button> : null}
+      {msg ? <span className="err-clip-msg">{msg}</span> : null}
+      {undo && undo.target === target ? <button type="button" className="btn btn-ghost btn-xs" onClick={onUndo}><Undo2 size={12} /> Hoàn tác lần dán</button> : null}
+    </div>
+  );
+}
+
 // Kéo thả dùng chung cho cả danh sách: mục đang kéo + mục đang rê qua. Chỉ thả được trong cùng nhóm
 // (cùng setup, cùng mục cha) — kéo mục con sang mục cha khác thì không làm gì.
 export function errorShots(item) {
   return setupErrorImages(item).map((x, i) => ({ key: `${item.id}-${i}`, label: item.name, link: x.link || "", image: x.image || "" }));
 }
 
-function ErrorRow({ item, usedCount, showSetup, rank, canUp, canDown, onMove, onSave, onRemove, onAddChild, child, label, drag }) {
+function ErrorRow({ item, usedCount, showSetup, rank, canUp, canDown, onMove, onSave, onRemove, onAddChild, child, label, drag, onCopy, copied }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(item.name);
   const [note, setNote] = useState(item.note || "");
@@ -112,6 +190,11 @@ function ErrorRow({ item, usedCount, showSetup, rank, canUp, canDown, onMove, on
           ) : null}
           {onAddChild ? (
             <button type="button" className="row-btn" onClick={() => onAddChild(item)} title="Thêm mục con (VD Sai xu hướng › Ngược D1)" aria-label="Thêm mục con"><Plus size={13} /></button>
+          ) : null}
+          {onCopy ? (
+            <button type="button" className={`row-btn ${copied ? "is-on" : ""}`} onClick={() => onCopy(item)}
+              title={copied ? "Đã có trong bản copy" : child ? "Copy mục con này (dán vào đúng mục cha cùng tên)" : "Copy lỗi này (kèm mục con) để dán sang setup khác"}
+              aria-label="Copy lỗi">{copied ? <Check size={13} /> : <Copy size={13} />}</button>
           ) : null}
           <button type="button" className="row-btn" onClick={start} title="Sửa tên, mô tả, ảnh minh hoạ" aria-label="Sửa"><Pencil size={13} /></button>
           <ConfirmButton onConfirm={() => onRemove(item)} />
@@ -207,6 +290,36 @@ function CatalogTab({ errors, trades, resources, setup, onSetup, onChange, onMov
     setDraft("");
   };
   const save = (item) => onChange((errors || []).map((e) => (e.id === item.id ? item : e)));
+
+  const [clip, setClipState] = useState(readClip);
+  const [undo, setUndo] = useState(null);
+  const [clipMsg, setClipMsg] = useState("");
+  const setClip = (c) => { setClipState(c); writeClip(c); };
+  const targetLabel = setup === SHARED ? SHARED_LABEL : target;
+  const ownRoots = all.filter((e) => (e.setup || "") === target && isRoot(e));
+  const ownCount = all.filter((e) => (e.setup || "") === target).length;
+  const copyAll = () => {
+    setClip({ from: targetLabel, items: sortSetupErrors(ownRoots).map((e) => packError(all, e)) });
+    setClipMsg(`Đã copy ${ownCount} lỗi — chọn setup khác rồi bấm Dán.`);
+  };
+  const copyOne = (e) => {
+    const base = clip && clip.from === targetLabel ? clip.items : [];
+    setClip({ from: targetLabel, items: mergeClip(base, [packError(all, e)]) });
+    setClipMsg("");
+  };
+  const inClip = (e) => {
+    if (!clip || clip.from !== targetLabel) return false;
+    const parent = e.parentId ? all.find((x) => x.id === e.parentId) : null;
+    const hit = clip.items.find((x) => sameName(x.name, parent ? parent.name : e.name));
+    return !!hit && (parent ? (hit.kids || []).some((k) => sameName(k.name, e.name)) : !hit.onlyKids);
+  };
+  const paste = () => {
+    if (!clip) return;
+    const r = pasteErrors(all, target, clip);
+    if (r.added) { setUndo({ target, before: all }); onChange(r.items); } else setUndo(null);
+    setClipMsg(r.added ? `Đã dán ${r.added} lỗi vào ${targetLabel}${r.skipped ? ` · bỏ ${r.skipped} lỗi trùng tên đã có` : ""}.` : `Không thêm gì — ${targetLabel} đã có đủ các lỗi này.`);
+  };
+  const doUndo = () => { if (undo) { onChange(undo.before); setUndo(null); setClipMsg("Đã hoàn tác lần dán."); } };
   const modeDef = SORT_MODES.find((m) => m.id === mode) || SORT_MODES[0];
 
   return (
@@ -228,6 +341,9 @@ function CatalogTab({ errors, trades, resources, setup, onSetup, onChange, onMov
           <button type="button" className="btn btn-primary" onClick={add}><Plus size={14} /> Thêm</button>
         </div>
       )}
+
+      <ClipBar clip={clip} target={target} targetLabel={targetLabel} canPaste={!showAll} ownCount={ownCount}
+        onCopyAll={copyAll} onPaste={paste} onClear={() => { setClip(null); setClipMsg(""); }} undo={undo} onUndo={doUndo} msg={clipMsg} />
 
       <div className="err-sort">
         <span className="err-sort-label">Xếp theo:</span>
@@ -253,10 +369,12 @@ function CatalogTab({ errors, trades, resources, setup, onSetup, onChange, onMov
                   onMove={mode === "manual" ? onMove : null}
                   onSave={save} onRemove={onRemove}
                   onAddChild={mode === "manual" && isRoot(e) ? (it) => { setChildOf(it); setChildDraft(""); } : null}
-                  drag={mode === "manual" ? drag : null} />
+                  drag={mode === "manual" ? drag : null}
+                  onCopy={showAll ? null : copyOne} copied={inClip(e)} />
                 {kids.map((k, ki) => (
                   <ErrorRow key={k.id} child item={k} usedCount={usage[k.id] || 0} rank=""
-                    canUp={ki > 0} canDown={ki < kids.length - 1} onMove={onMove} onSave={save} onRemove={onRemove} drag={drag} />
+                    canUp={ki > 0} canDown={ki < kids.length - 1} onMove={onMove} onSave={save} onRemove={onRemove} drag={drag}
+                    onCopy={showAll ? null : copyOne} copied={inClip(k)} />
                 ))}
                 {childOf && childOf.id === e.id ? (
                   <div className="resource-add err-child-add">

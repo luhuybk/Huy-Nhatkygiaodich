@@ -3320,3 +3320,9 @@ button.nt-check:hover { filter: brightness(1.25); }
 .notify-day-btn { display: flex; align-items: center; gap: 7px; width: 100%; background: none; border: 0; padding: 4px 0; cursor: pointer; text-align: left; flex-wrap: wrap; }
 .notify-day-meta { font-weight: 400; text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--text-dim); }
 .notify-day > .notify-group { margin-left: 14px; }
+/* Lỗi theo setup — copy / dán bộ lỗi giữa các setup */
+.err-clip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; margin: 0 0 12px; border: 1px dashed var(--border); border-radius: 8px; font-size: 12.5px; }
+.err-clip-held { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.err-clip-names { color: var(--text-dim); font-size: 11.5px; max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.err-clip-msg { width: 100%; color: var(--win); font-size: 12px; }
+.row-btn.is-on { color: var(--win); }
