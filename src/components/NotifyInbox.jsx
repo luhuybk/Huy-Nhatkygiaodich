@@ -7,7 +7,7 @@ import { NOTIFY_CATS, NOTIFY_CAT, getSeenAt, loadNotifyFeed, markSeen } from "..
 import { useNavTab } from "../lib/useBackNav.js";
 import { NEWS_KEY, guardOf, newsEvents, newsTimeVn, newsWhen, TIER_ICON } from "../../supabase/functions/_shared/newsCalendar.ts";
 
-const SRC_LABEL = { "sl-reminder": "Bot", mt5: "MT5", ea: "EA" };
+const SRC_LABEL = { "sl-reminder": "Bot", mt5: "MT5", ea: "EA", dnse: "DNSE" };
 const vnDay = (ms) => new Date(ms).toLocaleDateString("en-CA", { timeZone: "Asia/Ho_Chi_Minh" });
 const hhmm = (ms) => new Date(ms).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Ho_Chi_Minh" });
 
@@ -73,7 +73,7 @@ function NotifyRow({ it, seenBefore, open, setOpen, withDay, withAcc }) {
   return (
     <div className={`notify-item cat-${it.cat} ${it.at > seenBefore ? "is-new" : ""}`}>
       <button type="button" className="notify-item-head" onClick={() => fold && setOpen((o) => ({ ...o, [it.id]: !o[it.id] }))}>
-        <span className="notify-item-time mono">{day && day !== "Hôm nay" ? <small>{day} </small> : null}{hhmm(it.at)}</span>
+        <span className="notify-item-time mono">{day && day !== "Hôm nay" ? <small>{day} </small> : null}{it.allDay ? <small>cả ngày</small> : hhmm(it.at)}</span>
         {it.kind ? (
           <span className={`notify-kind kind-${it.kind}`}>{it.kind === "in" ? "📥 VÀO" : "📤 RA"}</span>
         ) : <span className="notify-item-cat" title={c.label}>{c.icon}</span>}
@@ -88,58 +88,92 @@ function NotifyRow({ it, seenBefore, open, setOpen, withDay, withAcc }) {
   );
 }
 
-// Dời SL và Lệnh vào / đóng: chia theo tài khoản, mỗi tài khoản một khối thu gọn / thả ra được (nhớ qua lần mở sau).
+// Dời SL và Lệnh vào / đóng: chia theo NGÀY trước, trong mỗi ngày chia theo TÀI KHOẢN. Ngày và tài khoản đều thu gọn /
+// thả ra được; mặc định ngày mới nhất mở, ngày cũ gập. Bấm tay thì nhớ (localStorage, 30 ngày).
 const CLOSED_KEY = "notifyClosedGroups";
 const readClosed = () => { try { return JSON.parse(localStorage.getItem(CLOSED_KEY) || "{}") || {}; } catch { return {}; } };
 
-function AccountGroups({ cat, list, seenBefore, open, setOpen }) {
+function DayAccountGroups({ cat, list, seenBefore, open, setOpen }) {
   const [closed, setClosed] = useState(readClosed);
-  const save = (next) => { setClosed(next); localStorage.setItem(CLOSED_KEY, JSON.stringify(next)); };
-  const groups = useMemo(() => {
+  const save = (next) => {
+    const cut = vnDay(Date.now() - 30 * 86400000);
+    const kept = Object.fromEntries(Object.entries(next).filter(([k]) => (k.split("|")[1] || "") >= cut));
+    setClosed(kept);
+    localStorage.setItem(CLOSED_KEY, JSON.stringify(kept));
+  };
+  const days = useMemo(() => {
     const m = new Map();
     for (const it of list) {
-      const k = it.acc || "Không rõ tài khoản";
-      if (!m.has(k)) m.set(k, []);
-      m.get(k).push(it);
+      const d = vnDay(it.at);
+      if (!m.has(d)) m.set(d, new Map());
+      const acc = it.acc || "Không rõ tài khoản";
+      const g = m.get(d);
+      if (!g.has(acc)) g.set(acc, []);
+      g.get(acc).push(it);
     }
-    return [...m.entries()].sort((a, b) => b[1][0].at - a[1][0].at);
+    return [...m.entries()].map(([d, g]) => [d, [...g.entries()].sort((a, b) => b[1][0].at - a[1][0].at)]);
   }, [list]);
-  const key = (acc) => `${cat}:${acc}`;
-  const allClosed = groups.every(([acc]) => closed[key(acc)]);
-  const setAll = (v) => save({ ...closed, ...Object.fromEntries(groups.map(([acc]) => [key(acc), v])) });
+  const firstDay = days[0]?.[0];
+  const dayKey = (d) => `${cat}|${d}`;
+  const accKey = (d, acc) => `${cat}|${d}|${acc}`;
+  const isClosed = (k, d) => (k in closed ? closed[k] : d !== firstDay);
+  const allKeys = days.flatMap(([d, g]) => [[dayKey(d), d], ...g.map(([acc]) => [accKey(d, acc), d])]);
+  const allClosed = days.every(([d]) => isClosed(dayKey(d), d));
+  const setAll = (v) => save({ ...closed, ...Object.fromEntries(allKeys.map(([k]) => [k, v])) });
+  const summary = (items) => {
+    const nIn = items.filter((x) => x.kind === "in").length, nOut = items.filter((x) => x.kind === "out").length;
+    const pnl = items.reduce((t, x) => t + (x.kind === "out" && Number.isFinite(x.pnl) ? x.pnl : 0), 0);
+    const hasPnl = items.some((x) => x.kind === "out" && Number.isFinite(x.pnl));
+    return cat === "lenh" ? (
+      <span className="text-dim">
+        <span className="text-win">{nIn} vào</span> · {nOut} ra
+        {hasPnl ? <> · <span className={pnl >= 0 ? "text-win" : "text-loss"}>{pnl >= 0 ? "+" : "−"}{Math.abs(Math.round(pnl * 100) / 100).toLocaleString("vi-VN")}</span></> : null}
+      </span>
+    ) : <span className="text-dim">{items.length} tin</span>;
+  };
+  const fresh = (items) => items.filter((x) => x.at > seenBefore).length;
   return (
     <>
       <div className="notify-group-tools">
-        <span className="text-dim">{groups.length} tài khoản</span>
+        <span className="text-dim">{days.length} ngày · bấm ngày hoặc tài khoản để thu gọn / thả ra</span>
         <button type="button" className="btn btn-ghost btn-xs" onClick={() => setAll(!allClosed)}>
           {allClosed ? <><ChevronDown size={12} /> Thả ra hết</> : <><ChevronRight size={12} /> Thu gọn hết</>}
         </button>
       </div>
-      {groups.map(([acc, items]) => {
-        const isClosed = !!closed[key(acc)];
-        const fresh = items.filter((x) => x.at > seenBefore).length;
-        const nIn = items.filter((x) => x.kind === "in").length, nOut = items.filter((x) => x.kind === "out").length;
-        const pnl = items.reduce((t, x) => t + (x.kind === "out" && Number.isFinite(x.pnl) ? x.pnl : 0), 0);
+      {days.map(([d, groups]) => {
+        const all = groups.flatMap(([, x]) => x);
+        const dClosed = isClosed(dayKey(d), d);
+        const nf = fresh(all);
         return (
-          <div key={acc} className={`notify-group ${isClosed ? "is-closed" : ""}`}>
-            <button type="button" className="notify-group-head" onClick={() => save({ ...closed, [key(acc)]: !isClosed })}>
-              {isClosed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-              <b>{acc}</b>
-              {cat === "lenh" ? (
-                <span className="text-dim">
-                  <span className="text-win">{nIn} vào</span> · {nOut} ra
-                  {nOut ? <> · <span className={pnl >= 0 ? "text-win" : "text-loss"}>{pnl >= 0 ? "+" : "−"}{Math.abs(Math.round(pnl * 100) / 100).toLocaleString("vi-VN")}</span></> : null}
-                </span>
-              ) : <span className="text-dim">{items.length} tin</span>}
-              {fresh ? <span className="notify-chip-new">{fresh} mới</span> : null}
-              <span style={{ flex: 1 }} />
-              <span className="text-dim mono" style={{ fontSize: 11.5 }}>gần nhất {dayLabel(vnDay(items[0].at)).toLowerCase()} {hhmm(items[0].at)}</span>
+          <div key={d} className="notify-day">
+            <button type="button" className="notify-day-head notify-day-btn" onClick={() => save({ ...closed, [dayKey(d)]: !dClosed })}>
+              {dClosed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+              <span>{dayLabel(d)}</span>
+              <span className="notify-day-meta">{groups.length} tài khoản · {summary(all)}</span>
+              {nf ? <span className="notify-chip-new">{nf} mới</span> : null}
             </button>
-            {isClosed ? null : (
-              <div className="notify-group-body">
-                {items.slice(0, 100).map((it) => <NotifyRow key={it.id} it={it} seenBefore={seenBefore} open={open} setOpen={setOpen} withDay />)}
-              </div>
-            )}
+            {dClosed ? null : groups.map(([acc, items]) => {
+              const k = accKey(d, acc);
+              const aClosed = k in closed ? closed[k] : false;
+              const nfa = fresh(items);
+              return (
+                <div key={acc} className={`notify-group ${aClosed ? "is-closed" : ""}`}>
+                  <button type="button" className="notify-group-head" onClick={() => save({ ...closed, [k]: !aClosed })}>
+                    {aClosed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                    <b>{acc}</b>
+                    {summary(items)}
+                    {nfa ? <span className="notify-chip-new">{nfa} mới</span> : null}
+                    <span style={{ flex: 1 }} />
+                    <span className="text-dim mono" style={{ fontSize: 11.5 }}>{items[0].allDay ? "cả ngày" : `gần nhất ${hhmm(items[0].at)}`}</span>
+                  </button>
+                  {aClosed ? null : (
+                    <div className="notify-group-body">
+                      {items.map((it) => <NotifyRow key={it.id} it={it} seenBefore={seenBefore} open={open} setOpen={setOpen} />)}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         );
       })}
@@ -230,7 +264,7 @@ export function NotifyInbox({ accounts, settings }) {
       {data === null ? <div className="text-dim" style={{ padding: 16 }}>Đang tải…</div> : !shown.length ? (
         <div className="text-dim" style={{ padding: 16 }}>Chưa có thông báo nào{cat !== "all" ? " loại này" : ""} trong 14 ngày qua.</div>
       ) : byAccount ? (
-        <AccountGroups cat={cat} list={shown} seenBefore={seenBefore} open={open} setOpen={setOpen} />
+        <DayAccountGroups cat={cat} list={shown} seenBefore={seenBefore} open={open} setOpen={setOpen} />
       ) : groups.map(([day, list]) => (
         <div key={day} className="notify-day">
           <div className="notify-day-head">{dayLabel(day)} <span className="text-dim">· {list.length}</span></div>

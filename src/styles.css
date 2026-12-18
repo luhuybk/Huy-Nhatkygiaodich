@@ -3317,3 +3317,6 @@ button.nt-check:hover { filter: brightness(1.25); }
 .notify-kind.kind-out { background: rgba(141, 145, 152, 0.2); color: var(--text); }
 .notify-item:has(.kind-out) { border-left-color: var(--text-dim); }
 .notify-acc { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: rgba(var(--accent-rgb), 0.14); color: var(--accent); white-space: nowrap; }
+.notify-day-btn { display: flex; align-items: center; gap: 7px; width: 100%; background: none; border: 0; padding: 4px 0; cursor: pointer; text-align: left; flex-wrap: wrap; }
+.notify-day-meta { font-weight: 400; text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--text-dim); }
+.notify-day > .notify-group { margin-left: 14px; }

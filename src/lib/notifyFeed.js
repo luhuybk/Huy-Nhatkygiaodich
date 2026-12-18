@@ -7,6 +7,7 @@ import { useEffect as useEffectR, useState as useStateR } from "react";
 import { supabase } from "../supabaseClient.js";
 import { currentUserId, safeGet, safeList } from "./helpers.js";
 import { MT5_INBOX_KEY } from "./mt5Inbox.js";
+import { DNSE_INBOX_KEY, dnseAccountFor } from "./dnseInbox.js";
 import { NOTIFY_PREFIX, notifyCat } from "../../supabase/functions/_shared/notifyFeed.ts";
 
 export const NOTIFY_CATS = [
@@ -70,6 +71,31 @@ export function inboxItems(inbox, accounts, since) {
   return out;
 }
 
+// Lệnh khớp DNSE (cổ phiếu VN) từ hộp dnseInbox — mua = VÀO, bán = RA. Lệnh qua email báo cáo khớp lệnh không có giờ
+// khớp → đặt mốc 15:00 ngày giao dịch (hết phiên), ghi "cả ngày" thay cho giờ.
+const vnd = (v) => Math.round(Number(v) || 0).toLocaleString("vi-VN");
+export function dnseItems(inbox, accounts, since) {
+  const out = [];
+  for (const x of Array.isArray(inbox) ? inbox : []) {
+    if (!x || !x.symbol || !(Number(x.qty) > 0)) continue;
+    const day = String(x.transDate || "").slice(0, 10);
+    const email = x.src === "email" || !Date.parse(x.createdAt);
+    const at = email && day ? Date.parse(`${day}T08:00:00Z`) : Date.parse(x.createdAt) || Date.parse(x.receivedAt) || 0;
+    if (!at || at < since) continue;
+    const a = dnseAccountFor(x.acc, accounts, []);
+    const buy = x.side !== "sell";
+    const fee = (Number(x.fee) || 0) + (Number(x.tax) || 0);
+    out.push({
+      id: `dnse-${x.id || `${x.acc}-${x.orderId}`}`, at, cat: "lenh", src: "dnse", acc: a?.name || `DNSE ${x.acc || ""}`.trim(),
+      kind: buy ? "in" : "out", allDay: email,
+      title: `${String(x.symbol).toUpperCase()} ${buy ? "🟢 MUA" : "🔴 BÁN"} ${vnd(x.qty)} @ ${vnd(x.price)}`,
+      text: [email ? `khớp trong phiên ${day.slice(8, 10)}/${day.slice(5, 7)} (email DNSE)` : `khớp ${hhmm(at)}`,
+        `giá trị ${vnd(Number(x.qty) * Number(x.price))}`, fee ? `phí + thuế ${vnd(fee)}` : ""].filter(Boolean).join(" · "),
+    });
+  }
+  return out;
+}
+
 // Mỗi lần EA đổi SL (bảng SL theo nến)
 const SL_WHAT = {
   moved: (r) => `↗ dời SL ${px(r.slOld, r.digits)} → ${px(r.slNew, r.digits)}`,
@@ -116,8 +142,8 @@ export function botItems(feedRows) {
 
 export async function loadNotifyFeed(accounts, days = 14) {
   const since = Date.now() - days * 86400000;
-  const [feed, inbox, sl] = await Promise.all([safeList(NOTIFY_PREFIX), safeGet(MT5_INBOX_KEY, []), safeList("slMove:")]);
-  const items = [...botItems(feed || []), ...inboxItems(inbox, accounts, since), ...slItems(sl || [], accounts, since)]
+  const [feed, inbox, sl, dnse] = await Promise.all([safeList(NOTIFY_PREFIX), safeGet(MT5_INBOX_KEY, []), safeList("slMove:"), safeGet(DNSE_INBOX_KEY, [])]);
+  const items = [...botItems(feed || []), ...inboxItems(inbox, accounts, since), ...slItems(sl || [], accounts, since), ...dnseItems(dnse, accounts, since)]
     .filter((x) => x.at >= since)
     .sort((a, b) => b.at - a.at);
   return { items, ok: feed !== null };
