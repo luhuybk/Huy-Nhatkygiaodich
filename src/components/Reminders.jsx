@@ -1,11 +1,12 @@
 import { useState, useMemo, useRef } from "react";
 import { useNavTab } from "../lib/useBackNav.js";
-import { PlusCircle, Pencil, Check, Clock, Send, CalendarClock, CalendarCheck, ListTodo, Settings2 } from "lucide-react";
+import { PlusCircle, Pencil, Check, Clock, Send, CalendarClock, CalendarCheck, ListTodo, Settings2, Inbox } from "lucide-react";
 import { ConfirmButton, Field, editOnDouble, useAutoFocus } from "./ui.jsx";
 import { REMINDER_FREQS, WEEKDAY_LABEL, WEEKDAY_ORDER } from "../lib/constants.js";
 import { buildWeekTimeline, emptyReminder, openTradeCounter, reminderDueToday, reminderScheduleLabel, todayStr, uid } from "../lib/helpers.js";
 import { NotifySettingsPanel, PlansPanel } from "./SlReminders.jsx";
 import { TodayPanel, WeekPanel } from "./Timeline.jsx";
+import { NotifyInbox } from "./NotifyInbox.jsx";
 
 export function ReminderForm({ initial, onSave, onCancel, telegramReady }) {
   const [r, setR] = useState(initial || emptyReminder());
@@ -102,11 +103,11 @@ function ReminderList({ list, ts, onDone, onEdit, onRemove, empty }) {
   );
 }
 
-const TABS = ["today", "plans", "week", "settings"];
+const TABS = ["inbox", "today", "plans", "week", "settings"];
 // Tab cũ (trước khi gộp) → tab mới, để lần mở đầu không rơi về chỗ lạ.
 const OLD_TAB = { all: "plans", sl: "plans", setupcheck: "plans", symbolwatch: "plans", timeline: "week" };
 
-export function RemindersPage({ reminders, onChange, resources, slReminderSettings, onSlReminderSettingsChange, symbolWatches, onSymbolWatchesChange, trades, setupCheckLog, onSetupCheckLogChange, slMutedTrades, onSlMutedTradesChange, taskDone, onTaskDoneChange }) {
+export function RemindersPage({ unread = 0, reminders, onChange, resources, slReminderSettings, onSlReminderSettingsChange, symbolWatches, onSymbolWatchesChange, trades, setupCheckLog, onSetupCheckLogChange, slMutedTrades, onSlMutedTradesChange, taskDone, onTaskDoneChange }) {
   const [editing, setEditing] = useState(null);
   const [tabRaw, setTab] = useNavTab("remindersTab", "today", { sticky: true, allowed: [...TABS, ...Object.keys(OLD_TAB)] });
   const tab = OLD_TAB[tabRaw] || tabRaw;
@@ -166,12 +167,15 @@ export function RemindersPage({ reminders, onChange, resources, slReminderSettin
         <h2 style={{ fontSize: 19 }}>Thông báo &amp; nhắc nhở</h2>
       </div>
       <div className="subtabs">
+        <TabBtn id="inbox" icon={Inbox} label="Hộp thư" badge={unread} warn />
         <TabBtn id="today" icon={CalendarCheck} label="Hôm nay" badge={dueList.length} />
         <TabBtn id="plans" icon={ListTodo} label="Lịch nhắc" />
         <TabBtn id="week" icon={CalendarClock} label="Tuần" badge={weekConflicts} warn />
         <TabBtn id="settings" icon={Settings2} label="Cài đặt" badge={telegramReady ? 0 : "!"} warn />
       </div>
-      {tab === "today" ? (
+      {tab === "inbox" ? (
+        <NotifyInbox accounts={resources.accounts} settings={slReminderSettings} />
+      ) : tab === "today" ? (
         <TodayPanel settings={slReminderSettings} watches={symbolWatches} reminders={reminders}
           accounts={resources.accounts} trades={trades} mutedTrades={slMutedTrades}
           taskDone={taskDone} setupCheckLog={setupCheckLog}

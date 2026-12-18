@@ -19,6 +19,7 @@ import { briefBody, briefCfg, type BriefCfg, type BriefRepeat, type BriefResult 
 import { EA_WATCH_KEY, SL_HIST_PREFIX, watchCfg, type EaWatchCfg, type EaWatchState } from "../_shared/eaWatch.ts";
 import { NEWS_KEY, newsEvents, type NewsStore } from "../_shared/newsCalendar.ts";
 import { openPositions, SL_MOVE_PREFIX, type SlPos, type SlRow } from "../_shared/slBoard.ts";
+import { notifyBuffer, notifyFlush } from "../_shared/notifyFeed.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -669,8 +670,11 @@ async function sendTelegram(botToken: string, chatId: string, text: string, thre
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
   });
+  if (res.ok) FEED.add(text); // chép vào Hộp thông báo trên web (ghi một lần cuối lượt — notifyFlush)
   return res.ok;
 }
+// Tin đã gửi trong lượt chạy này → app_data "notifyFeed:sl-reminder" (trang Thông báo trên web chia theo loại).
+const FEED = notifyBuffer("sl-reminder", "viec");
 
 // Bản rút gọn của tradeCompletionFields() ở src/lib/helpers.js — giữ đúng danh sách trường
 // để % ở Telegram khớp với cột "Tiến độ" trên web.
@@ -1209,7 +1213,9 @@ Deno.serve(async () => {
           if (lad.pendingUp) {
             const nextUp = Math.round(lad.next * (1 + (Number(m.ladder!.stepPct) > 0 ? Number(m.ladder!.stepPct) : 20) / 100) * 100) / 100;
             msgs.push({
-              key: `ladhit_${weekNow}_${m.id}_${Math.round(lad.next)}`,
+              // Ngày trong key = CHỦ NHẬT của tuần (không phải thứ 2): bước dọn log cuối hàm xoá key có ngày cũ hơn 3 ngày,
+              // để thứ 2 thì từ thứ 6 key bị xoá ngay sau khi gửi → cứ 5 phút báo lại một lần (lỗi 18/12/2026, TK Trung).
+              key: `ladhit_${shiftDateStr(weekNow, 6)}_${m.id}_${Math.round(lad.next)}`,
               text: buildMessage(
                 "🎯", "CHẠM MỐC BẬC VỐN", "🟢", name, undefined,
                 `Số dư ${capMoney(Math.round(lad.equity))} đã vượt mốc ${capMoney(Math.round(lad.next))} (+${pctVN(Number(m.ladder!.stepPct) || 20)} so với bậc ${capMoney(Math.round(lad.base))}).\n`
@@ -1504,6 +1510,7 @@ Deno.serve(async () => {
           { onConflict: "user_id,key" }
         );
     }
+    if (FEED.items.length) await notifyFlush(supabase, row.user_id, "sl-reminder", FEED.items.splice(0));
   }
 
   return new Response(

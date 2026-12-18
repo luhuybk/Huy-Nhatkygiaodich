@@ -4,19 +4,20 @@ import { useMemo } from "react";
 import { Bell, BellRing } from "lucide-react";
 import { reminderDueToday, todayStr } from "../lib/helpers.js";
 
-export function ReminderBell({ reminders, onOpen }) {
+export function ReminderBell({ reminders, onOpen, unread = 0 }) {
   const ts = todayStr();
   const dueList = useMemo(() => reminders.filter((r) => reminderDueToday(r, ts)), [reminders, ts]);
 
   return (
     <button
       type="button"
-      className={`bell-btn ${dueList.length ? "bell-btn-active" : ""}`}
+      className={`bell-btn ${dueList.length || unread ? "bell-btn-active" : ""}`}
       onClick={onOpen}
-      title={dueList.length ? `${dueList.length} thông báo cần làm hôm nay` : "Thông báo"}
+      title={[unread ? `${unread} thông báo mới (vốn · dời SL · tin tức)` : "", dueList.length ? `${dueList.length} việc cần làm hôm nay` : ""].filter(Boolean).join(" · ") || "Thông báo"}
     >
-      {dueList.length ? <BellRing size={17} /> : <Bell size={17} />}
+      {dueList.length || unread ? <BellRing size={17} /> : <Bell size={17} />}
       {dueList.length ? <span className="bell-badge">{dueList.length}</span> : null}
+      {unread ? <span className="bell-dot" /> : null}
     </button>
   );
 }

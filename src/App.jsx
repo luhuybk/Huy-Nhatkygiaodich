@@ -18,6 +18,7 @@ import { migrateNoGo,
   setCurrentUserId, uid, RESOURCE_TRADE_FIELDS, renameInList, renameChecklistKey, renameInArrayField, renameSetupInErrors,
   shouldSnapshot, makeSnapshot, pruneBackups, normalizeSymbolWatch, watchSymbolsNeedFix, readLocalUi, writeLocalUi, mergeSetupCheckLog, accountColor, emptyFlow, openAccounts, todayStr } from "./lib/helpers.js";
 import { ReminderBell } from "./components/ReminderBell.jsx";
+import { useNotifyUnread } from "./lib/notifyFeed.js";
 import { LinkIndexProvider, SloganBar, useStickyTab } from "./components/ui.jsx";
 import { buildLinkIndex } from "./lib/linkIndex.js";
 import { countInlineImages, replaceInlineImages, uploadInlineImage } from "./lib/storage.js";
@@ -212,6 +213,8 @@ function AppShell({ onSignOut, userEmail }) {
   const [setupVariants, setSetupVariants] = useState([]);
   const [setupErrors, setSetupErrors] = useState([]);
   const [reminders, setReminders] = useState([]);
+  // Thông báo mới loại quan trọng (vốn · dời SL · tin tức) chưa xem ở Hộp thư — chấm trên chuông
+  const notifyUnread = useNotifyUnread(!loading);
   const [capitalAccounts, setCapitalAccounts] = useState([]);
   const [capitalEntries, setCapitalEntries] = useState([]);
   const [capitalFlows, setCapitalFlows] = useState([]);
@@ -1109,7 +1112,7 @@ function AppShell({ onSignOut, userEmail }) {
               ))}
             </div>
             <span className="save-indicator mono" style={{ opacity: saveState ? 1 : 0 }}>{saveState}</span>
-            <ReminderBell reminders={reminders} onOpen={() => goTo("reminders")} />
+            <ReminderBell reminders={reminders} unread={notifyUnread} onOpen={() => { if (notifyUnread) openNavTab("remindersTab", "inbox"); goTo("reminders"); }} />
             <span className="field-hint user-email">{userEmail}</span>
             <button type="button" className="btn btn-ghost topbar-signout" onClick={onSignOut}>Đăng xuất</button>
             <button type="button" className="btn btn-primary topbar-new" onClick={startNew} title={`Thêm giao dịch (${NEW_TRADE_KEY}, ${NEW_TRADE_KEY_ALT} hoặc phím N)`}>
@@ -1126,7 +1129,7 @@ function AppShell({ onSignOut, userEmail }) {
                 capitalPlan={capitalPlanSaved} onGoToCapital={() => goTo("capitalplan")}
                 onGoToIssues={() => { writeLocalUi("journeyTab", "problems"); goTo("lessons"); }} /> :
               view === "journal" ? <JournalSection trades={trades} resources={resources} setupErrors={setupErrors} skills={skills} ledger={ledger} filterPresets={filterPresets} onFilterPresetsChange={persistFilterPresets} onEdit={startEdit} onEditForm={openEditForm} onCreate={openEditForm} onUpdate={handleUpdateTrades} onDelete={handleDelete} onBulkDelete={handleBulkDelete} onDuplicate={handleDuplicateTrades} onAddTrades={handleAddTrades} uiSettings={uiSettings} onUiSettingsChange={persistUiSettings} /> :
-              view === "reminders" ? <RemindersPage reminders={reminders} onChange={persistReminders} resources={resources} slReminderSettings={slReminderSettings} onSlReminderSettingsChange={persistSlReminderSettings} symbolWatches={symbolWatches} onSymbolWatchesChange={(next) => persistSymbolWatches(next, symbolWatches)}
+              view === "reminders" ? <RemindersPage unread={notifyUnread} reminders={reminders} onChange={persistReminders} resources={resources} slReminderSettings={slReminderSettings} onSlReminderSettingsChange={persistSlReminderSettings} symbolWatches={symbolWatches} onSymbolWatchesChange={(next) => persistSymbolWatches(next, symbolWatches)}
                   taskDone={taskDone} onTaskDoneChange={persistTaskDone} onSetupCheckLogChange={persistSetupCheckLog}
                   trades={trades} setupCheckLog={setupCheckLog} slMutedTrades={slMutedTrades} onSlMutedTradesChange={persistSlMutedTrades} /> :
               view === "easl" ? <EaSlPage settings={slReminderSettings} onChange={persistSlReminderSettings} resources={resources} trades={trades}

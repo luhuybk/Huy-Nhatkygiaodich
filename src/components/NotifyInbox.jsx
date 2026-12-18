@@ -1,0 +1,161 @@
+// Tab "Hộp thư" của trang Thông báo: mọi thông báo (tin bot Telegram, lệnh khớp / đóng, EA dời SL) chia theo loại.
+// Loại "Tin tức" có thêm khung tin lớn sắp tới tính thẳng từ lịch tin. Xem src/lib/notifyFeed.js.
+import { useEffect, useMemo, useState } from "react";
+import { RefreshCw, CheckCheck, ChevronDown, ChevronRight } from "lucide-react";
+import { safeGet } from "../lib/helpers.js";
+import { NOTIFY_CATS, NOTIFY_CAT, getSeenAt, loadNotifyFeed, markSeen } from "../lib/notifyFeed.js";
+import { useNavTab } from "../lib/useBackNav.js";
+import { NEWS_KEY, guardOf, newsEvents, newsTimeVn, newsWhen, TIER_ICON } from "../../supabase/functions/_shared/newsCalendar.ts";
+
+const SRC_LABEL = { "sl-reminder": "Bot", mt5: "MT5", ea: "EA" };
+const vnDay = (ms) => new Date(ms).toLocaleDateString("en-CA", { timeZone: "Asia/Ho_Chi_Minh" });
+const hhmm = (ms) => new Date(ms).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Ho_Chi_Minh" });
+
+function dayLabel(day) {
+  const today = vnDay(Date.now());
+  const yest = vnDay(Date.now() - 86400000);
+  if (day === today) return "Hôm nay";
+  if (day === yest) return "Hôm qua";
+  return `${day.slice(8, 10)}/${day.slice(5, 7)}`;
+}
+
+// Nội dung tin bot: bỏ dòng trống đầu (ký tự ⠀) và dòng tiêu đề đã hiện ở trên
+function bodyOf(it) {
+  const lines = String(it.text || "").split("\n");
+  const rest = [];
+  let skipped = false;
+  for (const l of lines) {
+    const t = l.replace(/^[\s⠀]+/, "").trim();
+    if (!skipped && (!t || t === it.title)) { if (t) skipped = true; continue; }
+    skipped = true;
+    rest.push(l.replace(/^⠀/, ""));
+  }
+  return rest.join("\n").trim();
+}
+
+function NewsAhead({ settings }) {
+  const [store, setStore] = useState(undefined);
+  useEffect(() => { safeGet(NEWS_KEY, null).then((v) => setStore(v || {})); }, []);
+  const now = Date.now();
+  const g = guardOf(settings?.newsGuard);
+  const list = useMemo(
+    () => (store === undefined ? [] : newsEvents(store).filter((e) => e.tier >= 1 && e.t >= now - g.after * 60000 && e.t <= now + 3 * 86400000)),
+    [store, Math.floor(now / 60000)],
+  );
+  if (store === undefined) return null;
+  return (
+    <div className="notify-news">
+      <div className="notify-news-head">📰 Tin lớn 3 ngày tới <span className="text-dim">· cấm vào lệnh {g.before} phút trước → {g.after} phút sau tin 🔴🟠 của đồng có trong mã</span></div>
+      {list.length ? list.map((e) => {
+        const inWin = now >= e.t - g.before * 60000 && now <= e.t + g.after * 60000;
+        return (
+          <div key={`${e.cur}-${e.name}-${e.t}`} className={`notify-news-row ${inWin && e.tier >= 2 ? "is-hot" : ""}`}>
+            <span>{TIER_ICON[e.tier]}</span>
+            <b>{e.name} {e.cur}</b>
+            <span className="mono">{newsTimeVn(e.t, true)}</span>
+            <span className="text-dim">{newsWhen(e, now)}</span>
+            <span className={e.tier >= 2 ? "text-loss" : "text-dim"}>{inWin ? (e.tier >= 2 ? "⛔ ĐANG CẤM VÀO LỆNH" : "⚠️ cẩn thận") : e.tier >= 2 ? "⛔ không vào lệnh" : "⚠️ cẩn thận"}</span>
+          </div>
+        );
+      }) : <div className="text-dim" style={{ fontSize: 12.5 }}>Không có tin 🔴🟠🟡 nào trong 3 ngày tới.</div>}
+    </div>
+  );
+}
+
+export function NotifyInbox({ accounts, settings }) {
+  const [cat, setCat] = useNavTab("notifyCat", "all", { sticky: true, allowed: ["all", ...NOTIFY_CATS.map((c) => c.id)] });
+  const [data, setData] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState({});
+  // Dấu "mới" theo lần xem trước — mở hộp thư là tính đã xem, nhưng chấm vẫn giữ tới khi rời trang
+  const [seenBefore] = useState(() => getSeenAt());
+
+  const load = async () => {
+    setBusy(true);
+    const r = await loadNotifyFeed(accounts);
+    setData(r);
+    setBusy(false);
+  };
+  useEffect(() => {
+    load().then(() => markSeen());
+    const t = setInterval(load, 60000);
+    return () => clearInterval(t);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const items = data?.items || [];
+  const counts = useMemo(() => {
+    const c = {};
+    for (const it of items) {
+      c[it.cat] = c[it.cat] || { n: 0, fresh: 0 };
+      c[it.cat].n++;
+      if (it.at > seenBefore) c[it.cat].fresh++;
+    }
+    return c;
+  }, [items, seenBefore]);
+  const shown = cat === "all" ? items : items.filter((x) => x.cat === cat);
+  const groups = useMemo(() => {
+    const m = new Map();
+    for (const it of shown.slice(0, 300)) {
+      const d = vnDay(it.at);
+      if (!m.has(d)) m.set(d, []);
+      m.get(d).push(it);
+    }
+    return [...m.entries()];
+  }, [shown]);
+  const freshAll = items.filter((x) => x.at > seenBefore).length;
+
+  const Chip = ({ id, icon, label }) => {
+    const c = id === "all" ? { n: items.length, fresh: freshAll } : counts[id] || { n: 0, fresh: 0 };
+    return (
+      <button type="button" className={`notify-chip ${cat === id ? "is-on" : ""}`} onClick={() => setCat(id)} title={NOTIFY_CAT[id]?.hint || "Mọi loại"}>
+        {icon ? <span>{icon}</span> : null} {label}
+        <span className="notify-chip-n">{c.n}</span>
+        {c.fresh ? <span className="notify-chip-new">{c.fresh} mới</span> : null}
+      </button>
+    );
+  };
+
+  return (
+    <div className="notify-inbox">
+      <p className="plan-hint" style={{ marginTop: 4 }}>
+        Mọi tin bot đã gửi Telegram (giữ 30 ngày) + lệnh khớp / đóng và các lần EA dời SL, chia theo loại. Tin bot chỉ có từ khi bản này chạy (18/12);
+        lệnh và SL lấy từ dữ liệu EA sẵn có (SL giữ 3 ngày).
+      </p>
+      <div className="notify-chips">
+        <Chip id="all" label="Tất cả" />
+        {NOTIFY_CATS.map((c) => <Chip key={c.id} id={c.id} icon={c.icon} label={c.label} />)}
+        <span style={{ flex: 1 }} />
+        <button type="button" className="btn btn-ghost btn-xs" onClick={load} disabled={busy}><RefreshCw size={12} className={busy ? "spin" : ""} /> Tải lại</button>
+        <button type="button" className="btn btn-ghost btn-xs" onClick={() => markSeen()}><CheckCheck size={12} /> Đã xem hết</button>
+      </div>
+      {cat === "tin" ? <NewsAhead settings={settings} /> : null}
+      {cat !== "all" && NOTIFY_CAT[cat] ? <p className="plan-hint" style={{ margin: "6px 0 10px" }}>{NOTIFY_CAT[cat].hint}.</p> : null}
+      {data === null ? <div className="text-dim" style={{ padding: 16 }}>Đang tải…</div> : !shown.length ? (
+        <div className="text-dim" style={{ padding: 16 }}>Chưa có thông báo nào{cat !== "all" ? " loại này" : ""} trong 14 ngày qua.</div>
+      ) : groups.map(([day, list]) => (
+        <div key={day} className="notify-day">
+          <div className="notify-day-head">{dayLabel(day)} <span className="text-dim">· {list.length}</span></div>
+          {list.map((it) => {
+            const body = bodyOf(it);
+            // Tin bot dài (tin sáng, bảng dời SL…) thì gập, bấm mới mở; lệnh / SL ngắn thì hiện luôn
+            const fold = it.src === "sl-reminder" && !!body;
+            const isOpen = !fold || !!open[it.id];
+            const c = NOTIFY_CAT[it.cat] || NOTIFY_CAT.he;
+            return (
+              <div key={it.id} className={`notify-item cat-${it.cat} ${it.at > seenBefore ? "is-new" : ""}`}>
+                <button type="button" className="notify-item-head" onClick={() => fold && setOpen((o) => ({ ...o, [it.id]: !o[it.id] }))}>
+                  <span className="notify-item-time mono">{hhmm(it.at)}</span>
+                  <span className="notify-item-cat" title={c.label}>{c.icon}</span>
+                  <span className="notify-item-title">{it.title}</span>
+                  <span className="notify-item-src">{SRC_LABEL[it.src] || it.src}</span>
+                  {fold ? (isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />) : <span style={{ width: 13 }} />}
+                </button>
+                {body && isOpen ? <pre className="notify-item-body">{body}</pre> : null}
+              </div>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+}
