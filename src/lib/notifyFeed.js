@@ -49,21 +49,21 @@ export function inboxItems(inbox, accounts, since) {
       if (at < since) continue;
       const pnl = closes.reduce((s, c) => s + (Number(c.profit) || 0), 0) + (Number(m.fees) || 0);
       out.push({
-        id: `inbox-${m.id || `${m.login}-${m.ticket}-c`}`, at, cat: "lenh", src: "mt5",
-        title: `📤 ${m.symbol} ${side} — đã đóng ${money(pnl)}`,
-        text: `${acc} · đóng ${hhmm(at)}${closes.length > 1 ? ` · ${closes.length} phần` : ""}`,
+        id: `inbox-${m.id || `${m.login}-${m.ticket}-c`}`, at, cat: "lenh", src: "mt5", acc, kind: "out", pnl,
+        title: `${m.symbol} ${side} — đóng ${money(pnl)}`,
+        text: `đóng ${hhmm(at)}${closes.length > 1 ? ` · ${closes.length} phần` : ""}${m.ticket ? ` · #${m.ticket}` : ""}`,
       });
     } else {
       const at = (Number(m.time) || 0) * 1000 || Date.parse(m.receivedAt) || 0;
       if (at < since) continue;
-      const bits = [acc, `khớp ${hhmm(at)}`];
+      const bits = [`khớp ${hhmm(at)}`];
       if (m.price) bits.push(`giá ${m.price}`);
       if (m.lot) bits.push(`${m.lot} lot`);
       if (m.otype) bits.push(m.otype === "market" ? "lệnh thị trường" : `lệnh chờ ${m.otype}`);
       out.push({
-        id: `inbox-${m.id || `${m.login}-${m.ticket}`}`, at, cat: "lenh", src: "mt5",
-        title: `📥 ${m.symbol} ${side} — vào lệnh`,
-        text: bits.filter(Boolean).join(" · ") + (m.sl ? `\nSL ban đầu ${m.sl}` : ""),
+        id: `inbox-${m.id || `${m.login}-${m.ticket}`}`, at, cat: "lenh", src: "mt5", acc, kind: "in",
+        title: `${m.symbol} ${side}${m.price ? ` @ ${m.price}` : ""}`,
+        text: bits.filter(Boolean).join(" · ") + (m.sl ? ` · SL ban đầu ${m.sl}` : "") + (m.ticket ? ` · #${m.ticket}` : ""),
       });
     }
   }
@@ -86,13 +86,19 @@ export function slItems(rows, accounts, since) {
     if (at < since) continue;
     const acc = accountNameOf(accounts, r.login, r.accountName);
     out.push({
-      id: `sl-${r.login}-${r.ticket}-${r.bar}`, at, cat: "sl", src: "ea",
+      id: `sl-${r.login}-${r.ticket}-${r.bar}`, at, cat: "sl", src: "ea", acc,
       title: `${r.no ? `${r.no} ` : ""}${r.symbol} ${r.side === "sell" ? "Sell" : "Buy"} — ${SL_WHAT[r.status](r)}`,
-      text: [acc, r.tf ? `khung ${r.tf}` : "", `nến ${hhmm(r.bar * 1000)}`].filter(Boolean).join(" · ")
+      text: [r.tf ? `khung ${r.tf}` : "", `nến ${hhmm(r.bar * 1000)}`].filter(Boolean).join(" · ")
         + (r.status === "moved" && String(r.note || "").startsWith("dời sớm") ? `\n${r.note}` : ""),
     });
   }
   return out;
+}
+
+// Tài khoản trong tiêu đề tin bot: "⏰ DỜI SL | Trading - Dài · khung H4" → "Trading - Dài"
+function botAccount(title) {
+  const m = /\|\s*(.+?)(?:\s*·\s*khung\b.*)?$/.exec(String(title || ""));
+  return m ? m[1].trim() : "";
 }
 
 // Tin bot (Telegram) — nhận lại loại theo luật mới nhất của web, phòng bản lưu cũ nhận sai
@@ -101,7 +107,8 @@ export function botItems(feedRows) {
   for (const row of Array.isArray(feedRows) ? feedRows : []) {
     for (const it of Array.isArray(row?.value) ? row.value : []) {
       if (!it || !it.at || !it.text) continue;
-      out.push({ ...it, cat: NOTIFY_CAT[it.cat] ? notifyCat(it.text, it.cat) : notifyCat(it.text) });
+      const cat = NOTIFY_CAT[it.cat] ? notifyCat(it.text, it.cat) : notifyCat(it.text);
+      out.push({ ...it, cat, acc: it.acc || botAccount(it.title) });
     }
   }
   return out;

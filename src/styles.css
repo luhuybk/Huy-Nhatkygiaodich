@@ -3304,3 +3304,16 @@ button.nt-check:hover { filter: brightness(1.25); }
   .notify-item-body { padding-left: 12px; }
   .notify-news-row { grid-template-columns: 22px 1fr; }
 }
+/* Hộp thư — nhóm theo tài khoản (Dời SL, Lệnh vào / đóng) */
+.notify-group-tools { display: flex; align-items: center; justify-content: space-between; font-size: 12px; margin: 2px 0 8px; }
+.notify-group { border: 1px solid var(--border); border-radius: 10px; margin-bottom: 8px; background: var(--surface); overflow: hidden; }
+.notify-group-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 9px 12px; background: var(--surface-2); border: 0; color: var(--text); cursor: pointer; font-size: 13px; text-align: left; flex-wrap: wrap; }
+.notify-group.is-closed .notify-group-head { background: var(--surface); }
+.notify-group-body { padding: 6px 6px 2px; }
+.notify-group-body .notify-item { margin-bottom: 4px; }
+.notify-item-time small { font-size: 10.5px; opacity: 0.8; }
+.notify-kind { font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
+.notify-kind.kind-in { background: rgba(76, 175, 125, 0.18); color: var(--win); }
+.notify-kind.kind-out { background: rgba(141, 145, 152, 0.2); color: var(--text); }
+.notify-item:has(.kind-out) { border-left-color: var(--text-dim); }
+.notify-acc { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: rgba(var(--accent-rgb), 0.14); color: var(--accent); white-space: nowrap; }

@@ -62,11 +62,97 @@ function NewsAhead({ settings }) {
   );
 }
 
+// Một dòng thông báo. withDay: hiện cả ngày (trong nhóm theo tài khoản không chia theo ngày); withAcc: tag tài khoản.
+function NotifyRow({ it, seenBefore, open, setOpen, withDay, withAcc }) {
+  const body = bodyOf(it);
+  // Tin bot dài (tin sáng, bảng dời SL…) thì gập, bấm mới mở; lệnh / SL ngắn thì hiện luôn
+  const fold = it.src === "sl-reminder" && !!body;
+  const isOpen = !fold || !!open[it.id];
+  const c = NOTIFY_CAT[it.cat] || NOTIFY_CAT.he;
+  const day = withDay ? dayLabel(vnDay(it.at)) : "";
+  return (
+    <div className={`notify-item cat-${it.cat} ${it.at > seenBefore ? "is-new" : ""}`}>
+      <button type="button" className="notify-item-head" onClick={() => fold && setOpen((o) => ({ ...o, [it.id]: !o[it.id] }))}>
+        <span className="notify-item-time mono">{day && day !== "Hôm nay" ? <small>{day} </small> : null}{hhmm(it.at)}</span>
+        {it.kind ? (
+          <span className={`notify-kind kind-${it.kind}`}>{it.kind === "in" ? "📥 VÀO" : "📤 RA"}</span>
+        ) : <span className="notify-item-cat" title={c.label}>{c.icon}</span>}
+        {withAcc && it.acc ? <span className="notify-acc">{it.acc}</span> : null}
+        <span className="notify-item-title">{it.title}</span>
+        {it.kind === "out" && Number.isFinite(it.pnl) ? <span className={`mono ${it.pnl >= 0 ? "text-win" : "text-loss"}`}>{it.pnl >= 0 ? "Lãi" : "Lỗ"}</span> : null}
+        <span className="notify-item-src">{SRC_LABEL[it.src] || it.src}</span>
+        {fold ? (isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />) : <span style={{ width: 13 }} />}
+      </button>
+      {body && isOpen ? <pre className="notify-item-body">{body}</pre> : null}
+    </div>
+  );
+}
+
+// Dời SL và Lệnh vào / đóng: chia theo tài khoản, mỗi tài khoản một khối thu gọn / thả ra được (nhớ qua lần mở sau).
+const CLOSED_KEY = "notifyClosedGroups";
+const readClosed = () => { try { return JSON.parse(localStorage.getItem(CLOSED_KEY) || "{}") || {}; } catch { return {}; } };
+
+function AccountGroups({ cat, list, seenBefore, open, setOpen }) {
+  const [closed, setClosed] = useState(readClosed);
+  const save = (next) => { setClosed(next); localStorage.setItem(CLOSED_KEY, JSON.stringify(next)); };
+  const groups = useMemo(() => {
+    const m = new Map();
+    for (const it of list) {
+      const k = it.acc || "Không rõ tài khoản";
+      if (!m.has(k)) m.set(k, []);
+      m.get(k).push(it);
+    }
+    return [...m.entries()].sort((a, b) => b[1][0].at - a[1][0].at);
+  }, [list]);
+  const key = (acc) => `${cat}:${acc}`;
+  const allClosed = groups.every(([acc]) => closed[key(acc)]);
+  const setAll = (v) => save({ ...closed, ...Object.fromEntries(groups.map(([acc]) => [key(acc), v])) });
+  return (
+    <>
+      <div className="notify-group-tools">
+        <span className="text-dim">{groups.length} tài khoản</span>
+        <button type="button" className="btn btn-ghost btn-xs" onClick={() => setAll(!allClosed)}>
+          {allClosed ? <><ChevronDown size={12} /> Thả ra hết</> : <><ChevronRight size={12} /> Thu gọn hết</>}
+        </button>
+      </div>
+      {groups.map(([acc, items]) => {
+        const isClosed = !!closed[key(acc)];
+        const fresh = items.filter((x) => x.at > seenBefore).length;
+        const nIn = items.filter((x) => x.kind === "in").length, nOut = items.filter((x) => x.kind === "out").length;
+        const pnl = items.reduce((t, x) => t + (x.kind === "out" && Number.isFinite(x.pnl) ? x.pnl : 0), 0);
+        return (
+          <div key={acc} className={`notify-group ${isClosed ? "is-closed" : ""}`}>
+            <button type="button" className="notify-group-head" onClick={() => save({ ...closed, [key(acc)]: !isClosed })}>
+              {isClosed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+              <b>{acc}</b>
+              {cat === "lenh" ? (
+                <span className="text-dim">
+                  <span className="text-win">{nIn} vào</span> · {nOut} ra
+                  {nOut ? <> · <span className={pnl >= 0 ? "text-win" : "text-loss"}>{pnl >= 0 ? "+" : "−"}{Math.abs(Math.round(pnl * 100) / 100).toLocaleString("vi-VN")}</span></> : null}
+                </span>
+              ) : <span className="text-dim">{items.length} tin</span>}
+              {fresh ? <span className="notify-chip-new">{fresh} mới</span> : null}
+              <span style={{ flex: 1 }} />
+              <span className="text-dim mono" style={{ fontSize: 11.5 }}>gần nhất {dayLabel(vnDay(items[0].at)).toLowerCase()} {hhmm(items[0].at)}</span>
+            </button>
+            {isClosed ? null : (
+              <div className="notify-group-body">
+                {items.slice(0, 100).map((it) => <NotifyRow key={it.id} it={it} seenBefore={seenBefore} open={open} setOpen={setOpen} withDay />)}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
 export function NotifyInbox({ accounts, settings }) {
   const [cat, setCat] = useNavTab("notifyCat", "all", { sticky: true, allowed: ["all", ...NOTIFY_CATS.map((c) => c.id)] });
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState({});
+  const [dir, setDir] = useNavTab("notifyLenhDir", "all", { sticky: true, allowed: ["all", "in", "out"] }); // Lệnh: tất cả / vào / ra
   // Dấu "mới" theo lần xem trước — mở hộp thư là tính đã xem, nhưng chấm vẫn giữ tới khi rời trang
   const [seenBefore] = useState(() => getSeenAt());
 
@@ -92,7 +178,9 @@ export function NotifyInbox({ accounts, settings }) {
     }
     return c;
   }, [items, seenBefore]);
-  const shown = cat === "all" ? items : items.filter((x) => x.cat === cat);
+  const shown = (cat === "all" ? items : items.filter((x) => x.cat === cat))
+    .filter((x) => cat !== "lenh" || dir === "all" || x.kind === dir);
+  const byAccount = cat === "sl" || cat === "lenh";
   const groups = useMemo(() => {
     const m = new Map();
     for (const it of shown.slice(0, 300)) {
@@ -130,30 +218,23 @@ export function NotifyInbox({ accounts, settings }) {
       </div>
       {cat === "tin" ? <NewsAhead settings={settings} /> : null}
       {cat !== "all" && NOTIFY_CAT[cat] ? <p className="plan-hint" style={{ margin: "6px 0 10px" }}>{NOTIFY_CAT[cat].hint}.</p> : null}
+      {cat === "lenh" ? (
+        <div className="notify-chips" style={{ marginTop: 0 }}>
+          {[["all", "Cả vào và ra"], ["in", "📥 Chỉ lệnh vào"], ["out", "📤 Chỉ lệnh đóng"]].map(([id, label]) => (
+            <button key={id} type="button" className={`notify-chip ${dir === id ? "is-on" : ""}`} onClick={() => setDir(id)}>
+              {label} <span className="notify-chip-n">{items.filter((x) => x.cat === "lenh" && (id === "all" || x.kind === id)).length}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
       {data === null ? <div className="text-dim" style={{ padding: 16 }}>Đang tải…</div> : !shown.length ? (
         <div className="text-dim" style={{ padding: 16 }}>Chưa có thông báo nào{cat !== "all" ? " loại này" : ""} trong 14 ngày qua.</div>
+      ) : byAccount ? (
+        <AccountGroups cat={cat} list={shown} seenBefore={seenBefore} open={open} setOpen={setOpen} />
       ) : groups.map(([day, list]) => (
         <div key={day} className="notify-day">
           <div className="notify-day-head">{dayLabel(day)} <span className="text-dim">· {list.length}</span></div>
-          {list.map((it) => {
-            const body = bodyOf(it);
-            // Tin bot dài (tin sáng, bảng dời SL…) thì gập, bấm mới mở; lệnh / SL ngắn thì hiện luôn
-            const fold = it.src === "sl-reminder" && !!body;
-            const isOpen = !fold || !!open[it.id];
-            const c = NOTIFY_CAT[it.cat] || NOTIFY_CAT.he;
-            return (
-              <div key={it.id} className={`notify-item cat-${it.cat} ${it.at > seenBefore ? "is-new" : ""}`}>
-                <button type="button" className="notify-item-head" onClick={() => fold && setOpen((o) => ({ ...o, [it.id]: !o[it.id] }))}>
-                  <span className="notify-item-time mono">{hhmm(it.at)}</span>
-                  <span className="notify-item-cat" title={c.label}>{c.icon}</span>
-                  <span className="notify-item-title">{it.title}</span>
-                  <span className="notify-item-src">{SRC_LABEL[it.src] || it.src}</span>
-                  {fold ? (isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />) : <span style={{ width: 13 }} />}
-                </button>
-                {body && isOpen ? <pre className="notify-item-body">{body}</pre> : null}
-              </div>
-            );
-          })}
+          {list.map((it) => <NotifyRow key={it.id} it={it} seenBefore={seenBefore} open={open} setOpen={setOpen} withAcc={!!it.acc && it.src !== "sl-reminder"} />)}
         </div>
       ))}
     </div>
