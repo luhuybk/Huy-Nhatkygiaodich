@@ -376,7 +376,11 @@ function PartialExits({ trade, onChange }) {
   const rows = partialExitsOf(trade);
   const stats = partialExitStats(trade);
   const risk = trade.riskAmount;
-  const setRow = (id, patch) => onChange(rows.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  // Tải ảnh xong mới gọi lại setRow của lần vẽ LÚC BẮT ĐẦU tải — đọc danh sách qua ref để không kéo cả bảng về bản cũ
+  // (mất lý do / lợi nhuận vừa gõ trong lúc chờ ảnh).
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  const setRow = (id, patch) => onChange(rowsRef.current.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   const addRow = () => {
     if (rows.length >= PARTIAL_MAX) return;
     // Lần chốt mới thường cùng ngày với lần trước, điền sẵn cho đỡ gõ lại.
@@ -632,7 +636,10 @@ function ReviewLog({ entries, onChange, onRemove, onAdd }) {
 // Tab "Vấn đề" ở mục 8: chuyện kỹ thuật / vận hành phải đi sửa (lệch SL với sàn, EA, trượt giá...) —
 // khác tab Lỗi là cái mình đánh sai. Mỗi vấn đề có trạng thái riêng; xong thì tự ghi ngày xử lý.
 function TradeIssues({ items, types, onChange }) {
-  const patch = (id, p) => onChange(items.map((x) => (x.id === id ? { ...x, ...p } : x)));
+  // Như PartialExits: ảnh tải xong gọi lại patch của lần vẽ cũ — đọc danh sách mới nhất qua ref.
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const patch = (id, p) => onChange(itemsRef.current.map((x) => (x.id === id ? { ...x, ...p } : x)));
   const setStatus = (x, status) => patch(x.id, { status, resolvedDate: status === "done" ? (x.resolvedDate || todayStr()) : "" });
   return (
     <div className="issue-list">

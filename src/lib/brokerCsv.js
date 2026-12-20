@@ -88,7 +88,9 @@ function num(v) {
   // "1 234,56" (định dạng châu Âu) và "1,234.56" đều phải ra cùng một số. Chữ kèm theo số
   // ("-4.94 (tam tinh)", "$12.5") bỏ đi.
   const s = String(v).replace(/\(.*?\)/g, "").replace(/[^0-9.,+-]/g, "");
-  const normalized = s.includes(",") && !s.includes(".") ? s.replace(",", ".") : s.replace(/,/g, "");
+  // Có cả hai dấu: dấu đứng SAU CÙNG là thập phân ("1.234,56" kiểu Âu, "1,234.56" kiểu Mỹ). Chỉ có phẩy: coi là thập phân.
+  const normalized = s.includes(",") && !s.includes(".") ? s.replace(",", ".")
+    : s.lastIndexOf(",") > s.lastIndexOf(".") ? s.replace(/\./g, "").replace(",", ".") : s.replace(/,/g, "");
   const n = Number(normalized);
   return Number.isFinite(n) ? n : null;
 }
@@ -100,7 +102,9 @@ function pad(n) { return String(n).padStart(2, "0"); }
 function parseUtc(v, offset = "Z") {
   const s = String(v || "").trim();
   if (!s) return null;
-  const iso = s.includes("T") ? s : s.replace(" ", "T");
+  // MT5 xuất "2026.12.09 14:30:00" — đổi chấm trong phần ngày thành gạch, không thì ra Invalid Date và mất dòng.
+  const s2 = s.replace(/^(\d{4})\.(\d{2})\.(\d{2})/, "$1-$2-$3");
+  const iso = s2.includes("T") ? s2 : s2.replace(" ", "T");
   const d = new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(iso) ? iso : `${iso}${offset}`);
   return Number.isNaN(d.getTime()) ? null : d;
 }

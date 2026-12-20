@@ -22,7 +22,7 @@ function byId(list) {
 }
 
 // Một lệnh: ô nào mình sửa (khác bản gốc) thì lấy của mình, còn lại lấy bản trên máy chủ
-function mergeTrade(base, ours, theirs) {
+export function mergeTrade(base, ours, theirs) {
   if (same(ours, base)) return theirs;
   if (same(theirs, base)) return ours;
   const out = { ...theirs };

@@ -591,7 +591,7 @@ function capRStats(plan: CapPlan, m: CapMarket, trades: Record<string, unknown>[
     const from = shiftDateStr(weekNow, -7 * (weeks - 1));
     let r = 0, n = 0;
     for (const t of trades) {
-      const d = String(t.exitDate || "");
+      const d = String(t.exitDate || t.entryDate || ""); // như marketRStats ở web (dateKey)
       if (!owns(t) || !d || d < from || d > to) continue;
       if (t.profit === "" || t.profit === null || t.profit === undefined || !Number.isFinite(Number(t.profit))) continue;
       const risk = capNum(t.riskAmount, 0);

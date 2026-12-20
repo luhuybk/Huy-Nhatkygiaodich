@@ -1850,18 +1850,43 @@ export function setCurrentUserId(id) { currentUserId = id; }
 export const failedLoads = new Set();
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Dấu thời gian (updated_at) của từng key ở lần máy NÀY đọc / ghi gần nhất. Máy chủ mang dấu khác = máy khác (hoặc bot)
+// vừa ghi key đó → App kéo bản mới về trước khi người dùng sửa tiếp, thay vì ghi đè cả khối bằng bản cũ trong bộ nhớ.
+const knownStamps = new Map();
+const writingKeys = new Map(); // key → số lần ghi đang chạy (đừng kéo về đúng lúc đang ghi)
+const stampMs = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? t : 0; };
+
+// Trong `keys`, key nào máy chủ đã đổi so với lần máy này đọc/ghi gần nhất. Trả null khi không hỏi được máy chủ.
+export async function keysChangedElsewhere(keys) {
+  if (!currentUserId || !keys.length) return [];
+  try {
+    const { data, error } = await supabase
+      .from("app_data")
+      .select("key, updated_at")
+      .eq("user_id", currentUserId)
+      .in("key", keys);
+    if (error) return null;
+    return (data || [])
+      .filter((r) => knownStamps.has(r.key) && !writingKeys.get(r.key) && stampMs(r.updated_at) !== stampMs(knownStamps.get(r.key)))
+      .map((r) => r.key);
+  } catch (e) {
+    return null;
+  }
+}
+
 export async function safeGet(key, fallback) {
   if (!currentUserId) return fallback;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const { data, error } = await supabase
         .from("app_data")
-        .select("value")
+        .select("value, updated_at")
         .eq("user_id", currentUserId)
         .eq("key", key)
         .maybeSingle();
       if (!error) {
         failedLoads.delete(key);
+        knownStamps.set(key, data ? data.updated_at : null); // null = đã đọc và máy chủ CHƯA có dòng — máy khác tạo sau thì vẫn nhận ra
         return data ? data.value : fallback;
       }
     } catch (e) { /* thử lại */ }
@@ -1908,15 +1933,20 @@ export async function safeGetStamp(key) {
 export async function safeSet(key, value, stamp) {
   if (!currentUserId) return false;
   if (failedLoads.has(key)) { console.error("storage set blocked — key chưa tải được", key); return false; }
+  const at = stamp || new Date().toISOString();
+  writingKeys.set(key, (writingKeys.get(key) || 0) + 1);
   try {
     const { error } = await supabase
       .from("app_data")
-      .upsert({ user_id: currentUserId, key, value, updated_at: stamp || new Date().toISOString() }, { onConflict: "user_id,key" });
+      .upsert({ user_id: currentUserId, key, value, updated_at: at }, { onConflict: "user_id,key" });
     if (error) { console.error("storage set failed", key, error); return false; }
+    knownStamps.set(key, at);
     return true;
   } catch (e) {
     console.error("storage set failed", key, e);
     return false;
+  } finally {
+    writingKeys.set(key, Math.max(0, (writingKeys.get(key) || 1) - 1));
   }
 }
 
@@ -2677,14 +2707,17 @@ export function accountRTotals(items) {
   return {
     count: items.length, wins, losses, be, profit,
     rWin, rLoss, rNet: rWin + rLoss, rCount,
-    winRate: wins + losses > 0 ? (wins / (wins + losses)) * 100 : null,
+    // Cùng định nghĩa với Tổng quan, Kỳ vọng & R và tin tổng kết tuần: thắng ÷ MỌI lệnh đóng (kể cả hoà).
+    winRate: items.length > 0 ? (wins / items.length) * 100 : null,
   };
 }
 
 // Lệnh thuộc về kỳ nào tính theo ngày ĐÓNG — đó là lúc kết quả thành hình.
 export function periodAccountReport(trades, resources, from, to) {
+  // Lệnh đã có kết quả mà quên điền ngày thoát: tính theo ngày vào (dateKey) như Tổng quan, không thì rớt khỏi báo cáo.
+  const hasResult = (t) => t.profit !== "" && t.profit !== null && t.profit !== undefined;
   const inWeek = (trades || []).filter((t) => {
-    const d = t && t.exitDate;
+    const d = t && (t.exitDate || (hasResult(t) ? t.entryDate : ""));
     return d && d >= from && d <= to;
   });
   const names = new Set(((resources && resources.accounts) || []).map((a) => a.name).filter(Boolean));

@@ -508,9 +508,11 @@ function curveDrawdown(events, base) {
   return { peak, current: equity, pct: peak > 0 ? Math.max(0, ((peak - equity) / peak) * 100) : 0 };
 }
 
+// Ngưỡng 0 / trống (ô bị xoá trắng) không phải là "sụt 0% thì cắt" — coi như chưa đặt, dùng mặc định như bot.
+const posOr = (v, fallback) => { const n = num(v, fallback); return n > 0 ? n : fallback; };
 export function drawdownLevel(plan, pct) {
-  if (pct >= num(plan.ddCutPct, DD_CUT_DEFAULT)) return "cut";
-  if (pct >= num(plan.ddWarnPct, DD_WARN_DEFAULT)) return "warn";
+  if (pct >= posOr(plan.ddCutPct, DD_CUT_DEFAULT)) return "cut";
+  if (pct >= posOr(plan.ddWarnPct, DD_WARN_DEFAULT)) return "warn";
   return "ok";
 }
 
@@ -815,8 +817,9 @@ export function marketRStats(m, trades, accounts, dateStr, plan = null) {
   const oldest = ranges[ranges.length - 1].from;
   const to = ranges[0].to;
   const closed = (trades || [])
-    .filter((t) => t && owns(t) && t.exitDate && t.exitDate >= oldest && t.exitDate <= to)
-    .map((t) => ({ d: t.exitDate, r: computeResult(t) }))
+    // dateKey: lệnh đã có kết quả mà quên điền ngày thoát thì tính theo ngày vào — như Tổng quan và bậc vốn, khỏi lệch số.
+    .filter((t) => t && owns(t) && dateKey(t) && dateKey(t) >= oldest && dateKey(t) <= to)
+    .map((t) => ({ d: dateKey(t), r: computeResult(t) }))
     .filter((x) => x.r.status === "closed");
   const windows = {};
   ranges.forEach((w) => {
