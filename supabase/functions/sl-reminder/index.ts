@@ -461,6 +461,11 @@ function capStdPct(m: CapMarket) {
   const tiers = (m.tiers || []).filter((x) => Number(x) > 0);
   return Number(m.ladder?.plan?.pct) || Number(m.defaultTier) || tiers[Math.floor((tiers.length - 1) / 2)] || 1;
 }
+// Mốc chốt tuần của bậc vốn = THỨ 7 gần nhất (≤ ngày đó) — bản chép ladderCloseDay (từ 20/12/2026, trước là thứ 2).
+function capCloseDay(d: string) {
+  const sat = shiftDateStr(capWeekStart(d), 5);
+  return d >= sat ? sat : shiftDateStr(sat, -7);
+}
 function capWeekStart(d: string) {
   const dow = (new Date(`${d}T00:00:00Z`).getUTCDay() + 6) % 7;
   return shiftDateStr(d, -dow);
@@ -498,15 +503,15 @@ function capLadder(plan: CapPlan, m: CapMarket, trades: Record<string, unknown>[
   const downCheck = (date: string) => {
     while (base > floor + 0.005 && equity < (base / up) * cut) { const to = Math.max(floor, Math.round((base / up) * 100) / 100); history.push({ date, kind: "down", from: base, to, equity }); base = to; }
   };
-  let week = capWeekStart(from);
+  let week = capCloseDay(from);
   for (const e of events) {
-    const wk = capWeekStart(e.date);
+    const wk = capCloseDay(e.date);
     if (wk > week) { upCheck(wk); week = wk; }
     equity += e.v;
     // Nạp làm vốn vượt mốc thì lên bậc ngay (không chờ chốt tuần) — như bản app.
     if (e.k === 0 && e.v > 0) upCheck(e.date); else downCheck(e.date);
   }
-  if (capWeekStart(today) > week) upCheck(capWeekStart(today));
+  if (capCloseDay(today) > week) upCheck(capCloseDay(today));
   const next = Math.round(base * up * 100) / 100;
   return { base, equity, next, rate, history, pendingUp: equity >= next - 0.005, floor };
 }
@@ -1179,9 +1184,9 @@ Deno.serve(async () => {
       }
     }
 
-    // Bậc vốn tự tăng: báo khi số dư chạm mốc bậc kế (lên bậc từ thứ 2 tuần sau), và khi bậc thật sự
+    // Bậc vốn tự tăng: báo khi số dư chạm mốc bậc kế (lên bậc thứ 7 tới), và khi bậc thật sự
     // đổi (lên do chốt tuần / nạp, hạ do thủng mốc dưới). Mỗi mốc / mỗi lần đổi bậc báo một lần; chỉ gửi
-    // 07:00–22:00 giờ VN — đổi bậc lúc 0h thứ 2 thì sáng ra mới báo.
+    // 07:00–22:00 giờ VN — đổi bậc lúc 0h thứ 7 thì sáng ra mới báo.
     if (settings.telegramBotToken && settings.telegramChatId && currentHHMM >= "07:00" && currentHHMM <= "22:00") {
       const { data: ladPlanRow } = await supabase.from("app_data").select("value").eq("user_id", row.user_id).eq("key", "capitalPlan").maybeSingle();
       const ladPlan = (ladPlanRow?.value || null) as CapPlan | null;
@@ -1219,7 +1224,7 @@ Deno.serve(async () => {
               text: buildMessage(
                 "🎯", "CHẠM MỐC BẬC VỐN", "🟢", name, undefined,
                 `Số dư ${capMoney(Math.round(lad.equity))} đã vượt mốc ${capMoney(Math.round(lad.next))} (+${pctVN(Number(m.ladder!.stepPct) || 20)} so với bậc ${capMoney(Math.round(lad.base))}).\n`
-                + `Từ thứ 2 tuần sau (${ddmm(shiftDateStr(weekNow, 7))}) 1 lệnh ${pctVN(pct)} = ${one(lad.next)} (đang ${one(lad.base)}) — giữ được số dư tới hết tuần là lên.\n`
+                + `Từ thứ 7 (${ddmm(shiftDateStr(capCloseDay(today), 7))}) 1 lệnh ${pctVN(pct)} = ${one(lad.next)} (đang ${one(lad.base)}) — giữ được số dư tới hết tuần là lên.\n`
                 + `Mốc tiếp theo: ${capMoney(Math.round(nextUp))}.`
                 + capVaultHint(m, lad.equity, lad.next, pct, today, true),
               ),

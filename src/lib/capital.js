@@ -555,8 +555,9 @@ export function marketDrawdown(plan, m, trades, resources) {
 // ——— Bậc vốn tự tăng ———
 // Vốn tính rủi ro = mốc gần nhất đã vượt, không phải số dư từng ngày: tiền rủi ro chỉ đổi khi
 // chạm mốc. Đi lại đường vốn từ ngày của bậc (mọi thứ tính bằng USD):
-//   • Lên bậc: chỉ xét lúc CHỐT TUẦN — vốn cuối tuần ≥ vốn tính rủi ro × (1 + bước) thì từ thứ 2
-//     tuần sau vốn tính rủi ro nhân thêm một bước (lãi đột biến thì lên nhiều bậc một lúc).
+//   • Lên bậc: chỉ xét lúc CHỐT TUẦN — vốn cuối tuần ≥ vốn tính rủi ro × (1 + bước) thì từ THỨ 7
+//     vốn tính rủi ro nhân thêm một bước (lãi đột biến thì lên nhiều bậc một lúc). Trước 20/12/2026 xét
+//     lúc 0h thứ 2 — người dùng đổi sang thứ 7 vì sáng thứ 2 đã vào lệnh, cần số mới từ cuối tuần.
 //   • Hạ bậc: xét NGAY sau mỗi lệnh — vốn thủng mốc của bậc dưới thêm `downPct`% thì về bậc dưới.
 //     Không hạ dưới vốn gốc: lỗ sâu hơn đã có mức cầm chừng / luật sụt vốn lo.
 //   • Nạp thêm: CHỈ cộng vào vốn thật. Vốn tính rủi ro vẫn nằm trên các mốc cố định vốn gốc × 1,2ⁿ —
@@ -564,6 +565,12 @@ export function marketDrawdown(plan, m, trades, resources) {
 //     chờ tuần là để lãi một lệnh ăn đậm không kéo rủi ro lên, còn tiền nạp là tiền chắc chắn.
 //     Rút ra làm thủng mốc thì hạ bậc ngay như lỗ.
 // Không lưu trạng thái: cùng dữ liệu lệnh thì luôn ra cùng một bậc, máy nào mở cũng như nhau.
+// Mốc chốt tuần của bậc vốn: THỨ 7 gần nhất (≤ ngày đó). Lãi tới hết thứ 6 được xét lên bậc từ thứ 7.
+export function ladderCloseDay(date) {
+  const sat = shiftDate(weekStart(date), 5);
+  return date >= sat ? sat : shiftDate(sat, -7);
+}
+
 export function ladderState(plan, m, trades, resources, today = todayStr()) {
   if (!ladderOn(m)) return null;
   const lad = m.ladder;
@@ -600,9 +607,9 @@ export function ladderState(plan, m, trades, resources, today = todayStr()) {
   // R chuẩn của từng lệnh = lãi/lỗ ÷ (vốn tính rủi ro của bậc LÚC ĐÓ × mức chuẩn). Lệnh đi 0,6% thắng
   // 3R (R của lệnh) chỉ là 1,5R chuẩn khi mức chuẩn 1,2% — đúng phần nó góp vào vốn và vào mốc bậc.
   const stdR = [];
-  let week = weekStart(lad.from);
+  let week = ladderCloseDay(lad.from);
   events.forEach((e) => {
-    const wk = weekStart(e.date);
+    const wk = ladderCloseDay(e.date);
     if (wk > week) { upCheck(wk); week = wk; }
     if (e.k === 0) {
       history.push({ date: e.date, kind: "deposit", from: base, to: base, equity: equity + e.v, amount: e.v, depositId: e.id });
@@ -615,7 +622,7 @@ export function ladderState(plan, m, trades, resources, today = todayStr()) {
       downCheck(e.date);
     }
   });
-  const thisWeek = weekStart(today);
+  const thisWeek = ladderCloseDay(today);
   if (thisWeek > week) upCheck(thisWeek);
   const next = Math.round(base * up * 100) / 100;
   const downAt = base > floor + 0.005 ? (base / up) * cut : null;
@@ -657,7 +664,7 @@ export function ladderState(plan, m, trades, resources, today = todayStr()) {
     rPerMonth: days >= 28 && stdR.length ? sumStd / (days / 30.44) : null,
     base, equity, floor, next, downAt, history, tradeCount: closed.length, rate,
     level: base > 0 && floor > 0 ? Math.max(0, Math.round(Math.log(base / floor) / Math.log(up))) : 0,
-    // Vốn đã đủ mốc nhưng tuần chưa chốt: sẽ lên bậc từ thứ 2 tuần sau.
+    // Vốn đã đủ mốc nhưng tuần chưa chốt: sẽ lên bậc thứ 7 tới.
     pendingUp: equity >= next - 0.005,
     toNext: equity > 0 ? next / equity - 1 : null,
   };

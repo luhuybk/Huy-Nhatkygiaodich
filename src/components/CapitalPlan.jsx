@@ -491,7 +491,7 @@ function LadderMilestone({ market, st, today, weekKeys, onSave }) {
         <div className={`cap-road-kpi ${st.pendingUp ? "is-good" : ""}`}>
           <span>Mốc kế {fmtUsd(st.next)} → 1 lệnh {fmtUsd((st.next * pct) / 100)}</span>
           <b>{st.pendingUp ? "đã chạm ✓" : `còn ${fmtUsd(gap)}`}</b>
-          <small>{st.pendingUp ? "lên bậc từ thứ 2 tuần sau" : `+${pctText(st.toNext || 0)} số dư · ≈ ${r1(gapR)}R chuẩn`}</small>
+          <small>{st.pendingUp ? "lên bậc thứ 7 tới" : `+${pctText(st.toNext || 0)} số dư · ≈ ${r1(gapR)}R chuẩn`}</small>
         </div>
         <div className="cap-road-kpi">
           <span>Tốc độ thực tế từ {ddmm(lad.from)}</span>
@@ -636,7 +636,7 @@ function LadderStepTrack({ market, st, today, monthlyR }) {
       <div className="cap-road-prog cap-step-r">
         <div><span>Cả chặng cần</span><b className="mono">{r1(needR)}R</b><small>+{lad.stepPct}% · 1R = {fmtUsd(unit)}</small></div>
         <div className={doneR >= 0 ? "is-good" : "is-bad"}><span>Đã đạt</span><b className="mono">{doneR >= 0 ? "+" : "−"}{r1(Math.abs(doneR))}R</b><small>{depR > 0.05 ? `giao dịch ${tradeR >= 0 ? "+" : "−"}${r1(Math.abs(tradeR))}R · nạp +${r1(depR)}R` : elapsedW >= 1 ? `≈ ${r1(tradeR / elapsedW)}R/tuần` : "từ đầu chặng"}</small></div>
-        <div><span>Còn lại</span><b className="mono">{st.pendingUp ? "đã đủ ✓" : `${r1(leftR)}R`}</b><small>{st.pendingUp ? "lên bậc từ thứ 2 tuần sau" : fmtUsd(Math.max(0, st.next - st.equity))}</small></div>
+        <div><span>Còn lại</span><b className="mono">{st.pendingUp ? "đã đủ ✓" : `${r1(leftR)}R`}</b><small>{st.pendingUp ? "lên bậc thứ 7 tới" : fmtUsd(Math.max(0, st.next - st.equity))}</small></div>
       </div>
       {marks.length ? (
         <div className="cap-step-marks">
@@ -759,7 +759,7 @@ function LadderRoadmap({ market, st, today, onSave }) {
         <div className="cap-road-kpi">
           <span>Bậc kế {fmtUsd(st.next)} → 1 lệnh {fmtUsd((st.next * pct) / 100)}</span>
           <b>{st.pendingUp ? "đã đủ" : `còn ${r1(c.toNextR)}R`}</b>
-          <small>{st.pendingUp ? "lên từ thứ 2 tuần sau" : monthlyR > 0 && c.toNextR !== null ? `≈ ${r1(c.toNextR / perWeek(monthlyR))} tuần với ${r1(perWeek(monthlyR))}R/tuần (chưa tính nạp)` : ""}</small>
+          <small>{st.pendingUp ? "lên bậc thứ 7 tới" : monthlyR > 0 && c.toNextR !== null ? `≈ ${r1(c.toNextR / perWeek(monthlyR))} tuần với ${r1(perWeek(monthlyR))}R/tuần (chưa tính nạp)` : ""}</small>
         </div>
       </div>
 
@@ -1039,7 +1039,7 @@ function LadderBox({ market, st, today, onOpenRoadmap, onOpenMoney }) {
         <p className="cap-vault-line is-out">🏦 Vừa lên bậc {ddmm(st.upAt)}: để trên sàn {fmtUsd(st.keep)}, rút về két <b>{fmtUsd(st.toVault)}</b> — rút xong ghi ở tab <button type="button" className="link-btn" onClick={onOpenMoney}>Nạp rút · Két</button></p>
       ) : null}
       {st.pendingUp ? (
-        <p className="cap-ladder-note is-up">▲ Lãi đã vượt mốc — từ thứ 2 tuần sau rủi ro {fmtPctVN(pct)} = {fmtUsd((st.next * pct) / 100)} (lãi từ lệnh chốt theo vốn cuối tuần; tiền nạp thì lên bậc ngay).</p>
+        <p className="cap-ladder-note is-up">▲ Lãi đã vượt mốc — từ thứ 7 tới rủi ro {fmtPctVN(pct)} = {fmtUsd((st.next * pct) / 100)} (lãi từ lệnh chốt theo vốn cuối tuần; tiền nạp thì lên bậc ngay).</p>
       ) : null}
       <p className="field-hint cap-ladder-note">
         {st.downAt !== null
