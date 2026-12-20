@@ -104,7 +104,9 @@ const DEFAULT_SYMBOL_RULES: [RegExp, string][] = [
   [/^XP[TD]/, "pgm"],
   [/^(US?OIL|WTI|XTI)/, "usoil"],
   [/^(UKOIL|BRENT|XBR)/, "ukoil"],
-  [/^(BTC|ETH|SOL|XRP|LTC|BCH|ADA|DOGE|DOT|LINK|BNB|AVAX|TRX|XLM|UNI|ATOM|TON|SHIB)/, "crypto"],
+  // tên coin + đồng định giá — cùng mẫu với src/lib/candles.js và isCryptoSymbol (_shared/alertRecheck.ts);
+  // chỉ xét tiền tố thì cổ phiếu SOLV, LTC, "UnitedHealth"… bị xếp nhầm phiên crypto 24×7
+  [/^(BTC|ETH|SOL|XRP|LTC|BCH|ADA|DOGE|DOT|LINK|BNB|AVAX|TRX|XLM|UNI|ATOM|TON|SHIB)[^A-Z0-9]*(USD|EUR|GBP|JPY|AUD|CAD|CHF|KRW|CNH|THB|ZAR|XAU|XAG|BTC|ETH|BUSD|PERP)/, "crypto"],
 ];
 const DEFAULT_AUTO_QUIET = { from: "00:30", to: "08:30" };
 const DEFAULT_AUTO_SLOTS = { enabled: false, hours: ["00:00", "08:30", "12:00", "16:00", "20:00"] };
@@ -506,12 +508,13 @@ function capLadder(plan: CapPlan, m: CapMarket, trades: Record<string, unknown>[
   let week = capCloseDay(from);
   for (const e of events) {
     const wk = capCloseDay(e.date);
-    if (wk > week) { upCheck(wk); week = wk; }
+    // Thứ 7 ĐẦU TIÊN sau lệnh làm vốn vượt mốc — như ladderState ở web (ngày lên bậc không trôi theo tuần).
+    if (wk > week) { upCheck(shiftDateStr(week, 7)); week = wk; }
     equity += e.v;
     // Nạp làm vốn vượt mốc thì lên bậc ngay (không chờ chốt tuần) — như bản app.
     if (e.k === 0 && e.v > 0) upCheck(e.date); else downCheck(e.date);
   }
-  if (capCloseDay(today) > week) upCheck(capCloseDay(today));
+  if (capCloseDay(today) > week) upCheck(shiftDateStr(week, 7));
   const next = Math.round(base * up * 100) / 100;
   return { base, equity, next, rate, history, pendingUp: equity >= next - 0.005, floor };
 }

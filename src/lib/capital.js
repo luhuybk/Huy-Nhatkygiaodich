@@ -610,7 +610,9 @@ export function ladderState(plan, m, trades, resources, today = todayStr()) {
   let week = ladderCloseDay(lad.from);
   events.forEach((e) => {
     const wk = ladderCloseDay(e.date);
-    if (wk > week) { upCheck(wk); week = wk; }
+    // Chốt ở thứ 7 ĐẦU TIÊN sau lệnh làm vốn vượt mốc (vốn không đổi giữa hai sự kiện) — ghi theo thứ 7 của sự kiện
+    // kế tiếp thì ngày lên bậc trôi dần mỗi tuần không có lệnh đóng: gợi ý chuyển két hiện lại, bot báo lại.
+    if (wk > week) { upCheck(shiftDate(week, 7)); week = wk; }
     if (e.k === 0) {
       history.push({ date: e.date, kind: "deposit", from: base, to: base, equity: equity + e.v, amount: e.v, depositId: e.id });
       equity += e.v;
@@ -623,7 +625,7 @@ export function ladderState(plan, m, trades, resources, today = todayStr()) {
     }
   });
   const thisWeek = ladderCloseDay(today);
-  if (thisWeek > week) upCheck(thisWeek);
+  if (thisWeek > week) upCheck(shiftDate(week, 7));
   const next = Math.round(base * up * 100) / 100;
   const downAt = base > floor + 0.005 ? (base / up) * cut : null;
   // Mọi số R của bậc / lộ trình đều là R CHUẨN (xem trên) — lộ trình giả định mỗi R = vốn bậc × mức

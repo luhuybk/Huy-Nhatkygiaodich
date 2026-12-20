@@ -4079,7 +4079,8 @@ export function computeAdvancedMetrics(closed) {
   const rrRatioMoney = avgLoss ? avgWin / Math.abs(avgLoss) : null;
   const rrRatioR = avgLossR ? avgWinR / Math.abs(avgLossR) : null;
   const expectancyMoney = sorted.length ? netProfit / sorted.length : null;
-  const expectancyR = sorted.length ? netProfitR / sorted.length : null;
+  // Tổng R chỉ cộng lệnh CÓ ghi rủi ro nên cũng chia cho số lệnh đó — chia cho mọi lệnh đóng thì kỳ vọng bị kéo về 0.
+  const expectancyR = withR.length ? netProfitR / withR.length : null;
 
   return {
     netProfit, netProfitR, profitFactor, grossWin, grossLoss, avgWin, avgLoss, avgWinR, avgLossR,
