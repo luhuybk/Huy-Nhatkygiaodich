@@ -54,7 +54,9 @@ export async function notifyFlush(supabase: any, userId: string, src: string, it
   if (!userId || !items.length) return;
   try {
     const key = `${NOTIFY_PREFIX}${src}`;
-    const { data } = await supabase.from("app_data").select("value").eq("user_id", userId).eq("key", key).maybeSingle();
+    const { data, error } = await supabase.from("app_data").select("value").eq("user_id", userId).eq("key", key).maybeSingle();
+    // Đọc lỗi mà vẫn ghi thì hộp thư 30 ngày chỉ còn tin của lượt này — thà mất tin lượt này trong hộp thư (Telegram vẫn có).
+    if (error) { console.error("notifyFlush: đọc lỗi, không ghi", key, error); return; }
     const old = Array.isArray(data?.value) ? (data.value as NotifyItem[]) : [];
     const cut = Date.now() - KEEP_DAYS * 86400000;
     const value = [...old, ...items].filter((x) => x && x.at >= cut).slice(-KEEP_MAX);

@@ -14,7 +14,7 @@ import {
 import "./styles.css";
 import { DEFAULT_RESOURCES, DEFAULT_UI_SETTINGS, DEFAULT_PRINCIPLES, THEME_PRESETS, ACCENT_PRESETS, SYMBOL_CATALOG_VERSION } from "./lib/constants.js";
 import { migrateNoGo,
-  safeGet, safeGetStamp, safeSet, normalizeResources, emptyTrade, emptyReminder, emptySlReminderSettings, accountOpenRisk,
+  safeGet, safeGetStamp, safeSet, failedLoads, normalizeResources, emptyTrade, emptyReminder, emptySlReminderSettings, accountOpenRisk,
   setCurrentUserId, uid, RESOURCE_TRADE_FIELDS, renameInList, renameChecklistKey, renameInArrayField, renameSetupInErrors,
   shouldSnapshot, makeSnapshot, pruneBackups, normalizeSymbolWatch, watchSymbolsNeedFix, readLocalUi, writeLocalUi, mergeSetupCheckLog, accountColor, emptyFlow, openAccounts, todayStr } from "./lib/helpers.js";
 import { ReminderBell } from "./components/ReminderBell.jsx";
@@ -26,7 +26,7 @@ import { normalizeJourneyLog } from "./lib/journeyLog.js";
 import { applyMt5Inbox, healMt5Accounts, MT5_INBOX_KEY, MT5_SEEN_KEY } from "./lib/mt5Inbox.js";
 import { applyEntryTypes, applyMt5Spreads, attachClicks, attachFills, attachSpreads, SPREAD_LOG_KEY } from "./lib/spreadLog.js";
 import { applyDnseInbox, DNSE_INBOX_KEY, DNSE_SEEN_KEY } from "./lib/dnseInbox.js";
-import { createTradeSync, mergeTrades } from "./lib/tradeSync.js";
+import { createTradeSync } from "./lib/tradeSync.js";
 import { ensureTradeCodes } from "./lib/tradeCode.js";
 import { defaultCapitalPlan, normalizeCapitalPlan, splitMultiAccountMarkets, syncLadderBases } from "./lib/capital.js";
 
@@ -233,6 +233,8 @@ function AppShell({ onSignOut, userEmail }) {
   // vẫn thấy thay đổi trên màn hình nên tưởng xong, đóng tab là mất. Giữ đến khi lưu được.
   const [pendingSaves, setPendingSaves] = useState([]);
   const [retrying, setRetrying] = useState(false);
+  // Key không tải được lúc mở app (lỗi mạng) — đang hiện bản trống/mặc định và bị khoá lưu (xem failedLoads ở helpers.js).
+  const [loadFails, setLoadFails] = useState([]);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [backups, setBackups] = useState([]);
   const [undo, setUndo] = useState(null);
@@ -347,6 +349,7 @@ function AppShell({ onSignOut, userEmail }) {
         setReminders(rm);
         setUiSettings(mergedUi);
       }
+      setLoadFails([...failedLoads]);
       setLoading(false);
 
       // Tự chụp một bản sao lưu nếu bản gần nhất đã quá 7 ngày.
@@ -422,7 +425,7 @@ function AppShell({ onSignOut, userEmail }) {
     const next = ensureTradeCodes(input, accountsRef.current);
     setTrades(next);
     const { ok, value } = await tradeSync.save(next);
-    if (value !== next) setTrades((cur) => (cur === next ? value : mergeTrades(next, cur, value)));
+    if (value !== next) setTrades((cur) => (cur === next ? value : tradeSync.merge(next, cur, value)));
     noteSave("trades", value, ok);
   }, [tradeSync]);
   // Lệnh mới khớp trên MT5 (EA trên VPS gửi về) thành lệnh trong nhật ký — xem lib/mt5Inbox.js.
@@ -438,8 +441,8 @@ function AppShell({ onSignOut, userEmail }) {
       // Tab để lâu / máy khác vừa lưu: kéo bản mới về trước, để màn hình không hiện danh sách cũ
       const fresh = await tradeSync.refresh();
       if (fresh) {
-        setTrades((cur) => mergeTrades(fresh.from, cur, fresh.to));
-        mt5StateRef.current.trades = mergeTrades(fresh.from, mt5StateRef.current.trades, fresh.to);
+        setTrades((cur) => tradeSync.merge(fresh.from, cur, fresh.to));
+        mt5StateRef.current.trades = tradeSync.merge(fresh.from, mt5StateRef.current.trades, fresh.to);
       }
       const toast = { added: [], linked: [], closed: [], partial: [] };
       // Danh sách tài khoản RỖNG trong khi lệnh cũ có ghi tài khoản = lúc mở app lần tải "resources" bị lỗi mạng (safeGet
@@ -775,12 +778,14 @@ function AppShell({ onSignOut, userEmail }) {
 
   const handleDelete = (id) => {
     const removed = trades.filter((t) => t.id === id);
+    tradeSync.forget([id]);
     persistTrades(trades.filter((t) => t.id !== id));
     if (removed.length) offerUndo(removed, `Đã xóa lệnh ${removed[0].symbol || ""}`.trim());
   };
   const handleBulkDelete = (ids) => {
     const idSet = new Set(ids);
     const removed = trades.filter((t) => idSet.has(t.id));
+    tradeSync.forget(ids);
     persistTrades(trades.filter((t) => !idSet.has(t.id)));
     if (removed.length) offerUndo(removed, `Đã xóa ${removed.length} lệnh`);
   };
@@ -880,7 +885,12 @@ function AppShell({ onSignOut, userEmail }) {
   };
 
   const handleImportAll = (data) => {
-    if (data.trades) persistTrades(data.trades);
+    if (data.trades) {
+      // Khôi phục = danh sách đúng như bản sao lưu: lệnh đang có mà bản sao lưu không có là bị bỏ, đừng để lần gộp kéo lại.
+      const keep = new Set(data.trades.map((t) => t && t.id));
+      tradeSync.forget(trades.filter((t) => !keep.has(t.id)).map((t) => t.id));
+      persistTrades(data.trades);
+    }
     if (data.resources) persistResources(normalizeResources(data.resources));
     if (data.ledger) persistLedger(data.ledger);
     if (data.notes) persistNotes(data.notes);
@@ -976,6 +986,7 @@ function AppShell({ onSignOut, userEmail }) {
 
   const handleResetAll = async () => {
     await handleBackupNow(); // chụp lại trước khi xóa để còn đường lùi
+    tradeSync.forget(trades.map((t) => t.id));
     persistTrades([]);
     persistResources(DEFAULT_RESOURCES);
     persistLedger([]);
@@ -1217,7 +1228,16 @@ function AppShell({ onSignOut, userEmail }) {
       {view !== "form" ? (
         <button type="button" className="fab-new" onClick={startNew} aria-label="Thêm giao dịch" title="Thêm giao dịch"><PlusCircle size={24} /></button>
       ) : null}
-      {pendingSaves.length ? (
+      {loadFails.length ? (
+        <div className="save-fail-bar" role="alert">
+          <AlertTriangle size={16} />
+          <span>
+            <b>Không tải được {loadFails.length} mục dữ liệu</b> (mạng lỗi lúc mở app). Phần đó đang hiện trống và
+            đã khoá lưu để không ghi đè dữ liệu thật trên máy chủ — kiểm tra mạng rồi tải lại trang.
+          </span>
+          <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>Tải lại</button>
+        </div>
+      ) : pendingSaves.length ? (
         <div className="save-fail-bar" role="alert">
           <AlertTriangle size={16} />
           <span>

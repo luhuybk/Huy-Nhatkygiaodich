@@ -195,7 +195,9 @@ type VnState = { at?: number; day?: string; rows?: VnRow[]; sent?: Record<string
 // Lượt tính: force = chạy ngay bất kể giờ (nút "Tính lại" trên web / thử); dry = không ghi, không nhắn.
 export async function vnSlRun(supabase: Sb, userId: string, nowMs: number, opts: { force?: boolean; dry?: boolean; send?: (text: string) => Promise<unknown> } = {}) {
   const day = vnDay(nowMs);
-  const { data: st0 } = await supabase.from("app_data").select("value").eq("user_id", userId).eq("key", VN_SL_KEY).maybeSingle();
+  const { data: st0, error: stErr } = await supabase.from("app_data").select("value").eq("user_id", userId).eq("key", VN_SL_KEY).maybeSingle();
+  // Đọc lỗi ≠ chưa có dữ liệu: ghi tiếp thì bảng SL rỗng + đánh dấu "đã chạy hôm nay" → tối đó không nhắc. Bỏ lượt, 5 phút sau chạy lại.
+  if (stErr) return { skipped: "đọc lỗi" };
   const state: VnState = (st0?.value as VnState) || {};
   if (!opts.force) {
     const dow = vnDow(nowMs), m = vnMin(nowMs);
@@ -204,11 +206,12 @@ export async function vnSlRun(supabase: Sb, userId: string, nowMs: number, opts:
     if (dow === 0 || dow === 6 || m < 21 * 60 + 20 || m >= 23 * 60 + 30) return { skipped: "ngoài giờ" };
     if (state.day === day) return { skipped: "đã chạy hôm nay" };
   }
-  const [{ data: tr }, { data: rs }, { data: ps }] = await Promise.all([
+  const [{ data: tr, error: trErr }, { data: rs, error: rsErr }, { data: ps, error: psErr }] = await Promise.all([
     supabase.from("app_data").select("value").eq("user_id", userId).eq("key", "trades").maybeSingle(),
     supabase.from("app_data").select("value").eq("user_id", userId).eq("key", "resources").maybeSingle(),
     supabase.from("app_data").select("value").eq("user_id", userId).eq("key", VN_POS_KEY).maybeSingle(),
   ]);
+  if (trErr || rsErr || psErr) return { skipped: "đọc lỗi" };
   const pos = (ps?.value || {}) as Record<string, VnPos>;
   const open = vnOpenTrades((tr?.value || []) as Record<string, unknown>[], (rs?.value?.accounts || []) as { name?: string; currency?: string }[]);
   const bySym = new Map<string, VnBar[]>();

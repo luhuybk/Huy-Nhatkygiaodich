@@ -1843,20 +1843,33 @@ export let currentUserId = null;
 
 export function setCurrentUserId(id) { currentUserId = id; }
 
+// Key mà lần ĐỌC gần nhất bị LỖI (mạng / máy chủ) — khác hẳn "máy chủ chưa có dòng nào". Đọc lỗi thì app chỉ đang cầm
+// giá trị mặc định (rỗng); ghi tiếp là đè bản rỗng lên dữ liệu thật (13/12 mất danh sách tài khoản kiểu này). Vì vậy
+// safeSet TỪ CHỐI ghi key đang nằm ở đây, cho tới khi đọc lại key đó thành công (các key đọc định kỳ tự hết; key chỉ đọc
+// lúc mở app thì phải tải lại trang — App hiện dải báo).
+export const failedLoads = new Set();
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
 export async function safeGet(key, fallback) {
   if (!currentUserId) return fallback;
-  try {
-    const { data, error } = await supabase
-      .from("app_data")
-      .select("value")
-      .eq("user_id", currentUserId)
-      .eq("key", key)
-      .maybeSingle();
-    if (error || !data) return fallback;
-    return data.value;
-  } catch (e) {
-    return fallback;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const { data, error } = await supabase
+        .from("app_data")
+        .select("value")
+        .eq("user_id", currentUserId)
+        .eq("key", key)
+        .maybeSingle();
+      if (!error) {
+        failedLoads.delete(key);
+        return data ? data.value : fallback;
+      }
+    } catch (e) { /* thử lại */ }
+    if (attempt < 2) await pause(400 * (attempt + 1));
   }
+  failedLoads.add(key);
+  console.error("storage get failed", key);
+  return fallback;
 }
 
 // Chỉ đọc dấu thời gian lần ghi gần nhất (nhẹ, không tải giá trị) — để biết nơi khác vừa lưu chưa
@@ -1894,6 +1907,7 @@ export async function safeGetStamp(key) {
 
 export async function safeSet(key, value, stamp) {
   if (!currentUserId) return false;
+  if (failedLoads.has(key)) { console.error("storage set blocked — key chưa tải được", key); return false; }
   try {
     const { error } = await supabase
       .from("app_data")

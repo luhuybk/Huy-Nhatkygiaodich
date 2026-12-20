@@ -869,7 +869,9 @@ Deno.serve(async () => {
     const dueSchedules = schedules.filter((s) => s.auto || isDueNow(s));
     const dueSetupChecks = setupCheckSchedules.filter(isDueNow);
 
-    const [{ data: resourcesRow }, { data: tradesRow }, { data: logRow }, { data: remindersRow }, { data: watchesRow }, { data: mutedRow }, { data: checkLogRow }, { data: doneRow }] = await Promise.all([
+    // Đọc lỗi (mạng / Supabase chập chờn) KHÔNG phải là "chưa có dữ liệu": coi là rỗng thì bên dưới dọn danh sách tắt nhắc,
+    // ghi đè sổ đã nhắc bằng bản gần trống rồi gửi lặp. Thử lại một lần; vẫn lỗi thì bỏ lượt của người này, 5 phút sau chạy lại.
+    const readUserRows = () => Promise.all([
       supabase.from("app_data").select("value").eq("user_id", row.user_id).eq("key", "resources").maybeSingle(),
       supabase.from("app_data").select("value").eq("user_id", row.user_id).eq("key", "trades").maybeSingle(),
       supabase.from("app_data").select("value").eq("user_id", row.user_id).eq("key", "slReminderLog").maybeSingle(),
@@ -879,6 +881,11 @@ Deno.serve(async () => {
       supabase.from("app_data").select("value").eq("user_id", row.user_id).eq("key", "setupCheckLog").maybeSingle(),
       supabase.from("app_data").select("value").eq("user_id", row.user_id).eq("key", "timelineDone").maybeSingle(),
     ]);
+    let userRows = await readUserRows();
+    if (userRows.some((r) => r.error)) { await new Promise((r) => setTimeout(r, 1500)); userRows = await readUserRows(); }
+    const readErr = userRows.find((r) => r.error);
+    if (readErr) { console.error("sl-reminder: đọc dữ liệu lỗi — bỏ lượt", row.user_id, readErr.error); continue; }
+    const [{ data: resourcesRow }, { data: tradesRow }, { data: logRow }, { data: remindersRow }, { data: watchesRow }, { data: mutedRow }, { data: checkLogRow }, { data: doneRow }] = userRows;
 
     const accounts = (resourcesRow?.value?.accounts || []) as { id: string; name: string }[];
     const trades = (tradesRow?.value || []) as {

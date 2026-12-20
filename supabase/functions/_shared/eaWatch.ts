@@ -189,7 +189,9 @@ async function watchStep(supabase: Supa, userId: string, token: string, raw: SlR
   // Lệnh đóng mà chưa có mốc "gone" (đóng trước bản này, hoặc ghi mốc lỗi): tra hộp chờ — mỗi nến lỡ của mỗi lệnh một lần
   const checked = state.checked!;
   if (missAll.some((m) => (checked[m.p.key] || 0) < m.at)) {
-    const { data } = await supabase.from("app_data").select("value").eq("user_id", userId).eq("key", "mt5Inbox").maybeSingle();
+    const { data, error: inboxErr } = await supabase.from("app_data").select("value").eq("user_id", userId).eq("key", "mt5Inbox").maybeSingle();
+    // Không đọc được hộp chờ thì chưa biết lệnh nào đã đóng — đừng đánh dấu "đã tra" rồi báo oan "EA chưa báo SL"; lượt sau tra lại.
+    if (inboxErr) return { skipped: "đọc hộp chờ lỗi" };
     const inbox = (Array.isArray(data?.value) ? data!.value : []) as { event?: string; login?: string; ticket?: string }[];
     const closes = new Set(inbox.filter((x) => x?.event === "close").map((x) => `${x.login}:${x.ticket}`));
     for (const m of missAll) {
@@ -253,7 +255,9 @@ async function watchStep(supabase: Supa, userId: string, token: string, raw: SlR
 // Gọi mỗi lượt tick. raw = các ô slMove còn hạn (flushSlBoards trả về).
 export async function eaTick(supabase: Supa, userId: string, token: string, settings: { eaWatch?: EaWatchCfg } | null | undefined,
   raw: SlRawRow[], nowMs = Date.now()) {
-  const { data } = await supabase.from("app_data").select("value").eq("user_id", userId).eq("key", EA_WATCH_KEY).maybeSingle();
+  const { data, error: stateErr } = await supabase.from("app_data").select("value").eq("user_id", userId).eq("key", EA_WATCH_KEY).maybeSingle();
+  // Đọc lỗi mà chạy tiếp thì sổ canh EA (cảnh báo đã gửi, lệnh đã đóng) bị ghi lại từ trống → báo lặp. Bỏ lượt.
+  if (stateErr) return { hist: 0, watch: "đọc lỗi" };
   const state: EaWatchState = data?.value && typeof data.value === "object" && !Array.isArray(data.value) ? data.value : {};
   const before = JSON.stringify(state);
   state.alarms = state.alarms || {};

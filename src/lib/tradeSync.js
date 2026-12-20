@@ -36,10 +36,13 @@ function mergeTrade(base, ours, theirs) {
 
 // base = bản mà `ours` được sửa ra từ đó; theirs = bản đang nằm trên máy chủ.
 // Lệnh nơi khác thêm → giữ; lệnh mình xoá → bỏ; lệnh nơi khác xoá mà mình không sửa → bỏ.
-export function mergeTrades(base, ours, theirs) {
+// gone = id các lệnh người dùng vừa BẤM XOÁ ở máy này. Lệnh do máy khác thêm (không có trong base) mà mình xoá thì
+// nhìn y hệt "nơi khác mới thêm" → không có danh sách này là nó sống lại sau mỗi lần lưu.
+export function mergeTrades(base, ours, theirs, gone) {
   if (!Array.isArray(theirs) || theirs === base || theirs === ours) return ours;
   if (!Array.isArray(base)) return ours;
-  if (ours === base) return theirs;
+  const dead = gone && gone.size ? gone : null;
+  if (ours === base) return dead ? theirs.filter((t) => !(t && dead.has(t.id))) : theirs;
   const B = byId(base);
   const T = byId(theirs);
   const O = byId(ours);
@@ -53,7 +56,7 @@ export function mergeTrades(base, ours, theirs) {
     out.push(mergeTrade(b, o, t));
   }
   for (const t of theirs) {
-    if (t && t.id && !O.has(t.id) && !B.has(t.id)) out.push(t);
+    if (t && t.id && !O.has(t.id) && !B.has(t.id) && !(dead && dead.has(t.id))) out.push(t);
   }
   return out;
 }
@@ -62,31 +65,47 @@ export function mergeTrades(base, ours, theirs) {
 //   base      = bản mình biết đang nằm trên máy chủ
 //   inputBase = bản mà danh sách đang hiện trên màn hình được sửa ra từ đó
 //   stamp     = updated_at của `base` trên máy chủ (null = chưa biết → lần lưu đầu sẽ kiểm)
+//   gone      = id lệnh vừa bấm xoá ở máy này mà chưa chắc máy chủ đã hết (xem mergeTrades)
+const FAIL = { fail: true };
 export function createTradeSync(io) {
-  const s = { base: null, inputBase: null, stamp: null, chain: Promise.resolve() };
+  const s = { base: null, inputBase: null, stamp: null, chain: Promise.resolve(), gone: new Set() };
   const queue = (fn) => {
     const p = s.chain.then(fn, fn);
     s.chain = p.catch(() => {});
     return p;
   };
+  // null = máy chủ không đổi (hoặc chưa có dòng nào) · FAIL = KHÔNG ĐỌC ĐƯỢC máy chủ. Đọc lỗi mà coi như "không ai đổi"
+  // rồi ghi là đè mất thay đổi của máy khác — phải báo lỗi để lần lưu này vào hàng chờ thử lại.
   const changedOnServer = async () => {
     const cur = await io.getStamp();
-    if (!cur || !cur.ok || !cur.stamp) return null;
+    if (!cur || !cur.ok) return FAIL;
+    if (!cur.stamp) return null;
     if (s.stamp && stampKey(cur.stamp) === stampKey(s.stamp)) return null;
     const theirs = await io.get();
-    return Array.isArray(theirs) ? { theirs, stamp: cur.stamp } : null;
+    return Array.isArray(theirs) ? { theirs, stamp: cur.stamp } : FAIL;
   };
   return {
-    loaded(list) { s.base = list; s.inputBase = list; s.stamp = null; },
+    loaded(list) { s.base = list; s.inputBase = list; s.stamp = null; s.gone.clear(); },
+    // Người dùng bấm xoá các lệnh này (gọi TRƯỚC save). Lưu xong, máy chủ hết lệnh đó thì tự quên.
+    forget(ids) { (ids || []).forEach((id) => { if (id) s.gone.add(id); }); },
+    // Gộp để HIỂN THỊ (App dùng sau refresh / sau save) — cùng luật với lúc lưu, kể cả danh sách vừa xoá.
+    merge(base, ours, theirs) { return mergeTrades(base, ours, theirs, s.gone); },
     // Trả { ok, value } — value khác `next` khi đã gộp thay đổi của nơi khác
     save(next) {
       return queue(async () => {
-        let value = s.inputBase ? mergeTrades(s.inputBase, next, s.base) : next;
+        // Lệnh đã xoá mà lần lưu này có lại (Hoàn tác, khôi phục bản sao lưu) thì không còn là "đã xoá".
+        if (s.gone.size) (next || []).forEach((t) => { if (t && s.gone.has(t.id)) s.gone.delete(t.id); });
+        const gone = new Set(s.gone);
+        let value = s.inputBase ? mergeTrades(s.inputBase, next, s.base, gone) : next;
         const server = s.base ? await changedOnServer() : null;
-        if (server) value = mergeTrades(s.base, value, server.theirs);
+        if (server === FAIL) return { ok: false, value };
+        if (server) value = mergeTrades(s.base, value, server.theirs, gone);
         const stamp = newStamp();
         const ok = await io.set(value, stamp);
-        if (ok) { s.base = value; s.stamp = stamp; s.inputBase = next; }
+        if (ok) {
+          s.base = value; s.stamp = stamp; s.inputBase = next;
+          gone.forEach((id) => s.gone.delete(id)); // máy chủ vừa nhận bản không còn các lệnh này
+        }
         return { ok, value };
       });
     },
@@ -95,7 +114,7 @@ export function createTradeSync(io) {
       return queue(async () => {
         if (!s.base) return null;
         const server = await changedOnServer();
-        if (!server) return null;
+        if (!server || server === FAIL) return null;
         const from = s.base;
         s.inputBase = from;
         s.base = server.theirs;
