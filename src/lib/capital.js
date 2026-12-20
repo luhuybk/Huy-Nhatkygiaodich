@@ -94,8 +94,8 @@ export function defaultCapitalPlan() {
     ddWarnPct: DD_WARN_DEFAULT,
     ddCutPct: DD_CUT_DEFAULT,
     markets: [
-      { ...emptyCapitalMarket(), id: "us-stock", name: "US Stock", allocated: 20000, deposited: 4800, holdTier: 0.3 },
-      { ...emptyCapitalMarket(), id: "vn-stock", name: "VN Stock", currency: "VND", rate: 25000, allocated: 20000, deposited: 500000000, holdTier: 0.3 },
+      { ...emptyCapitalMarket(), id: "us-stock", name: "US Stock", allocated: 20000, deposited: 4800, holdTier: 0.6 },
+      { ...emptyCapitalMarket(), id: "vn-stock", name: "VN Stock", currency: "VND", rate: 25000, allocated: 20000, deposited: 500000000, holdTier: 0.6 },
       // FX là 3 tài khoản riêng biệt, mỗi tài khoản một mảng — tuần này tài khoản này tệ, tài
       // khoản kia tốt thì đi vốn khác nhau.
       ...[1, 2, 3].map((i) => ({ ...emptyCapitalMarket(), id: `fx-${i}`, name: `FX ${i}`, allocated: 12500, deposited: 1000, tiers: [0.6, 1.2, 1.4, 1.8], holdTier: 0.3 })),

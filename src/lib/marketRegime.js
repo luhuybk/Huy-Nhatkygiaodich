@@ -238,16 +238,19 @@ export function bandLevel(band) {
 
 // Bảng gộp (chốt lại 06/12/2026 — đi MỘT con số, không đi khoảng). Mỗi hàng = bậc khung Ghost,
 // mỗi mảng = [0 xác nhận, 1 xác nhận, 2 xác nhận]. 0 = đứng ngoài.
-//            US 2 · US 1 · US 0       | VN 2 · VN 1       · VN 0
-// 1.2–1.8%:  1.8  · 1.2  · 0.3        | 1.8  · 0.3        · đứng ngoài
-// 0.6–1.2%:  1.2  · 0.6  · 0.3        | 1.2  · 0.3        · đứng ngoài
-// 0.6%:      0.6  · 0.3  · đứng ngoài | 0.6  · 0.3        · đứng ngoài
-// 0.3%:      0.3  · 0.3  · đứng ngoài | 0.3  · đứng ngoài · đứng ngoài
+// 20/12/2026: BỎ MỐC 0,3% cho cổ phiếu (người dùng chốt) — mọi ô 0,3 thành đứng ngoài, không làm tròn lên 0,6.
+// Bậc cổ phiếu còn lại: 0 · 0,6 · 1,2 · 1,8.
+//            US 2 · US 1       · US 0       | VN 2 · VN 1       · VN 0
+// 1.2–1.8%:  1.8  · 1.2        · đứng ngoài | 1.8  · đứng ngoài · đứng ngoài
+// 0.6–1.2%:  1.2  · 0.6        · đứng ngoài | 1.2  · đứng ngoài · đứng ngoài
+// 0.6%:      0.6  · đứng ngoài · đứng ngoài | 0.6  · đứng ngoài · đứng ngoài
+// 0.3%:      đứng ngoài hẳn (Ghost đã xấu tới mức này thì không vào)
 // Kiểm SPX 2007–2026 (phá range ≈ vừa lập đỉnh 20 phiên): hàng đầu 2/2 +0,88%/tháng, 1/2 +0,82% (gần như nhau
-// → 1/2 vẫn đi 1.2), 0/2 −0,48% (ô tệ nhất → 0.3). VN 2018–2026: hàng đầu 1/2 −0,32%, hàng hai 1/2 −0,51% → VN chặt.
+// → 1/2 vẫn đi 1.2), 0/2 −0,48% (ô tệ nhất → trước đi 0.3, nay đứng ngoài). VN 2018–2026: hàng đầu 1/2 −0,32%,
+// hàng hai 1/2 −0,51% → VN chỉ vào khi 2/2.
 const MACRO_PCT = {
-  us: { 4: [0.3, 1.2, 1.8], 3: [0.3, 0.6, 1.2], 2: [0, 0.3, 0.6], 1: [0, 0.3, 0.3], 0: [0, 0, 0] },
-  vn: { 4: [0, 0.3, 1.8], 3: [0, 0.3, 1.2], 2: [0, 0.3, 0.6], 1: [0, 0, 0.3], 0: [0, 0, 0] },
+  us: { 4: [0, 1.2, 1.8], 3: [0, 0.6, 1.2], 2: [0, 0, 0.6], 1: [0, 0, 0], 0: [0, 0, 0] },
+  vn: { 4: [0, 0, 1.8], 3: [0, 0, 1.2], 2: [0, 0, 0.6], 1: [0, 0, 0], 0: [0, 0, 0] },
 };
 export function macroPct(level, kind, n) {
   const row = MACRO_PCT[kind] && MACRO_PCT[kind][level];
