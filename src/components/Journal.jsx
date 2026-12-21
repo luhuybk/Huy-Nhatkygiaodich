@@ -647,6 +647,8 @@ function useFitToViewport(ref, on) {
 
 // sticky: chỉ bật cho bảng nhật ký chính. Mấy bảng con vài dòng nằm trong thẻ biểu đồ thì
 // thêm một thanh cuộn nữa là thừa.
+// `onDelete`, `onEdit` / `onEditForm` đều tuỳ chọn: bảng con chỉ để xem thì đừng truyền — nút thùng rác /
+// bút chì tự ẩn và dòng không bấm được. Truyền hàm rỗng là nút vẫn hiện, bấm xác nhận xong không xoá gì.
 export function JournalTable({ trades, resources, onEdit, onEditForm, onDelete, selected, onToggleOne, onToggleAll, sort, onSortChange, columns, sticky }) {
   const res = resources || { checklistItems: [] };
   const wrapRef = useRef(null);
@@ -655,8 +657,10 @@ export function JournalTable({ trades, resources, onEdit, onEditForm, onDelete, 
   // mở ngay thì cú bấm thứ hai rơi vào nền mờ của hộp chi tiết và đóng nó lại.
   const clickTimer = useRef(null);
   useEffect(() => () => clearTimeout(clickTimer.current), []);
+  const canOpen = !!(onEdit || onEditForm);
   const rowClick = (t, e) => {
     clearTimeout(clickTimer.current);
+    if (!onEdit) { if (onEditForm && e.detail >= 2) onEditForm(t); return; }
     if (!onEditForm) { onEdit(t); return; }
     if (e.detail >= 2) {
       if (window.getSelection) window.getSelection().removeAllRanges();
@@ -815,8 +819,9 @@ export function JournalTable({ trades, resources, onEdit, onEditForm, onDelete, 
               hasLesson: td(C.hasLesson, t.hasLesson ? <StickyNote size={16} className="lesson-icon" /> : EMPTY, { title: t.lessonNote || "" }),
             };
             return (
-              <tr key={t.id} onClick={(e) => rowClick(t, e)} className={t.hasLesson ? "row-has-lesson" : ""}
-                title={onEditForm ? "Bấm để xem chi tiết · bấm đúp để sửa" : undefined}>
+              <tr key={t.id} onClick={canOpen ? (e) => rowClick(t, e) : undefined} className={t.hasLesson ? "row-has-lesson" : ""}
+                style={canOpen ? undefined : { cursor: "default" }}
+                title={onEditForm && onEdit ? "Bấm để xem chi tiết · bấm đúp để sửa" : undefined}>
                 {selectable ? (
                   <td onClick={(e) => e.stopPropagation()}>
                     <input type="checkbox" checked={selected.has(t.id)} onChange={() => onToggleOne(t.id)} aria-label="Chọn lệnh" />
@@ -825,8 +830,8 @@ export function JournalTable({ trades, resources, onEdit, onEditForm, onDelete, 
                 {shown.map((col) => cells[col.id])}
                 <td onClick={(e) => e.stopPropagation()}>
                   <div style={{ display: "flex", gap: 2 }}>
-                    <button type="button" className="row-btn" onClick={() => (onEditForm || onEdit)(t)} title={onEditForm ? "Sửa lệnh" : "Xem lệnh"}><Pencil size={13} /></button>
-                    <ConfirmButton onConfirm={() => onDelete(t.id)} />
+                    {canOpen ? <button type="button" className="row-btn" onClick={() => (onEditForm || onEdit)(t)} title={onEditForm ? "Sửa lệnh" : "Xem lệnh"}><Pencil size={13} /></button> : null}
+                    {onDelete ? <ConfirmButton onConfirm={() => onDelete(t.id)} /> : null}
                   </div>
                 </td>
               </tr>
@@ -906,7 +911,7 @@ export function TradingCalendar({ trades, resources, onEdit, onEditForm, columns
       {selected ? (
         <div style={{ marginTop: 16 }}>
           <h3 className="block-title">Giao dịch ngày {selected}</h3>
-          <JournalTable trades={selectedTrades} resources={resources} onEdit={onEdit} onEditForm={onEditForm} onDelete={() => {}} columns={columns} />
+          <JournalTable trades={selectedTrades} resources={resources} onEdit={onEdit} onEditForm={onEditForm} columns={columns} />
         </div>
       ) : null}
     </div>

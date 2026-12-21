@@ -19,7 +19,7 @@ import { migrateNoGo,
   shouldSnapshot, makeSnapshot, pruneBackups, normalizeSymbolWatch, watchSymbolsNeedFix, readLocalUi, writeLocalUi, mergeSetupCheckLog, accountColor, emptyFlow, openAccounts, todayStr } from "./lib/helpers.js";
 import { ReminderBell } from "./components/ReminderBell.jsx";
 import { useNotifyUnread } from "./lib/notifyFeed.js";
-import { LinkIndexProvider, SloganBar, useStickyTab } from "./components/ui.jsx";
+import { LinkIndexProvider, SloganBar, useStickyTab, formModalDirty } from "./components/ui.jsx";
 import { buildLinkIndex } from "./lib/linkIndex.js";
 import { countInlineImages, replaceInlineImages, uploadInlineImage } from "./lib/storage.js";
 import { normalizeJourneyLog } from "./lib/journeyLog.js";
@@ -907,7 +907,7 @@ function AppShell({ onSignOut, userEmail }) {
   const startEdit = (t) => { setViewingTrade(t); };
 
   // Nút Back / Forward của chuột, trình duyệt, vuốt trên điện thoại.
-  const formDirtyRef = useBackNav({ view, setView, viewingTrade, setViewingTrade, editing, trades, onNavigate: () => setMobileNavOpen(false) });
+  const formDirtyRef = useBackNav({ view, setView, viewingTrade, setViewingTrade, editing, trades, onNavigate: () => setMobileNavOpen(false), isModalDirty: formModalDirty });
 
   // Phím tắt thêm giao dịch: ⌘E (tay trái, cạnh ⌘) hoặc ⌘K ở mọi nơi, hoặc phím N khi không gõ trong ô nào.
   // Không dùng ⌘N / ⌘T / ⌘W / ⌘Q: trình duyệt giữ để mở / đóng cửa sổ, tab — trang web không chặn được.

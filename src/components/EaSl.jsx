@@ -322,6 +322,26 @@ function EaAccount({ g, alarm, muted, onMute, onHide, watchOn, now, graceMin }) 
   );
 }
 
+// Ô "Báo sau giờ đóng nến": nháp cục bộ, chỉ kẹp 3–120 và lưu khi rời ô / Enter. Kẹp + lưu theo từng
+// phím thì không gõ nổi 10–29 (gõ "1" bị kẹp ngay thành 3, gõ tiếp "5" ra 35) và mỗi phím ghi cả
+// khối cài đặt lên máy chủ. Xoá trắng / gõ không ra số thì giữ số cũ.
+function GraceInput({ value, onCommit }) {
+  const [text, setText] = useState(null);
+  const commit = () => {
+    if (text === null) return;
+    const n = Math.round(Number(text));
+    setText(null);
+    if (text.trim() === "" || !Number.isFinite(n)) return;
+    const v = Math.min(120, Math.max(3, n));
+    if (v !== value) onCommit(v);
+  };
+  return (
+    <input type="number" className="input input-inline" min={3} max={120} step={1} value={text ?? value}
+      onChange={(e) => setText(e.target.value)} onBlur={commit}
+      onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
+  );
+}
+
 export function EaSlBody({ settings, onChange, resources, trades, data, vn }) {
   const cfg = watchCfg(settings.eaWatch);
   // cfg.mute đã gộp cả tài khoản ẩn (cho máy chủ) — lưu lại thì dùng danh sách "không canh" gốc
@@ -368,8 +388,7 @@ export function EaSlBody({ settings, onChange, resources, trades, data, vn }) {
             <code>⏳ chờ EA báo</code>) là EA và hệ thống lệch nhau. Rê chuột vào giờ để xem lệnh tính theo phiên nào.
           </p>
           <Field label="Báo sau giờ đóng nến (phút)">
-            <input type="number" className="input input-inline" min={3} max={120} step={1} value={cfg.graceMin}
-              onChange={(e) => setCfg({ graceMin: Number(e.target.value) })} />
+            <GraceInput value={cfg.graceMin} onCommit={(n) => setCfg({ graceMin: n })} />
           </Field>
         </div>
       ) : null}
@@ -463,6 +482,8 @@ function EaStats({ trades, resources }) {
             {a.avgBars !== null ? <> · trung bình <b>{num1(a.avgBars)}</b> nến tới BE</> : null}
             {" "}· dời SL trung bình {num1(a.avgMoves)} lần · về BE rồi bị quét ở BE: <b>{a.stoppedAtBe}</b>
           </p>
+          {/* Bọc khung cuộn ngang: bảng 6 cột bên dưới rộng hơn màn hình điện thoại, không bọc thì cả trang bị đẩy ngang. */}
+          <div className="easl-table-wrap">
           <table className="easl-table">
             <thead><tr><th>Kết thúc</th><th className="num">Lệnh</th><th className="num">R trung bình</th></tr></thead>
             <tbody>
@@ -475,7 +496,9 @@ function EaStats({ trades, resources }) {
               ))}
             </tbody>
           </table>
+          </div>
           {st.byAccount.length > 1 ? (
+            <div className="easl-table-wrap">
             <table className="easl-table">
               <thead><tr><th>Tài khoản</th><th className="num">Lệnh</th><th className="num">Tới BE</th><th className="num">Nến tới BE</th><th className="num">Bị quét ở BE</th><th className="num">R TB</th></tr></thead>
               <tbody>
@@ -488,6 +511,7 @@ function EaStats({ trades, resources }) {
                 ))}
               </tbody>
             </table>
+            </div>
           ) : null}
           <p className="field-hint" style={{ marginTop: 8 }}>
             Nến tới BE chỉ tính lệnh có lịch sử từ nến đầu ({a.barsN} lệnh). Về BE rồi bị quét ở BE nhiều → khoá BE sớm (thử thêm nến trước BE);

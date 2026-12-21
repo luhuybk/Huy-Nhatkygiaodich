@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Hourglass, Trash2, PlusCircle, RefreshCw, Eraser } from "lucide-react";
 import { supabase } from "../supabaseClient.js";
 import { safeGet, safeSet } from "../lib/helpers.js";
@@ -78,6 +78,11 @@ export function alertSummary(list) {
   return parts.join(" · ") || "Không có cảnh báo nào đang chờ";
 }
 
+// Hàng chờ chung cho mọi lần sửa danh sách từ trang này. Hai lần bấm liên tiếp (H4 rồi H8 của một
+// mã) mà chạy song song thì cả hai cùng đọc một bản cũ, lần ghi sau đè mất lần trước — phải nối
+// đuôi: lần sau chờ lần trước ghi xong rồi mới đọc.
+let mutateQueue = Promise.resolve();
+
 // Đọc danh sách + tự làm mới mỗi phút và khi quay lại tab. `mutate(fn)` = đọc mới → sửa → ghi.
 export function useAlertRepeats(enabled) {
   const [list, setList] = useState(null);
@@ -94,14 +99,20 @@ export function useAlertRepeats(enabled) {
     document.addEventListener("visibilitychange", onVis);
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", onVis); };
   }, [enabled, load]);
-  const mutate = useCallback(async (fn) => {
-    setError("");
-    const fresh = await safeGet(KEY, null);
-    const base = Array.isArray(fresh) ? fresh : [];
-    const next = fn(base);
-    if (!(await safeSet(KEY, next))) { setError("Lưu thất bại — thử lại sau."); await load(); return false; }
-    setList(next);
-    return true;
+  const mutate = useCallback((fn) => {
+    const run = async () => {
+      setError("");
+      const fresh = await safeGet(KEY, null);
+      const base = Array.isArray(fresh) ? fresh : [];
+      const next = fn(base);
+      if (!(await safeSet(KEY, next))) { setError("Lưu thất bại — thử lại sau."); await load(); return false; }
+      setList(next);
+      return true;
+    };
+    // Lần trước có lỗi cũng không được làm kẹt hàng chờ.
+    const p = mutateQueue.then(run, run);
+    mutateQueue = p.catch(() => {});
+    return p;
   }, [load]);
   return { list, load, mutate, error };
 }
@@ -132,6 +143,22 @@ export function alertModules(b) {
   return [...map.values()].sort((a, c) => rank(a.key) - rank(c.key));
 }
 const moduleLabel = (k) => (k === "reentry" ? "✋ Dời SL tay (re-entry)" : k === "other" ? "Cảnh báo TradingView" : `Khung ${k}`);
+
+// Nút xoá phải bấm hai lần (không có Hoàn tác): lần đầu đổi chữ + tô đỏ, 3 giây không bấm tiếp thì thôi.
+function ConfirmDelete({ className, title, label, iconSize = 12, onConfirm }) {
+  const [ask, setAsk] = useState(false);
+  useEffect(() => {
+    if (!ask) return undefined;
+    const t = setTimeout(() => setAsk(false), 3000);
+    return () => clearTimeout(t);
+  }, [ask]);
+  return (
+    <button type="button" className={`${className}${ask ? " alert-del-ask" : ""}`} title={ask ? "Bấm lần nữa để xoá" : title}
+      onClick={() => { if (ask) { setAsk(false); onConfirm(); } else setAsk(true); }}>
+      <Trash2 size={iconSize} /> {ask ? "Bấm lần nữa" : label}
+    </button>
+  );
+}
 
 function AlertRow({ r, kind, hot, onNext, onRemove, now }) {
   const isHot = hotMatches(String(r.text || ""), hot).length > 0;
@@ -165,9 +192,7 @@ function AlertRow({ r, kind, hot, onNext, onRemove, now }) {
             <Hourglass size={12} /> Nến sau
           </button>
         ) : null}
-        <button type="button" className="btn btn-ghost btn-xs alert-del" onClick={() => onRemove(r)} title="Xoá khỏi danh sách — không nhắc nữa">
-          <Trash2 size={12} /> Xoá
-        </button>
+        <ConfirmDelete className="btn btn-ghost btn-xs alert-del" label="Xoá" title="Xoá khỏi danh sách — không nhắc nữa" onConfirm={() => onRemove(r)} />
       </div>
     </div>
   );
@@ -281,7 +306,12 @@ export function AlertRechecksBody({ data, resources, settings }) {
   const hot = useMemo(() => hotList(settings), [settings]);
   const b = useMemo(() => alertBuckets(list || [], now), [list, now]);
 
-  const edit = async (fn) => { setBusy(true); try { return await mutate(fn); } finally { setBusy(false); } };
+  // Đếm số lần sửa còn đang chạy: bấm dồn hai lần thì chỉ hết "đang lưu" khi cả hai xong.
+  const pending = useRef(0);
+  const edit = async (fn) => {
+    pending.current += 1; setBusy(true);
+    try { return await mutate(fn); } finally { pending.current -= 1; if (!pending.current) setBusy(false); }
+  };
   const remove = (r) => edit((all) => all.filter((x) => x.id !== r.id));
   const removeMany = (items) => { const ids = new Set(items.map((x) => x.id)); return edit((all) => all.filter((x) => !ids.has(x.id))); };
   const next = (r) => edit((all) => all.map((x) => {
@@ -316,9 +346,7 @@ export function AlertRechecksBody({ data, resources, settings }) {
             <div className="alert-group-title">
               {title} <span>({m[kind].length})</span>
               {kind === "unhandled" && m[kind].length > 1 ? (
-                <button type="button" className="alert-clear-all" onClick={() => removeMany(m[kind])} title="Xoá cả nhóm này khỏi danh sách">
-                  <Trash2 size={11} /> Xoá hết
-                </button>
+                <ConfirmDelete className="alert-clear-all" iconSize={11} label="Xoá hết" title="Xoá cả nhóm này khỏi danh sách" onConfirm={() => removeMany(m[kind])} />
               ) : null}
             </div>
             {m[kind].map((r) => <AlertRow key={r.id} r={r} kind={kind} hot={hot} now={now} onNext={next} onRemove={remove} />)}

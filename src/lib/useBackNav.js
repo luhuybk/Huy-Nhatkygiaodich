@@ -67,12 +67,13 @@ const tabsSnapshot = () => {
 const keyOf = (e) => (e ? `${e.view}|${e.trade || ""}|${JSON.stringify(e.tabs)}` : "");
 const coreOf = (e) => (e ? `${e.view}|${e.trade || ""}` : "");
 
-export function useBackNav({ view, setView, viewingTrade, setViewingTrade, editing, trades, onNavigate }) {
+// isModalDirty: hàm báo đang có hộp form (bài học, vấn đề, kế hoạch…) gõ dở — Back sẽ hỏi lại trước khi rời.
+export function useBackNav({ view, setView, viewingTrade, setViewingTrade, editing, trades, onNavigate, isModalDirty }) {
   const histRef = useRef({ stack: [], pos: -1, ignorePop: 0, timer: 0 });
   const formDirtyRef = useRef(false);
   const latest = useRef({});
   currentView = view;
-  latest.current = { view, trade: viewingTrade ? viewingTrade.id : "", editing, trades, setView, setViewingTrade, onNavigate };
+  latest.current = { view, trade: viewingTrade ? viewingTrade.id : "", editing, trades, setView, setViewingTrade, onNavigate, isModalDirty };
 
   const sync = useCallback(() => {
     const h = histRef.current;
@@ -125,6 +126,13 @@ export function useBackNav({ view, setView, viewingTrade, setViewingTrade, editi
       if (!st || typeof st.tjView !== "string") return;
       const pos = typeof st.tjPos === "number" ? st.tjPos : h.pos;
       const cur = latest.current;
+      // Hộp form đang gõ dở (bài học, vấn đề, kế hoạch…): vuốt Back / nút Back của chuột là mất chữ — hỏi lại một câu.
+      if (cur.isModalDirty && cur.isModalDirty()
+        && !window.confirm("Đang gõ dở trong hộp chưa lưu. Rời đi và bỏ phần đang gõ?")) {
+        h.ignorePop += 1;
+        window.history.go(h.pos - pos);
+        return;
+      }
       if (cur.view === "form" && st.tjView !== "form" && formDirtyRef.current
         && !window.confirm("Lệnh đang sửa chưa lưu. Rời form và bỏ các thay đổi?")) {
         // Ở lại form: đưa lịch sử về đúng bước form.

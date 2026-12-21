@@ -381,7 +381,7 @@ export function Dashboard({ trades, resources, ledger, account, onAccountChange,
       {lowScoreTrades.length > 0 ? (
         <div style={{ marginBottom: 24 }}>
           <h3 className="block-title">Lệnh chấm điểm thấp (≤ 2 sao) — cần xem lại</h3>
-          <JournalTable trades={lowScoreTrades} resources={resources} onEdit={onViewTrade || (() => {})} onDelete={() => {}} />
+          <JournalTable trades={lowScoreTrades} resources={resources} onEdit={onViewTrade} />
         </div>
       ) : null}
 
@@ -513,7 +513,7 @@ export function RDistribution({ closed, resources, onViewTrade }) {
       {outliers.length > 0 ? (
         <div style={{ marginTop: 16 }}>
           <h4 className="rank-title">Lệnh outlier</h4>
-          <JournalTable trades={outliers.map((x) => x.t)} resources={resources} onEdit={onViewTrade || (() => {})} onDelete={() => {}} />
+          <JournalTable trades={outliers.map((x) => x.t)} resources={resources} onEdit={onViewTrade} />
         </div>
       ) : null}
     </div>
@@ -557,7 +557,8 @@ export function PerformanceDrilldown({ closed }) {
           </ResponsiveContainer>
         </ChartCard>
         <h4 className="rank-title" style={{ marginTop: 18 }}>Lịch sử giao dịch</h4>
-        <JournalTable trades={items.map((x) => x.t)} onEdit={() => {}} onDelete={() => {}} />
+        {/* Bảng chỉ để xem: không truyền onEdit / onDelete thì nút bút chì, thùng rác tự ẩn. */}
+        <JournalTable trades={items.map((x) => x.t)} />
       </div>
     );
   }
@@ -778,7 +779,7 @@ export function DimensionPerformance({ trades, resources, dimension, onViewTrade
           </div>
         ) : null}
         <h4 className="rank-title" style={{ marginTop: 18 }}>Lịch sử giao dịch</h4>
-        <JournalTable trades={items.map((x) => x.t)} resources={resources} onEdit={onViewTrade || (() => {})} onDelete={() => {}} />
+        <JournalTable trades={items.map((x) => x.t)} resources={resources} onEdit={onViewTrade} />
       </div>
     );
   }

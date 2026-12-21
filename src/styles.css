@@ -727,6 +727,8 @@
           display:flex; flex-direction:column; box-shadow:0 20px 60px rgba(0,0,0,0.5); }
         .modal-header { display:flex; align-items:center; justify-content:space-between; padding:16px 20px; border-bottom:1px solid var(--border); }
         .modal-header h3 { font-size:16px; font-weight:700; }
+        /* Nút X của hộp form sau lần bấm đầu khi đang gõ dở */
+        .modal-close-ask { flex-shrink:0; margin-left:10px; padding:6px 10px; font-size:12px; white-space:nowrap; }
         .modal-body { padding:18px 20px; overflow-y:auto; flex:1; }
         .modal-footer { display:flex; justify-content:flex-end; gap:10px; padding:14px 20px; border-top:1px solid var(--border); }
         .detail-cols { display:grid; grid-template-columns:1fr 1fr; gap:24px; }
@@ -946,6 +948,12 @@
           display:flex; align-items:center; gap:12px; padding:11px 14px; border-radius:10px;
           background:var(--surface); border:1px solid var(--accent); color:var(--text); font-size:13px;
           box-shadow:0 12px 30px rgba(0,0,0,0.45); }
+        @media (max-width:820px) {
+          /* Như .save-fail-bar: không neo hai mép thì hộp co thành cột hẹp. Đặt cao hơn nút nổi
+             Thêm lệnh (.fab-new: bottom 22 + cao 56, hiện từ 820px trở xuống) để nút không che chữ Hoàn tác. */
+          .undo-toast { left:12px; right:12px; bottom:88px; transform:none; }
+          .undo-toast > span { flex:1; min-width:0; }
+        }
         .undo-btn { background:none; border:none; color:var(--accent); font-weight:700; font-size:13px; cursor:pointer;
           padding:2px 4px; text-decoration:underline; }
         .backup-row { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 12px;
@@ -2810,6 +2818,8 @@ button.nt-check:hover { filter: brightness(1.25); }
 .alert-actions { display: flex; gap: 6px; flex: 0 0 auto; }
 .alert-del:hover { color: var(--loss); }
 .alert-busy { opacity: .6; pointer-events: none; }
+/* Nút xoá đang chờ bấm lần hai */
+.alert-del-ask, .alert-del-ask:hover { color: #fff !important; background: var(--loss) !important; border-color: var(--loss) !important; }
 .alert-empty { margin: 10px 0 0; }
 .alert-add { margin-top: 10px; padding: 10px; border: 1px dashed var(--border); border-radius: 8px; }
 .alert-add-row { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -2971,6 +2981,8 @@ button.nt-check:hover { filter: brightness(1.25); }
 .easl-table th, .easl-table td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--border); }
 .easl-table th { color: var(--text-dim); font-weight: 500; }
 .easl-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Khung cuộn ngang riêng cho bảng đánh giá EA — .table-wrap có viền + vạch nhấn của bảng lớn nên không dùng lại */
+.easl-table-wrap { overflow-x: auto; }
 .easl-hist-sum { font-size: 13px; margin: 0 0 6px; line-height: 1.6; }
 .easl-hist { display: flex; flex-direction: column; font-size: 12.5px; }
 .easl-hist-row { display: flex; gap: 10px; padding: 3px 0; border-bottom: 1px dashed var(--border); }

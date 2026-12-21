@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavTab } from "../lib/useBackNav.js";
 import { Pencil, ChevronLeft, PauseCircle, PlayCircle, ChevronDown } from "lucide-react";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, BarChart, Bar, Cell } from "recharts";
@@ -6,7 +6,7 @@ import { ACCENT, CURRENCIES, FLOW_TYPES, GRID, LOSS, MUTED, WIN, tooltipCursor, 
 import { ChartCard, ConfirmButton, DangerConfirmButton, Field, IdSelect, MoneyInput, StatCard } from "./ui.jsx";
 import { assetGroupOfSymbol } from "../lib/assetGroups.js";
 import { accountCodePrefix } from "../lib/tradeCode.js";
-import { ACCOUNT_COLORS, accountColor, computeResult, familyScope, rootAccounts, totalOpenRisk, accountBalance, accountOpenRisk, buildBalanceCurve, buildGrowthSeries, closedOf, computeAdvancedMetrics, emptyFlow, fmt, fmtMoney, toUSD, uid, fxRate, missingFxAccounts } from "../lib/helpers.js";
+import { ACCOUNT_COLORS, accountColor, computeResult, familyScope, rootAccounts, totalOpenRisk, accountBalance, accountOpenRisk, buildBalanceCurve, buildGrowthSeries, closedOf, computeAdvancedMetrics, emptyFlow, fmt, fmtMoney, toUSD, uid, fxRate, missingFxAccounts, todayStr } from "../lib/helpers.js";
 
 // Ngưỡng cảnh báo rủi ro tổng. 6% là "đang gánh nặng", 10% là một phiên xấu đủ thổi bay
 // hai tháng lãi — đặt ở đây để sau này chỉnh một chỗ.
@@ -39,6 +39,8 @@ function guessTimeframeTargets(source, owned, accounts, trades) {
 }
 
 const BY_TIMEFRAME = "__bytf";
+// So tên tài khoản: không phân biệt hoa thường, bỏ khoảng trắng thừa ("Trading  - h4 " = "Trading - H4").
+const nameKey = (x) => String(x || "").trim().replace(/\s+/g, " ").toLowerCase();
 
 // Bảng xác nhận khi ngừng một tài khoản: số dư còn lại chuyển đi đâu, có tắt lịch nhắc và bỏ mảng vốn
 // chỉ gắn tài khoản này không. Lệnh cũ không đụng tới.
@@ -81,7 +83,7 @@ function StopAccountPanel({ info, accounts, onConfirm, onCancel }) {
   );
 }
 
-export function AccountsList({ accounts, ledger, trades, timeframes, capitalPlan, onChange, onStopAccount, onMoveTrades, onMoveTradesBy, fxRates, onFxRatesChange, onView, editTarget, onEditConsumed }) {
+export function AccountsList({ accounts, ledger, trades, timeframes, capitalPlan, onChange, onStopAccount, onMoveTrades, onMoveTradesBy, fxRates, onFxRatesChange, onView, editTarget, onEditConsumed, deleteTarget, onDeleteConsumed }) {
   const blank = { id: null, name: "", broker: "", currency: "USD", initialBalance: "", parentId: "", syncBrokerTime: true, timeframes: [], mt5Login: "", dnseAccount: "", codePrefix: "" };
   const [form, setForm] = useState(blank);
   const [error, setError] = useState("");
@@ -92,9 +94,14 @@ export function AccountsList({ accounts, ledger, trades, timeframes, capitalPlan
   }, [editTarget]);
 
   const submit = () => {
-    if (!form.name.trim()) { setError("Vui lòng nhập tên tài khoản."); return; }
+    // Lệnh gắn với tài khoản bằng TÊN: hai tài khoản trùng tên (kể cả lệch hoa thường / khoảng trắng)
+    // là gộp lệnh vào nhau, không tách lại được — chặn ngay ở đây.
+    const name = form.name.trim().replace(/\s+/g, " ");
+    if (!name) { setError("Vui lòng nhập tên tài khoản."); return; }
+    const twin = accounts.find((a) => a.id !== form.id && nameKey(a.name) === nameKey(name));
+    if (twin) { setError(`Đã có tài khoản tên "${twin.name}"${twin.closed ? " (đã ngừng)" : ""} — đặt tên khác, trùng tên thì lệnh của hai tài khoản gộp vào nhau.`); return; }
     setError("");
-    const payload = { ...form, initialBalance: Number(form.initialBalance) || 0 };
+    const payload = { ...form, name, initialBalance: Number(form.initialBalance) || 0 };
     if (form.id) onChange(accounts.map((a) => (a.id === form.id ? payload : a)));
     else onChange([...accounts, { ...payload, id: uid() }]);
     setForm(blank);
@@ -144,6 +151,19 @@ export function AccountsList({ accounts, ledger, trades, timeframes, capitalPlan
     }
     doRemove(acc.id);
   };
+  // Bấm "Xóa tài khoản" ở trang chi tiết: đi đúng luồng xóa của danh sách (còn lệnh thì hiện bảng
+  // chuyển lệnh), không xóa thẳng để lệnh mồ côi.
+  useEffect(() => {
+    if (!deleteTarget) return;
+    remove(deleteTarget);
+    onDeleteConsumed();
+  }, [deleteTarget]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Bảng chuyển lệnh nằm dưới form — cuộn tới để khỏi tưởng bấm xóa mà không có gì xảy ra.
+  const pendingDeleteRef = useRef(null);
+  const pendingDeleteId = pendingDelete ? pendingDelete.account.id : "";
+  useEffect(() => {
+    if (pendingDeleteId && pendingDeleteRef.current) pendingDeleteRef.current.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [pendingDeleteId]);
   const tfSplitReady = moveTarget !== BY_TIMEFRAME || Object.keys(pendingDelete ? pendingDelete.byTf : {}).every((tf) => tfTargets[tf]);
   const toggleFormTf = (tf) => {
     const cur = form.timeframes || [];
@@ -371,7 +391,7 @@ export function AccountsList({ accounts, ledger, trades, timeframes, capitalPlan
           onConfirm={(opts) => { setPendingStop(null); onStopAccount(opts); }} />
       ) : null}
       {pendingDelete ? (
-        <div className="risk-alert-banner" style={{ marginTop: 16, alignItems: "center", flexWrap: "wrap" }}>
+        <div className="risk-alert-banner" ref={pendingDeleteRef} style={{ marginTop: 16, alignItems: "center", flexWrap: "wrap" }}>
           <div className="risk-alert-body" style={{ flex: 1, minWidth: 260 }}>
             <span className="risk-alert-title">Tài khoản "{pendingDelete.account.name}" đang có {pendingDelete.count} lệnh</span>
             <p className="risk-alert-line">Chọn tài khoản để chuyển các lệnh này sang trước khi xóa, nếu không chúng sẽ mất liên kết và biến mất khỏi mọi thống kê theo tài khoản.</p>
@@ -423,7 +443,8 @@ export function AccountsList({ accounts, ledger, trades, timeframes, capitalPlan
 }
 
 export function CashFlowList({ accounts, ledger, onChange }) {
-  const [form, setForm] = useState(emptyFlow());
+  // Mở form với ngày hôm nay: dòng vốn không có ngày thì rơi xuống đầu đường cong số dư và hiện "—".
+  const [form, setForm] = useState(() => emptyFlow(todayStr()));
   const [error, setError] = useState("");
   const setF = (k) => (v) => setForm((p) => ({ ...p, [k]: v }));
   const accountName = (id) => accounts.find((a) => a.id === id)?.name || "—";
@@ -432,7 +453,9 @@ export function CashFlowList({ accounts, ledger, onChange }) {
     if (!form.accountId) { setError(form.type === "transfer" ? "Chọn tài khoản nguồn." : "Chọn tài khoản."); return; }
     if (form.type === "transfer" && !form.toAccountId) { setError("Chọn tài khoản đích để chuyển vốn."); return; }
     if (form.type === "transfer" && form.toAccountId === form.accountId) { setError("Tài khoản nguồn và đích phải khác nhau."); return; }
-    if (!form.amount || Number(form.amount) <= 0) { setError("Nhập số tiền hợp lệ."); return; }
+    // `!(x > 0)` chứ không phải `x <= 0`: NaN <= 0 là false nên số gõ hỏng từng lọt qua và lưu NaN.
+    if (!(Number(form.amount) > 0)) { setError("Nhập số tiền hợp lệ."); return; }
+    if (!form.date) { setError("Chọn ngày."); return; }
     setError("");
     onChange([...ledger, { ...form, id: uid(), amount: Number(form.amount) }]);
     setForm(emptyFlow(form.date));
@@ -622,6 +645,7 @@ export function AccountsSection({ accounts, ledger, trades, timeframes, capitalP
   const [tab, setTab] = useNavTab("accountsTab", "list");
   const [viewingId, setViewingId] = useState("");
   const [editTarget, setEditTarget] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState("");
   const viewing = accounts.find((a) => a.id === viewingId);
 
   if (viewing) {
@@ -635,8 +659,9 @@ export function AccountsSection({ accounts, ledger, trades, timeframes, capitalP
         onBack={() => setViewingId("")}
         onEdit={(a) => { setEditTarget(a); setViewingId(""); setTab("list"); }}
         onDelete={(id) => {
-          onAccountsChange(accounts.filter((a) => a.id !== id).map((a) => (a.parentId === id ? { ...a, parentId: "" } : a)));
-          setViewingId("");
+          // Về danh sách rồi để AccountsList chạy `remove(id)`: tài khoản còn lệnh thì bảng chuyển lệnh
+          // hiện ra ở đó, không còn lệnh thì xóa luôn (nút ở đây đã bấm hai lần).
+          setDeleteTarget(id); setViewingId(""); setTab("list");
         }}
       />
     );
@@ -650,7 +675,8 @@ export function AccountsSection({ accounts, ledger, trades, timeframes, capitalP
       </div>
       {tab === "list" ? <TradeCodePanel accounts={accounts} trades={trades} onRenumber={onRenumberCodes} /> : null}
       {tab === "list" ? <AccountsList accounts={accounts} ledger={ledger} trades={trades} timeframes={timeframes} capitalPlan={capitalPlan} onStopAccount={onStopAccount} onChange={onAccountsChange} onMoveTrades={onMoveTrades} onMoveTradesBy={onMoveTradesBy} fxRates={fxRates} onFxRatesChange={onFxRatesChange}
-        onView={setViewingId} editTarget={editTarget} onEditConsumed={() => setEditTarget(null)} />
+        onView={setViewingId} editTarget={editTarget} onEditConsumed={() => setEditTarget(null)}
+        deleteTarget={deleteTarget} onDeleteConsumed={() => setDeleteTarget("")} />
         : <CashFlowList accounts={accounts} ledger={ledger} onChange={onLedgerChange} />}
     </div>
   );

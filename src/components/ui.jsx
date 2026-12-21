@@ -421,20 +421,72 @@ export function IdSelect({ value, onChange, items, placeholder }) {
   );
 }
 
+// Đọc số tiền gõ tay theo thói quen Việt — dùng chung cho mọi ô tiền (MoneyInput, Bậc vốn). Ô hiện
+// "5.000.000" nên người dùng gõ lại đúng như thế; coi dấu chấm là thập phân thì "5.000.000" ra NaN,
+// "2.400" ra 2,4. Luật:
+// - có cả chấm lẫn phẩy → dấu đứng SAU CÙNG là thập phân ("1.234,5", "1,234.5" → 1234.5);
+// - một loại dấu lặp lại → ngăn hàng nghìn ("5.000.000", "1,250,000");
+// - một dấu duy nhất + đúng 3 chữ số sau nó, phía trước là 1–3 chữ số khác 0 → hàng nghìn
+//   ("2.400", "25.400", "12,500"); còn lại là phần lẻ ("2,5", "0.5", "0.125", "1234.567").
+// Trả null khi trống hoặc không phải số.
+export function parseMoney(text) {
+  let t = String(text ?? "").trim().replace(/[\s$₫+]/g, "");
+  if (!t) return null;
+  const neg = t.startsWith("-");
+  if (neg) t = t.slice(1);
+  if (!/^[\d.,]+$/.test(t) || !/\d/.test(t)) return null;
+  const last = Math.max(t.lastIndexOf("."), t.lastIndexOf(","));
+  if (last >= 0) {
+    const sep = t[last];
+    const head = t.slice(0, last);
+    const tail = t.slice(last + 1);
+    const mixed = head.includes(sep === "." ? "," : ".");
+    const repeated = head.includes(sep);
+    const headDigits = head.replace(/[.,]/g, "");
+    const thousands = !mixed && tail.length === 3
+      && (repeated || (/^\d{1,3}$/.test(head) && Number(head) > 0));
+    t = thousands ? headDigits + tail : `${headDigits}.${tail}`;
+  }
+  const n = Number(t);
+  return Number.isFinite(n) ? (neg ? -n : n) : null;
+}
+// Chữ hiện ra lúc bấm vào ô để sửa. Số đang lưu có đúng 3 chữ số lẻ ("2.125") mà hiện y nguyên thì
+// gõ thêm một phím là bị đọc lại thành 2125 — thêm một số 0 ("2.1250") cho hết nhập nhằng.
+export function moneyEditText(value) {
+  if (value === "" || value === null || value === undefined) return "";
+  const s = String(value);
+  const n = Number(s);
+  if (!Number.isFinite(n)) return s;
+  return parseMoney(s) === n ? s : `${s}0`;
+}
+
+// Ô TIỀN (vốn, nạp/rút, lãi lỗ, phí, tỷ giá) — không dùng cho ô giá / khối lượng: "1.085" ở đây là 1085.
+// Lúc đang gõ giữ nguyên chữ người dùng gõ (nháp), còn `onChange` luôn nhận chuỗi số chuẩn
+// ("5000000", "1234.5") hoặc "" khi trống / chưa ra số — bên ngoài cứ Number() là đúng.
 export function MoneyInput({ value, onChange, placeholder, className }) {
-  const [focused, setFocused] = useState(false);
+  const [text, setText] = useState(null); // null = không gõ, hiện số đã định dạng
+  const sent = useRef("");
+  // Giá trị bị đổi từ bên ngoài giữa lúc đang gõ (form nạp bản ghi khác, tự điền) → theo giá trị mới.
+  useEffect(() => {
+    if (text !== null && String(value ?? "") !== sent.current) { sent.current = String(value ?? ""); setText(moneyEditText(value)); }
+  }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <input
       type="text"
       inputMode="decimal"
       className={className || "input mono"}
       placeholder={placeholder}
-      value={focused ? value : formatVN(value)}
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
+      value={text !== null ? text : formatVN(value)}
+      onFocus={() => { sent.current = String(value ?? ""); setText(moneyEditText(value)); }}
+      onBlur={() => setText(null)}
       onChange={(e) => {
-        const raw = e.target.value.replace(/[^0-9.,-]/g, "").replace(",", ".");
-        onChange(raw);
+        const raw = e.target.value.replace(/[^0-9.,-]/g, "");
+        const n = parseMoney(raw);
+        const out = n === null ? "" : String(n);
+        setText(raw);
+        if (out === String(value ?? "")) return;
+        sent.current = out;
+        onChange(out);
       }}
     />
   );
@@ -498,6 +550,10 @@ export function ImageOrLink({ link, image, onLinkChange, onImageChange, label })
   const [hoverPreview, setHoverPreview] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [uploading, setUploading] = useState(false);
+  // Tải ảnh mất vài giây; trong lúc chờ người dùng vẫn gõ / thêm ô khác nên form đã vẽ lại nhiều lần.
+  // Gọi `onImageChange` của lúc BẮT ĐẦU tải là ghi đè bằng bản cũ — luôn gọi bản của lần vẽ mới nhất.
+  const onImageChangeRef = useRef(onImageChange);
+  onImageChangeRef.current = onImageChange;
   useEffect(() => setLinkPreviewFailed(false), [link]);
   useEffect(() => {
     if (!confirmDelete) return;
@@ -513,7 +569,7 @@ export function ImageOrLink({ link, image, onLinkChange, onImageChange, label })
     const res = await uploadImageFile(file);
     setUploading(false);
     if (res.error) { setErr(res.error); return; }
-    onImageChange(res.url);
+    onImageChangeRef.current(res.url);
   };
   const isUrl = link && /^https?:\/\//i.test(link.trim());
   return (
@@ -585,7 +641,11 @@ export function SymbolInput({ value, onChange, known, listId, placeholder = "VD:
 
 export function MultiImageOrLink({ items, onChange, label, max = 4 }) {
   const list = items && items.length ? items : [{ link: "", image: "" }];
-  const setItem = (i, patch) => onChange(list.map((it, idx) => (idx === i ? { ...it, ...patch } : it)));
+  // Ảnh tải xong phải đắp vào danh sách MỚI NHẤT, không phải danh sách của lúc bắt đầu tải — không
+  // thì ô vừa thêm / link vừa dán ở ô khác trong lúc chờ bị mất.
+  const latest = useRef({ list, onChange });
+  latest.current = { list, onChange };
+  const setItem = (i, patch) => latest.current.onChange(latest.current.list.map((it, idx) => (idx === i ? { ...it, ...patch } : it)));
   const addSlot = () => { if (list.length < max) onChange([...list, { link: "", image: "" }]); };
   const removeSlot = (i) => { const next = list.filter((_, idx) => idx !== i); onChange(next.length ? next : [{ link: "", image: "" }]); };
   return (
@@ -879,18 +939,43 @@ export function useAutoFocus(ref) {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
+// Hộp form nào đang có chữ gõ dở (chưa lưu). Bên ngoài (nút Back) hỏi `formModalDirty()` trước khi
+// đóng hộp thay người dùng; hộp đóng lại (lưu xong / bỏ) là tự gỡ khỏi đây.
+const dirtyModals = new Set();
+export function formModalDirty() { return dirtyModals.size > 0; }
+
 // `linkOwner`: bản ghi form đang sửa (VD "missed:<id>") — để ô dán link không báo trùng với chính nó.
 export function FormModal({ title, onClose, children, linkOwner }) {
   const bodyRef = useRef(null);
   useAutoFocus(bodyRef);
+  // Đã gõ / chọn / tải ảnh trong hộp mà bấm X là mất hết, không hỏi một câu. Bắt mọi sự kiện gõ nổi
+  // lên từ các ô bên trong; đã gõ thì X phải bấm hai lần. Nút Lưu / Hủy của form gọi thẳng hàm đóng
+  // của trang nên không bị hỏi.
+  const token = useRef({});
+  const [asking, setAsking] = useState(false);
+  const markDirty = () => { dirtyModals.add(token.current); };
+  useEffect(() => { const t = token.current; return () => { dirtyModals.delete(t); }; }, []);
+  useEffect(() => {
+    if (!asking) return;
+    const t = setTimeout(() => setAsking(false), 3000);
+    return () => clearTimeout(t);
+  }, [asking]);
+  const close = () => {
+    if (dirtyModals.has(token.current) && !asking) { setAsking(true); return; }
+    onClose();
+  };
   return (
     <div className="modal-backdrop">
       <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h3 style={{ margin: 0 }}>{title}</h3>
-          <button type="button" className="row-btn" onClick={onClose}><X size={18} /></button>
+          {asking ? (
+            <button type="button" className="btn btn-danger modal-close-ask" onClick={close} title="Phần đang gõ chưa được lưu">Bấm lần nữa để bỏ phần đang gõ</button>
+          ) : (
+            <button type="button" className="row-btn" onClick={close} aria-label="Đóng"><X size={18} /></button>
+          )}
         </div>
-        <div className="modal-body" ref={bodyRef}>{linkOwner ? <LinkScope owner={linkOwner}>{children}</LinkScope> : children}</div>
+        <div className="modal-body" ref={bodyRef} onInput={markDirty} onChange={markDirty}>{linkOwner ? <LinkScope owner={linkOwner}>{children}</LinkScope> : children}</div>
       </div>
     </div>
   );

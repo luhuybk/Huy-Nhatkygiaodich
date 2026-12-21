@@ -1075,8 +1075,10 @@ function normalizeHour(raw) {
   if (!s) return "";
   let h = null;
   let m = 0;
-  let g = s.match(/^(\d{1,2}):(\d{1,2})$/);
+  // Cũng nhận kiểu gõ quen tay: "9h", "9h30", "21h", "9.30".
+  let g = s.match(/^(\d{1,2})[:.](\d{1,2})$/) || s.match(/^(\d{1,2})h(\d{1,2})$/i);
   if (g) { h = +g[1]; m = +g[2]; }
+  else if ((g = s.match(/^(\d{1,2})h$/i))) { h = +g[1]; m = 0; }
   else if ((g = s.match(/^(\d{1,2})(\d{2})$/))) { h = +g[1]; m = +g[2]; }
   else if ((g = s.match(/^(\d{1,2})$/))) { h = +g[1]; m = 0; }
   if (h === null || h > 23 || m > 59) return "";

@@ -49,6 +49,44 @@ function DayChips({ days, onToggle }) {
   );
 }
 
+// Hàm chung `parseHoursInput` chỉ hiểu "9", "930", "9:30". Người dùng hay gõ "9h", "9h30", "21h",
+// "9.30" — đổi mấy kiểu đó về "9:30" trước rồi mới đưa cho hàm chung.
+export function parseHoursLoose(text) {
+  const norm = String(text || "").split(/[,;\s]+/).map((tok) => {
+    let g = tok.match(/^(\d{1,2})h(\d{1,2})?$/i);
+    if (g) return `${g[1]}:${g[2] || "00"}`;
+    g = tok.match(/^(\d{1,2})\.(\d{2})$/);
+    return g ? `${g[1]}:${g[2]}` : tok;
+  });
+  return parseHoursInput(norm.join(" "));
+}
+
+// Ô giờ nhắc, ghi khi rời ô. Gõ sai mẫu / xoá trắng mà lưu `hours: []` thì bot âm thầm ngừng nhắc
+// trong khi màn hình vẫn hiện giờ mặc định — không ra giờ hợp lệ nào thì GIỮ giờ cũ và báo đỏ.
+function HoursInput({ hours, fallback, className, style, placeholder, title, onCommit }) {
+  const [bad, setBad] = useState(false);
+  const shown = (hours && hours.length ? hours : fallback || []).join(", ");
+  return (
+    <>
+      <input className={`${className}${bad ? " input-invalid" : ""}`} style={style} key={shown} defaultValue={shown}
+        placeholder={placeholder} title={title}
+        onFocus={() => setBad(false)}
+        onBlur={(e) => {
+          const next = parseHoursLoose(e.target.value);
+          if (!next.length) {
+            const changed = e.target.value.trim() !== shown;
+            e.target.value = shown;
+            if (changed) setBad(true);
+            return;
+          }
+          e.target.value = next.join(", ");
+          if (next.join(",") !== (hours || []).join(",")) onCommit(next);
+        }} />
+      {bad ? <span className="error-text" style={{ flexBasis: "100%", margin: 0 }}>Giờ không hợp lệ — vẫn giữ giờ cũ. Gõ kiểu: 9 14h30 21</span> : null}
+    </>
+  );
+}
+
 const toggleIn = (list, day) => {
   const days = Array.isArray(list) ? list : [...WEEKDAY_CODES];
   return days.includes(day) ? days.filter((d) => d !== day) : [...days, day];
@@ -76,9 +114,9 @@ function TimeframeSchedules({ account, base, schedules, resources, trades, onTf 
               <input type="checkbox" checked={!!ts.auto} onChange={(e) => onTf.update(account, ts.timeframe, { auto: e.target.checked })} /> Theo nến
             </label>
             {ts.auto ? null : (
-              <input className="input input-inline" style={{ flex: 1 }} key={(ts.hours || []).join(",")}
-                defaultValue={(ts.hours || []).join(", ")} placeholder="Giờ dời SL cho khung này, VD 7, 15, 23"
-                onBlur={(e) => onTf.update(account, ts.timeframe, { hours: parseHoursInput(e.target.value) })} />
+              <HoursInput className="input input-inline" style={{ flex: 1 }} hours={ts.hours}
+                placeholder="Giờ dời SL cho khung này, VD 7, 15, 23"
+                onCommit={(hours) => onTf.update(account, ts.timeframe, { hours })} />
             )}
             <ConfirmButton onConfirm={() => onTf.remove(account, ts.timeframe)} />
           </div>
@@ -123,12 +161,10 @@ function AccountScheduleCards({ schedules, resources, onUpdate, trades, onTf, se
                 </label>
               ) : null}
               {auto && !manualLeft ? <span className="acc-hours" /> : (
-              <input className="input input-inline acc-hours" key={(sched.hours || []).join(",")}
-                defaultValue={(sched.hours && sched.hours.length ? sched.hours : SL_REMINDER_DEFAULT_HOURS).join(", ")}
+              <HoursInput className="input input-inline acc-hours" hours={sched.hours} fallback={SL_REMINDER_DEFAULT_HOURS}
                 placeholder={auto ? "Giờ cho lệnh khung W" : "9 12 15 18 21"}
                 title={auto ? "Chỉ dùng cho lệnh mà khung không tự tính được (W, M15, chưa ghi khung)" : "Giờ nhắc, giờ Việt Nam — gõ tắt \"9 14 20\" được"}
-                onBlur={(e) => {
-                  const hours = parseHoursInput(e.target.value);
+                onCommit={(hours) => {
                   const patch = { hours };
                   if (Array.isArray(sched.skip) && sched.skip.length) patch.skip = migrateSkipHours(sched.skip, sched.hours, hours);
                   onUpdate(acc, patch);
@@ -403,8 +439,11 @@ function NewsBody({ settings, onChange, news }) {
   const inWindow = (e) => now >= e.t - g.before * 60000 && now <= e.t + g.after * 60000;
   const onBlur = async () => {
     if (draft === null || draft === (store?.text || "")) return;
-    setMsg((await news.save(draft)) ? "Đã lưu — bot dùng ngay từ cảnh báo kế tiếp." : "Lưu thất bại, thử lại.");
-    setDraft(null);
+    // Lưu hỏng thì GIỮ phần vừa dán trong ô (bỏ nháp là ô quay về bản cũ, mất luôn chữ vừa dán);
+    // rời ô lần nữa là thử lưu lại.
+    const ok = await news.save(draft);
+    setMsg(ok ? "Đã lưu — bot dùng ngay từ cảnh báo kế tiếp." : "Lưu thất bại — phần vừa dán vẫn còn trong ô, bấm vào ô rồi rời ra để thử lại.");
+    if (ok) setDraft(null);
   };
   const by = store?.updatedAt
     ? `Bản dán cập nhật ${new Date(store.updatedAt).toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" })}${store.by === "bot" ? " (tự động tối Chủ nhật)" : store.by === "web" ? " (sửa trên web)" : ""}`
@@ -717,7 +756,7 @@ function WatchBody({ settings, watches, resources, trades, onWatchesChange }) {
   const addWatch = () => {
     const symbols = mergeSymbolList(draft.symbols.join(","), []);
     if (!symbols.length) return;
-    const hours = parseHoursInput(draft.hours);
+    const hours = parseHoursLoose(draft.hours);
     onWatchesChange([...watches, {
       ...emptySymbolWatch(),
       label: draft.label.trim() || (draft.timeframe ? `Khung ${draft.timeframe}` : ""),
@@ -780,7 +819,7 @@ function WatchBody({ settings, watches, resources, trades, onWatchesChange }) {
                       placeholder="9 14 20" title={'Giờ nhắc — viết tắt được: "9 14 20"'}
                       onBlur={(e) => {
                         // Không parse ra giờ nào thì giữ giá trị cũ: nhóm mất sạch giờ là âm thầm ngừng nhắc.
-                        const hrs = parseHoursInput(e.target.value);
+                        const hrs = parseHoursLoose(e.target.value);
                         const keep = hrs.length ? hrs : (w.hours && w.hours.length ? w.hours : [...SYMBOL_WATCH_DEFAULT_HOURS]);
                         e.target.value = keep.join(", ");
                         updateWatch(w.id, { hours: keep });
@@ -848,7 +887,7 @@ function WatchBody({ settings, watches, resources, trades, onWatchesChange }) {
               <Field label="Giờ nhắc" hint='Gõ tắt "9 14 20" được'>
                 <input className="input" value={draft.hours} onChange={(e) => setDraft((p) => ({ ...p, hours: e.target.value }))}
                   onBlur={(e) => {
-                    const hrs = parseHoursInput(e.target.value);
+                    const hrs = parseHoursLoose(e.target.value);
                     setDraft((p) => ({ ...p, hours: (hrs.length ? hrs : SYMBOL_WATCH_DEFAULT_HOURS).join(", ") }));
                   }} placeholder="9 14 20" />
               </Field>

@@ -63,6 +63,9 @@ export function EquityIndexPage({ resources, ledger, trades }) {
   );
 }
 
+// Ô tiền đã có số hợp lệ chưa: trống / gõ hỏng (NaN) đều không tính — NaN từng lọt qua phép so `=== ""`.
+const hasAmount = (v) => v !== "" && v !== null && v !== undefined && Number.isFinite(Number(v));
+
 export function CapitalTrackerPage({ accounts, entries, flows, onAccountsChange, onEntriesChange, onFlowsChange }) {
   const [selectedId, setSelectedId] = useState(accounts[0]?.id || "");
   const [tab, setTab] = useNavTab("capitalTab", "curve");
@@ -77,7 +80,7 @@ export function CapitalTrackerPage({ accounts, entries, flows, onAccountsChange,
 
   const addAccount = () => {
     if (!newAccount.name.trim()) { setAccountError("Nhập tên tài khoản."); return; }
-    if (newAccount.reserveCapital === "" || newAccount.tradeCapital === "") { setAccountError("Nhập đủ Vốn dự phòng và Vốn trade ban đầu."); return; }
+    if (!hasAmount(newAccount.reserveCapital) || !hasAmount(newAccount.tradeCapital)) { setAccountError("Nhập đủ Vốn dự phòng và Vốn trade ban đầu."); return; }
     setAccountError("");
     const acc = { id: uid(), name: newAccount.name.trim(), currency: newAccount.currency || "USD" };
     const today = todayStr(); // giờ máy, không phải UTC — tạo tài khoản trước 7h sáng sẽ ra ngày hôm qua
@@ -119,9 +122,10 @@ export function CapitalTrackerPage({ accounts, entries, flows, onAccountsChange,
 
   const saveEntry = () => {
     if (!form.date) { setEntryError("Chọn ngày ghi nhận."); return; }
-    if (form.reserveCapital === "" || form.tradeCapital === "") { setEntryError("Nhập đủ Vốn dự phòng và Vốn trade."); return; }
+    if (!hasAmount(form.reserveCapital) || !hasAmount(form.tradeCapital)) { setEntryError("Nhập đủ Vốn dự phòng và Vốn trade."); return; }
     setEntryError("");
-    const payload = { ...form, id: form.id || uid(), accountId: selectedId };
+    // Đang sửa một mốc thì mốc giữ tài khoản của nó — không nhảy sang tài khoản đang chọn ở ô phía trên.
+    const payload = { ...form, id: form.id || uid(), accountId: (form.id && form.accountId) || selectedId };
     const exists = entries.some((e) => e.id === payload.id);
     onEntriesChange(exists ? entries.map((e) => (e.id === payload.id ? payload : e)) : [...entries, payload]);
     startNewEntry();
@@ -136,13 +140,21 @@ export function CapitalTrackerPage({ accounts, entries, flows, onAccountsChange,
   const [flowError, setFlowError] = useState("");
   const saveFlow = () => {
     if (!flowForm.date) { setFlowError("Chọn ngày."); return; }
-    if (!flowForm.amount || Number(flowForm.amount) <= 0) { setFlowError("Nhập số tiền hợp lệ."); return; }
+    // `!(x > 0)` chứ không phải `x <= 0`: NaN <= 0 là false nên số gõ hỏng từng lọt qua.
+    if (!(Number(flowForm.amount) > 0)) { setFlowError("Nhập số tiền hợp lệ."); return; }
     setFlowError("");
-    const payload = { ...flowForm, id: flowForm.id || uid(), accountId: selectedId };
+    const payload = { ...flowForm, id: flowForm.id || uid(), accountId: (flowForm.id && flowForm.accountId) || selectedId };
     const exists = flows.some((f) => f.id === payload.id);
     onFlowsChange(exists ? flows.map((f) => (f.id === payload.id ? payload : f)) : [...flows, payload]);
     setFlowForm(emptyCapitalFlow(flowForm.date));
   };
+  // Đổi tài khoản ở ô chọn lúc đang SỬA một mốc / dòng vốn: bỏ bản đang sửa (nó thuộc tài khoản cũ,
+  // danh sách bên dưới đã sang tài khoản mới). Bản thêm mới đang gõ dở thì giữ nguyên.
+  useEffect(() => {
+    setForm((p) => (p.id ? emptyCapitalEntry("", "") : p));
+    setFlowForm((p) => (p.id ? emptyCapitalFlow(p.date) : p));
+    setEntryError(""); setFlowError("");
+  }, [selectedId]);
   const removeFlow = (id) => {
     onFlowsChange(flows.filter((f) => f.id !== id));
     if (flowForm.id === id) setFlowForm(emptyCapitalFlow(flowForm.date));

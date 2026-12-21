@@ -167,7 +167,12 @@ export function CandleSessionsPanel({ settings, onChange, trades, accountNames, 
             <b>Chỉ nhắc ở các mốc</b>{" "}
             <input className="input input-inline mono" style={{ width: 260 }} key={`s${(slots.hours || []).join(",")}`}
               defaultValue={(slots.hours || []).join(", ")}
-              onBlur={(e) => onChange({ ...s, autoSlots: { ...slots, hours: parseHoursInput(e.target.value) } })} />
+              onBlur={(e) => {
+                // Gõ sai mẫu / xoá trắng mà lưu rỗng thì bot âm thầm không nhắc mốc nào — giữ các mốc cũ.
+                const hrs = parseHoursInput(e.target.value);
+                if (!hrs.length) { e.target.value = (slots.hours || []).join(", "); return; }
+                onChange({ ...s, autoSlots: { ...slots, hours: hrs } });
+              }} />
             <small> — mỗi lệnh nhắc ở mốc đầu tiên SAU khi nến của nó đóng. Đồng/dầu đóng 11h thì nhắc cùng vàng lúc 12h; nến đóng lúc ngủ nhắc ở mốc sáng.</small>
           </span>
         </label>

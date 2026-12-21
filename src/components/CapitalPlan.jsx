@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { Bell, CalendarClock, Check, ChevronLeft, ChevronRight, CornerDownRight, Gauge, Pencil, Plus, Scale, Send, Settings2, Shield, Split, TrendingUp, Wallet, X } from "lucide-react";
-import { ConfirmButton, Field, MoneyInput, useAutoFocus, useStickyTab } from "./ui.jsx";
+import { ConfirmButton, Field, MoneyInput, parseMoney as parseAmount, useAutoFocus, useStickyTab } from "./ui.jsx";
 import { CURRENCIES } from "../lib/constants.js";
 import { emptyCapitalPickReminder, fmtMoney, formatVN, todayStr, uid, WEEKDAY_CODES } from "../lib/helpers.js";
 import { ASSET_GROUPS } from "../lib/assetGroups.js";
@@ -24,23 +24,9 @@ const weekLabel = (start) => {
 const groupLabels = (keys) => ASSET_GROUPS.filter((g) => keys.includes(g.key)).map((g) => g.label).join(", ");
 const numOr = (v, d) => { const n = Number(String(v).replace(",", ".")); return Number.isFinite(n) ? n : d; };
 
-// Đọc số tiền gõ tay theo thói quen Việt: dấu chấm / phẩy ngay trước đúng 3 chữ số là ngăn hàng
-// nghìn ("2.400", "12,500", "1.250.000" → 2400, 12500, 1250000); trước 1–2 chữ số là phần lẻ
-// ("2,5", "1.250,75"). Ô tiền chung (MoneyInput) coi "2.400" là 2,4 — nạp 2.400$ thành 2,4$.
-function parseAmount(text) {
-  let t = String(text ?? "").trim().replace(/[\s$₫]/g, "");
-  if (!t) return null;
-  const neg = t.startsWith("-");
-  if (neg) t = t.slice(1);
-  if (!/^[\d.,]+$/.test(t)) return null;
-  const m = t.match(/[.,](\d+)$/);
-  if (m) {
-    if (m[1].length === 3) t = t.replace(/[.,]/g, "");
-    else t = `${t.slice(0, t.length - m[0].length).replace(/[.,]/g, "")}.${m[1]}`;
-  }
-  const n = Number(t);
-  return Number.isFinite(n) ? (neg ? -n : n) : null;
-}
+// Đọc số tiền gõ tay theo thói quen Việt ("2.400", "12,500", "1.250.000" → 2400, 12500, 1250000;
+// "2,5", "1.250,75" là phần lẻ): `parseAmount` giờ là hàm dùng chung `parseMoney` ở ui.jsx — ô tiền
+// chung (MoneyInput) cũng đọc theo đúng luật này.
 
 // Ô tiền cho Bậc vốn / Lộ trình: gõ "2.400" ra đúng 2.400; rời ô thì hiện lại kiểu 2.400.
 // `commitOnBlur` = chỉ báo số mới lúc rời ô (ô lưu thẳng lên máy chủ).
@@ -66,10 +52,16 @@ function AmountInput({ value, onChange, placeholder, commitOnBlur, onEnter }) {
 }
 
 // Ô số chỉ ghi khi rời ô — gõ "50000" không thành 5 lần lưu lên máy chủ.
+// Xoá trắng rồi rời ô thì trả lại số cũ, không lưu: Number("") là 0, mà 0 ở "Giảm risk hẳn khi sụt"
+// làm mọi mảng báo "cắt", ở "Vốn tổng" làm mọi tỉ lệ vô nghĩa. Muốn 0 thật thì gõ 0.
 function BlurNumber({ value, onCommit, className = "input mono", step = "any", min }) {
   return (
     <input type="number" step={step} min={min} className={className} defaultValue={value ?? ""} key={value}
-      onBlur={(e) => { const n = numOr(e.target.value, null); if (n !== null && n !== value) onCommit(n); }} />
+      onBlur={(e) => {
+        if (e.target.value.trim() === "") { e.target.value = value ?? ""; return; }
+        const n = numOr(e.target.value, null);
+        if (n !== null && n !== value) onCommit(n);
+      }} />
   );
 }
 
