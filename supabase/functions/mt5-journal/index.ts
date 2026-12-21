@@ -41,11 +41,19 @@
 // nhất); app tự gắn vào lệnh khớp sau đó cùng mã + chiều (src/lib/spreadLog.js). Thêm "kind": "click" = giá Bán/Mua
 // đúng lúc bấm nút xác nhận trên sàn {sym, side, bid, ask, at, lot, open, sl, txt} → app đo trượt giá của sàn.
 //
+// Lệnh chờ (EA v2.98): "event": "pending", {login, accountName, at, orders: [{ticket, symbol, type (buy_limit / sell_stop …),
+// price, sl, tp, lot, setup, exp, digits, bid, ask}]} — gửi khi danh sách đổi và 5 phút một lần → ghi đè app_data
+// "mt5Pending:<login>"; alert-relay ?slnow=1 trả kèm "pending" cho bảng ON AIR trên TradingView (tradingview/_cdp/onair.mjs).
+//
+// Hẹn lệnh thứ 2 (EA v2.99, 21/12) — xem _shared/mt5Plan.ts: "plan_add" (nút Fib lúc chợ đóng) → app_data "mt5Plans";
+// "plans" {login} → EA nhận {ea: "<dòng>;<dòng>"}; "plan_status" {login, id, state, ticket, lot, price, msg, late, n} → tin Telegram.
+//
 // Deploy: supabase functions deploy mt5-journal --no-verify-jwt
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { normTf, reentryPlan, vnTime } from "../_shared/alertRecheck.ts";
 import { fillChat, shortSymbol } from "../_shared/mt5Fill.ts";
+import { addedText, applyStatus, eaRows, parsePlanAdd, type Plan, PLAN_KEY, planTelegram, prunePlans } from "../_shared/mt5Plan.ts";
 import { parseSlRow, SL_MOVE_PREFIX, slReplaces, slRowKey, type SlRow } from "../_shared/slBoard.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
@@ -95,6 +103,8 @@ Deno.serve(async (req) => {
   if (body.event === "sl") return await slEvent(body);
   if (body.event === "ttsl") return await ttslEvent(body);
   if (body.event === "spread") return await spreadEvent(body);
+  if (body.event === "pending") return await pendingEvent(body);
+  if (body.event === "plan_add" || body.event === "plans" || body.event === "plan_status") return await planEvent(body);
   const login = clean(body.login).replace(/\D/g, "");
   const ticket = clean(body.ticket).replace(/\D/g, "");
   const symbol = clean(body.symbol, 32);
@@ -382,4 +392,82 @@ async function spreadEvent(body: Record<string, unknown>) {
   );
   if (error) return json({ ok: false, error: error.message }, 500);
   return json({ ok: true, n: value.length });
+}
+
+// Lệnh chờ của một tài khoản (EA v2.98) → ghi đè app_data "mt5Pending:<login>"
+const PENDING_TYPES = ["buy_limit", "sell_limit", "buy_stop", "sell_stop", "buy_stop_limit", "sell_stop_limit"];
+async function pendingEvent(body: Record<string, unknown>) {
+  const n = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  const login = clean(body.login).replace(/\D/g, "");
+  if (!login || !Array.isArray(body.orders)) return json({ ok: false, error: "bad pending" }, 400);
+  const orders = (body.orders as Record<string, unknown>[]).slice(0, 100).filter((o) => o && typeof o === "object")
+    .map((o) => ({
+      ticket: clean(o.ticket).replace(/\D/g, ""), symbol: clean(o.symbol, 32), type: clean(o.type, 16).toLowerCase(),
+      price: n(o.price), sl: n(o.sl), tp: n(o.tp), lot: n(o.lot), setup: Math.round(n(o.setup)), exp: Math.round(n(o.exp)),
+      digits: Math.round(n(o.digits)), bid: n(o.bid), ask: n(o.ask),
+    }))
+    .filter((o) => o.ticket && o.symbol && PENDING_TYPES.includes(o.type) && o.price > 0);
+  const value = {
+    login, accountName: clean(body.accountName, 120), at: Math.round(n(body.at)) || Math.round(Date.now() / 1000),
+    receivedAt: new Date().toISOString(), orders,
+  };
+  if (body.test === true) return json({ ok: true, test: true, orders: orders.length });
+  const supabase = createClient(SUPABASE_URL, SERVICE_ROLE_KEY);
+  const userId = await ownerId(supabase);
+  if (!userId) return json({ ok: false, error: "no owner" }, 500);
+  const { error } = await supabase.from("app_data").upsert(
+    { user_id: userId, key: `mt5Pending:${login}`, value, updated_at: value.receivedAt },
+    { onConflict: "user_id,key" },
+  );
+  if (error) return json({ ok: false, error: error.message }, 500);
+  return json({ ok: true, orders: orders.length });
+}
+
+// ───────────── Hẹn lệnh thứ 2 ─────────────
+async function planEvent(body: Record<string, unknown>) {
+  const login = clean(body.login).replace(/\D/g, "");
+  if (!login) return json({ ok: false, error: "missing login" }, 400);
+  if (body.test === true) return json({ ok: true, test: true });
+  const supabase = createClient(SUPABASE_URL, SERVICE_ROLE_KEY);
+  const userId = await ownerId(supabase);
+  if (!userId) return json({ ok: false, error: "no owner" }, 500);
+  const { data } = await supabase.from("app_data").select("value").eq("user_id", userId).eq("key", PLAN_KEY).maybeSingle();
+  let list = (Array.isArray(data?.value) ? data!.value : []) as Plan[];
+  if (body.event === "plans") return json({ ok: true, ea: eaRows(list, login) });
+
+  const save = async () => {
+    list = prunePlans(list);
+    const { error } = await supabase.from("app_data").upsert(
+      { user_id: userId, key: PLAN_KEY, value: list, updated_at: new Date().toISOString() }, { onConflict: "user_id,key" });
+    return error?.message || "";
+  };
+  const token = async () => {
+    const { data: s } = await supabase.from("app_data").select("value").eq("user_id", userId).eq("key", "slReminderSettings").maybeSingle();
+    return (s?.value as { telegramBotToken?: string } | undefined)?.telegramBotToken;
+  };
+
+  if (body.event === "plan_add") {
+    const p = parsePlanAdd(body);
+    if (typeof p === "string") return json({ ok: false, error: p }, 400);
+    // bấm hai lần cùng một Fib → giữ hẹn cũ
+    const same = list.find((x) => x.login === p.login && x.exSym === p.exSym && x.entry === p.entry && x.sl === p.sl && x.state === "wait");
+    if (same) return json({ ok: true, id: same.id, dup: true });
+    list.push(p);
+    const err = await save();
+    if (err) return json({ ok: false, error: err }, 500);
+    const tg = await planTelegram(await token(), p, addedText(p), true);
+    return json({ ok: true, id: p.id, telegram: tg });
+  }
+
+  // plan_status
+  const id = clean(body.id, 24);
+  const i = list.findIndex((x) => x.id === id && x.login === login);
+  if (i < 0) return json({ ok: true, skipped: "no plan" });
+  const r = applyStatus(list[i], body);
+  if (r.plan === list[i]) return json({ ok: true, skipped: "no change", state: list[i].state });
+  list[i] = r.plan;
+  const err = await save();
+  if (err) return json({ ok: false, error: err }, 500);
+  const tg = await planTelegram(await token(), r.plan, r.text, r.cancelBtn);
+  return json({ ok: true, state: r.plan.state, telegram: tg });
 }

@@ -4,12 +4,14 @@
 //   eaWatch                         cảnh báo "EA chưa báo SL" đang mở, lệnh đã đóng tra từ hộp chờ
 //   slHist:<login>:<ticket>         lịch sử SL từng lệnh (giữ luôn)
 //   thinktraderSl                   bảng SL tài khoản ThinkTrader (không có EA, bot chỉ nhắc dời tay) — scripts/thinktrader-sl.mjs
+//   mt5Plans                        lệnh hẹn (hẹn lệnh thứ 2, EA v2.99) — mục 🗓 Lệnh hẹn, components/Mt5Plans.jsx
 //   thinktraderSlDone               ô tick "Đã dời" của bạn trên web: { <ticket>: { key: "<nến>|<SL mới>", at: ms } }
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Bell, BellOff, Eye, EyeOff, HelpCircle, RefreshCw } from "lucide-react";
 import { computeResult, fmtR, readLocalUi, safeGet, safeList, safeSet, writeLocalUi } from "../lib/helpers.js";
 import { DetailGroup, Field, Switch } from "./ui.jsx";
 import { VnSlSection } from "./VnSl.jsx";
+import { Mt5PlansSection } from "./Mt5Plans.jsx";
 import { isCryptoSymbol, nextRecheck, normTf, sessionRuleOf, vnTime } from "../../supabase/functions/_shared/alertRecheck.ts";
 import { shortSymbol } from "../../supabase/functions/_shared/mt5Fill.ts";
 import { openPositions, slAfter, SL_ICON } from "../../supabase/functions/_shared/slBoard.ts";
@@ -410,6 +412,7 @@ export function EaSlBody({ settings, onChange, resources, trades, data, vn }) {
           ))}
         </p>
       ) : null}
+      <Mt5PlansSection resources={resources} now={now} />
       <ThinkTraderSl data={data} trades={trades} now={now} />
       <VnSlSection trades={trades} resources={resources} now={now} {...(vn || {})} />
       <EaStats trades={trades} resources={resources} />

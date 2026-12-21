@@ -31,6 +31,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { groupKeyboard, normTf, RECHECK_DAYS, recheckFor, reentryId, reentryPlan, type Tf, vnTime } from "../_shared/alertRecheck.ts";
 import { fillChat, shortSymbol } from "../_shared/mt5Fill.ts";
+import { cancelPlan, type Plan, PLAN_KEY } from "../_shared/mt5Plan.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -204,7 +205,7 @@ async function handle(raw: string): Promise<Response> {
   const ownerRow = (settingsRows || []).find((r) => {
     const v = r.value as { telegramChatId?: string; telegramBotToken?: string };
     if (v?.telegramChatId && String(v.telegramChatId) === String(fromChatId)) return true;
-    if (!["ta", "tr", "ga", "gr", "n", "rn", "rx"].includes(kind) || !v?.telegramBotToken) return false;
+    if (!["ta", "tr", "ga", "gr", "n", "rn", "rx", "pc"].includes(kind) || !v?.telegramBotToken) return false;
     return (alertChat !== "" && alertChat === String(fromChatId)) || (fillChatId !== "" && fillChatId === String(fromChatId));
   });
   if (!ownerRow) return json({ ok: true, skipped: "chat mismatch" });
@@ -315,6 +316,31 @@ async function handle(raw: string): Promise<Response> {
     }
     notice = "🔕 Đã ngừng nhắc điền cho lệnh này.";
     messageSuffix = "\n\n🔕 Ngừng nhắc điền lệnh này.";
+  } else if (kind === "pc") {
+    // ❌ Huỷ hẹn lệnh thứ 2 (_shared/mt5Plan.ts): chưa đặt → huỷ luôn; đã đặt Limit → EA xoá ở lượt hỏi kế tiếp
+    const { data } = await supabase.from("app_data").select("value").eq("user_id", userId).eq("key", PLAN_KEY).maybeSingle();
+    const list = (Array.isArray(data?.value) ? data!.value : []) as Plan[];
+    const i = list.findIndex((p) => p.id === rest[0]);
+    if (i < 0) {
+      await answerCallback(botToken, cb.id, "Không tìm thấy lệnh hẹn này nữa.", true);
+      return json({ ok: true, skipped: "no plan" });
+    }
+    const res = cancelPlan(list[i]);
+    if (res.plan !== list[i]) {
+      list[i] = res.plan;
+      const { error: upErr } = await supabase.from("app_data").upsert(
+        { user_id: userId, key: PLAN_KEY, value: list, updated_at: new Date().toISOString() }, { onConflict: "user_id,key" });
+      if (upErr) {
+        await answerCallback(botToken, cb.id, "Lưu thất bại, thử lại nhé.");
+        return json({ error: upErr.message }, 500);
+      }
+    }
+    if (cb.message?.message_id && fromChatId) {
+      const label = res.done ? `✔️ ${res.plan.state === "cancelled" ? "Đã huỷ" : "Xong"} ${vnClock()}` : `⏳ Đang huỷ… ${vnClock()}`;
+      await editMarkup(botToken, fromChatId, cb.message.message_id, [[{ text: label, callback_data: "n|" }]]);
+    }
+    await answerCallback(botToken, cb.id, res.notice, true);
+    return json({ ok: true, kind, state: res.plan.state });
   } else if (kind === "rn" || kind === "rx") {
     // Tin khớp lệnh: không gỡ chữ, chỉ đổi nút — 🔁 ↔ ↩️ để bấm nhầm còn đổi lại được
     const res = await reentryAction(supabase, userId, rest[0], rest[1], kind, fromChatId, cb.message?.message_thread_id);

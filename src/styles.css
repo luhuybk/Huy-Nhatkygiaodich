@@ -3341,3 +3341,6 @@ button.nt-check:hover { filter: brightness(1.25); }
 .err-clip-names { color: var(--text-dim); font-size: 11.5px; max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .err-clip-msg { width: 100%; color: var(--win); font-size: 12px; }
 .row-btn.is-on { color: var(--win); }
+/* SL hiện tại — mục 🗓 Lệnh hẹn (components/Mt5Plans.jsx) */
+.plan-cancel { color: var(--loss); border-color: rgba(224, 97, 90, .45); }
+.plan-done { opacity: .75; margin-top: 4px; }

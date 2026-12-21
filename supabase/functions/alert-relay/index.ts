@@ -511,16 +511,20 @@ Deno.serve(async (req) => {
   }
   // Nút "SL → đường" trên Stream Deck (tradingview/_cdp/sl_line.mjs, 15/12): lệnh đang mở + SL hiện tại, tính y như trang
   // "SL hiện tại" của web (openPositions). Lệnh mới khớp chưa có dòng nến nào → lấy SL lúc vào lệnh trong hộp chờ mt5Inbox.
+  // 16/12: kèm "pending" = lệnh chờ từng tài khoản (EA v2.98) cho bảng ON AIR (tradingview/_cdp/onair.mjs).
   if (url.searchParams.get("slnow")) {
     if (!RELAY_KEY || url.searchParams.get("key") !== RELAY_KEY) return json({ error: "Sai khoá" }, 401);
     const owner = await loadOwner(supabase);
     if (!owner) return json({ error: "no settings" });
     const one = async (key: string) =>
       (await supabase.from("app_data").select("value").eq("user_id", owner.userId).eq("key", key).maybeSingle()).data?.value;
-    const [mv, ew, inbox, tt] = await Promise.all([
+    const [mv, ew, inbox, tt, pd] = await Promise.all([
       supabase.from("app_data").select("value").eq("user_id", owner.userId).like("key", `${SL_MOVE_PREFIX}%`),
       one(EA_WATCH_KEY), one("mt5Inbox"), one("thinktraderSl"),
+      // lệnh chờ từng tài khoản (EA v2.98, mt5-journal "event":"pending") → bảng ON AIR
+      supabase.from("app_data").select("value").eq("user_id", owner.userId).like("key", "mt5Pending:%"),
     ]);
+    const pending = ((pd.data || []) as { value: unknown }[]).map((r) => r.value).filter(Boolean);
     const rows = ((mv.data || []) as { value: SlRow }[]).map((r) => r.value).filter(Boolean);
     const gone = ((ew as { closed?: Record<string, string> } | null)?.closed) || {};
     const fills = new Map<string, { sl?: string | number; price?: string | number; time?: number }>();
@@ -548,7 +552,47 @@ Deno.serve(async (req) => {
       name: String(r.symbol || ""), side: r.side === "sell" ? "sell" : "buy", tf: "D1", sl: Number(r.sl) || 0, src: "think",
       slInit: 0, open: Number(r.open) || 0, newSl: Number(r.newSl) || 0, note: String(r.note || ""),
     }));
-    return json({ ok: true, now: new Date().toISOString(), positions, think: ttRows, thinkAt: (tt as { receivedAt?: string } | null)?.receivedAt || null });
+    return json({ ok: true, now: new Date().toISOString(), positions, think: ttRows, thinkAt: (tt as { receivedAt?: string } | null)?.receivedAt || null, pending });
+  }
+  // Lịch sử dời SL của các lệnh ĐÃ ĐÓNG ở một mã (nút "SL Lệnh Đóng" trên máy người dùng vẽ lại đường bậc thang để chép vào nhật ký):
+  // POST ?slhist=1&key=…&sym=AUDCAD → { ok, trades: [{ login, accountName, ticket, symbol, side, open, digits, openedAt, closedAt,
+  // closed, slInit, entries: [{ bar, st, old, nw }] }] } — mới nhất trước, tối đa 20 lệnh. bar = giây UTC lúc nến EA xét đóng.
+  if (url.searchParams.get("slhist")) {
+    if (!RELAY_KEY || url.searchParams.get("key") !== RELAY_KEY) return json({ error: "Sai khoá" }, 401);
+    const owner = await loadOwner(supabase);
+    if (!owner) return json({ error: "no settings" });
+    const sym = String(url.searchParams.get("sym") || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 20);
+    if (!sym) return json({ error: "thiếu sym" }, 400);
+    const one = async (key: string) =>
+      (await supabase.from("app_data").select("value").eq("user_id", owner.userId).eq("key", key).maybeSingle()).data?.value;
+    const [hs, ew, inbox] = await Promise.all([
+      supabase.from("app_data").select("value").eq("user_id", owner.userId).like("key", "slHist:%").ilike("value->>symbol", `%${sym}%`),
+      one(EA_WATCH_KEY), one("mt5Inbox"),
+    ]);
+    if (hs.error) return json({ error: hs.error.message }, 500);
+    const gone = ((ew as { closed?: Record<string, string> } | null)?.closed) || {};
+    const fills = new Map<string, number>(), shut = new Map<string, number>();
+    for (const m of (Array.isArray(inbox) ? inbox : []) as { event?: string; login?: string; ticket?: string; sl?: string; time?: number }[]) {
+      if (!m?.login || !m.ticket) continue;
+      const k = `${m.login}:${m.ticket}`;
+      if (m.event === "close") shut.set(k, Number(m.time) || 0);
+      else if (!m.event && Number(m.sl) > 0) fills.set(k, Number(m.sl));
+    }
+    type H = { login: string; ticket: string; symbol: string; side: string; open: number; digits: number; accountName: string;
+      openedAt?: number; closedAt?: number; entries: { bar: number; st: string; old: number; nw: number }[] };
+    const trades = ((hs.data || []) as { value: H }[]).map((r) => r.value).filter((h) => h && h.entries?.length)
+      .map((h) => {
+        const k = `${h.login}:${h.ticket}`;
+        return {
+          login: h.login, accountName: h.accountName, ticket: h.ticket, symbol: h.symbol, side: h.side, open: h.open, digits: h.digits,
+          openedAt: h.openedAt || 0, closedAt: h.closedAt || shut.get(k) || 0,
+          closed: !!(h.closedAt || gone[k] || shut.has(k)), slInit: fills.get(k) || 0,
+          entries: h.entries.map((e) => ({ bar: e.bar, st: e.st, old: e.old, nw: e.nw })),
+        };
+      })
+      .sort((a, b) => (b.entries[b.entries.length - 1].bar || 0) - (a.entries[a.entries.length - 1].bar || 0))
+      .slice(0, 20);
+    return json({ ok: true, now: new Date().toISOString(), trades });
   }
   const cleanMode = url.searchParams.get("clean");
   if (cleanMode) {
