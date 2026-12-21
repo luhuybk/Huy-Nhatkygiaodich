@@ -4,7 +4,7 @@ import { BookOpen, X, Pencil, ChevronRight, ChevronLeft, ChevronDown, Check, Cal
 import { AccountTag, CompletionBar, ShotGallery, ImagePreviewStrip as Strip, ConfirmButton, DangerConfirmButton, DetailGroup, DetailRow, FxWarning, MultiFilterSelect, RiskAlertBanner, StarRating, NoteText } from "./ui.jsx";
 import { SlHistoryGroup } from "./EaSl.jsx";
 import { logRangeLabel, logsForTrade, moodMeta } from "../lib/journeyLog.js";
-import { groupOf, marketRegimesOf, regimeGroupsOf, riskBandText, riskFit, stateName, stateRiskBand, tradeMacro, tradeRegime, tradeRiskBand, tradeState } from "../lib/marketRegime.js";
+import { gateRule, groupOf, marketRegimesOf, regimeGroupsOf, riskBandText, riskFit, stateName, stateRiskBand, tradeMacro, tradeRegime, tradeRiskBand, tradeState } from "../lib/marketRegime.js";
 import { fxDetailText } from "./FxStrength.jsx";
 import { BrokerReconcile } from "./BrokerReconcile.jsx";
 import { DnseImport } from "./DnseImport.jsx";
@@ -334,8 +334,8 @@ export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setu
                 <DetailRow label="Vĩ mô" value={`${tradeMacro(t).n}/2 — ${tradeMacro(t).items.map((x) => `${x.ok ? "✔" : "✘"} ${x.label}`).join(" · ")}`} />
               ) : null}
               {regimeState && stateRiskBand(regimeState) ? (
-                <DetailRow label={tradeMacro(t) ? "Khung vốn cuối" : "Khung vốn"}
-                  value={`${riskBandText(tradeRiskBand(t, regimeState))}${tradeMacro(t) && riskBandText(tradeRiskBand(t, regimeState)) !== riskBandText(stateRiskBand(regimeState)) ? ` (Ghost ${riskBandText(stateRiskBand(regimeState))})` : ""}${riskFit(t, regimeState) ? ` — đi ${t.riskPercent}%, ${({ in: "đúng khung", over: "vượt khung", under: "dưới khung" })[riskFit(t, regimeState)]}` : ""}`}
+                <DetailRow label={gateRule(t) ? "Cổng thị trường" : tradeMacro(t) ? "Khung vốn cuối" : "Khung vốn"}
+                  value={`${gateRule(t) ? (tradeRiskBand(t, regimeState).max === 0 ? "Đứng ngoài" : `Mở · mốc tuần ${riskBandText(tradeRiskBand(t, regimeState))}`) : riskBandText(tradeRiskBand(t, regimeState))}${!gateRule(t) && tradeMacro(t) && riskBandText(tradeRiskBand(t, regimeState)) !== riskBandText(stateRiskBand(regimeState)) ? ` (Ghost ${riskBandText(stateRiskBand(regimeState))})` : ""}${riskFit(t, regimeState) ? ` — đi ${t.riskPercent}%, ${({ in: "đúng khung", over: "vượt khung", under: "dưới khung" })[riskFit(t, regimeState)]}` : ""}`}
                   tone={riskFit(t, regimeState) === "over" ? "text-loss" : riskFit(t, regimeState) === "in" ? "text-win" : ""} />
               ) : null}
               {fxDetailText(t) ? <DetailRow prose label="Sức mạnh đồng tiền" value={fxDetailText(t)} /> : null}

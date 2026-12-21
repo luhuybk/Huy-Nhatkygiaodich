@@ -11,7 +11,7 @@ import { useAssetFilter } from "../lib/assetGroups.js";
 import {
   activeStates, cloneStates, emptyRegime, emptyState, GROUP_COLORS, groupOf, marketRegimesOf, REGIME_MIN_SAMPLE, REGIME_NONE, REGIME_TONES,
   regimeForAccount, regimeGroupsOf, regimeStats, riskBandText, riskFit, sameDayState, stateName, stateRiskBand, toneVars, tradeRegime, tradeState,
-  MACRO_KINDS, MACRO_LADDER, bandLevel, macroPct, regimeMacro, tradeMacro, tradeRiskBand,
+  MACRO_KINDS, MACRO_LADDER, bandLevel, gateRule, macroGate, regimeMacro, tradeMacro, tradeRiskBand,
 } from "../lib/marketRegime.js";
 
 const fmtPct = (v) => (v === null || v === undefined ? "—" : `${v.toFixed(1)}%`);
@@ -178,11 +178,16 @@ function RegimeRiskHint({ t, state, kind }) {
   const m = tradeMacro(t);
   const fit = riskFit(t, state);
   const pct = String(t.riskPercent || "").trim();
-  const why = m ? ` (Ghost ${riskBandText(ghost)}, vĩ mô ${m.n}/2)` : "";
+  const gate = gateRule(t);
+  const why = gate
+    ? (ghost.max === 0 ? " (chỉ số dưới EMA21)" : m ? ` (vĩ mô ${m.n}/2${m.kind === "vn" && m.n === 1 ? " — VN cần 2/2" : ""})` : "")
+    : m ? ` (Ghost ${riskBandText(ghost)}, vĩ mô ${m.n}/2)` : "";
   const prep = m && m.n === 2 && ghost.max === 0 ? " Vĩ mô ủng hộ — lọc sẵn mã, chờ chỉ số lên EMA21." : "";
   const text = band.max === 0
     ? `Khuyến nghị đứng ngoài${why}${fit === "over" ? ` — lệnh đang đi ${pct}%.` : "."}${prep}`
-    : `Khung vốn${m ? " cuối" : ""}: ${riskBandText(band)}${why}${fit ? ` — lệnh đang đi ${pct}%, ${FIT_TEXT[fit]}.` : " — chưa điền Rủi ro (%) ở mục 2."}`;
+    : gate
+      ? `Cổng mở${why} — đi theo mốc tuần (${riskBandText(band)})${fit ? `; lệnh đang đi ${pct}%, ${FIT_TEXT[fit]}.` : "; chưa điền Rủi ro (%) ở mục 2."}`
+      : `Khung vốn${m ? " cuối" : ""}: ${riskBandText(band)}${why}${fit ? ` — lệnh đang đi ${pct}%, ${FIT_TEXT[fit]}.` : " — chưa điền Rủi ro (%) ở mục 2."}`;
   return (
     <>
       <p className={`regime-risk-hint regime-fit-${fit || "none"}`}><Scale size={13} /> {text}</p>
@@ -194,7 +199,7 @@ function RegimeRiskHint({ t, state, kind }) {
 function MacroMissingHint({ t, kind }) {
   const m = t.macroCond && t.marketCond && t.macroCond.regimeId === t.marketCond.regimeId && t.macroCond.kind === kind ? t.macroCond : {};
   const left = MACRO_KINDS[kind].items.filter((x) => typeof m[x.id] !== "boolean").map((x) => x.label);
-  return <p className="field-hint macro-missing">Chưa tick vĩ mô ({left.join(", ")}) — khung đang theo Ghost, chưa trừ vĩ mô.</p>;
+  return <p className="field-hint macro-missing">Chưa tick vĩ mô ({left.join(", ")}) — {gateRule(t) ? "chưa biết cổng mở hay đóng." : "khung đang theo Ghost, chưa trừ vĩ mô."}</p>;
 }
 
 // Chip gọn cho thanh dính của form (mục lục bên phải / thanh đáy): khung vốn CUỐI và % đang đi — cuộn tới
@@ -218,7 +223,7 @@ export function RegimeRiskChip({ t, resources, onJump, className = "" }) {
   const sub = !macroOk ? "tick vĩ mô" : pct ? `đi ${pct}%` : "chưa ghi %";
   return (
     <button type="button" className={`risk-chip risk-chip-${tone} ${className}`} onClick={() => onJump(!macroOk ? "sec-1" : "sec-2")}
-      title={`Khung vốn ${macroOk && kind ? "cuối (Ghost + vĩ mô)" : "theo Ghost"}: ${riskBandText(band)}${fit ? ` — ${FIT_TEXT[fit]}` : ""}`}>
+      title={`${gateRule(t) ? (band.max === 0 ? "Cổng đóng" : "Cổng mở — mốc tuần") : `Khung vốn ${macroOk && kind ? "cuối (Ghost + vĩ mô)" : "theo Ghost"}`}: ${riskBandText(band)}${fit ? ` — ${FIT_TEXT[fit]}` : ""}`}>
       <Scale size={13} /> {band.max === 0 ? "Đứng ngoài" : riskBandText(band)} <small>{sub}</small>
     </button>
   );
@@ -506,8 +511,8 @@ function RiskDiscipline({ st, groups, onOpenTrade }) {
   );
 }
 
-// Bảng gộp Ghost × vĩ mô: mỗi ô = lệnh vào ở bậc khung Ghost đó với 2 / 1 / 0 xác nhận vĩ mô. Trong ô
-// ghi khung cuối theo luật, để thấy luật hạ khung có đúng chỗ không (ô bị hạ mà R vẫn dương → luật quá chặt).
+// Bảng Ghost × vĩ mô: mỗi ô = lệnh vào ở bậc khung Ghost đó với 2 / 1 / 0 xác nhận vĩ mô. Trong ô ghi kết quả
+// theo LUẬT CỔNG (được trade / đứng ngoài), để thấy cổng chặn có đúng chỗ không (ô bị chặn mà R vẫn dương → luật quá chặt).
 const MACRO_COLS = [
   { n: 2, label: "2 xác nhận" },
   { n: 1, label: "1 xác nhận" },
@@ -542,7 +547,7 @@ function MacroGrid({ st, regime }) {
       <h3 className="block-title" style={{ marginTop: 22 }}>Ghost × Vĩ mô {MACRO_KINDS[kind].label}</h3>
       <p className="field-hint">
         Hàng = khung vốn của trạng thái Ghost, cột = số món vĩ mô thuận ({MACRO_KINDS[kind].items.map((x) => `${x.label} ${x.want}`).join(" · ")}).
-        Dòng trên của ô là khung cuối theo luật gộp. {recorded ? `${recorded} lệnh đã ghi đủ vĩ mô.` : "Chưa lệnh nào ghi đủ 2 món vĩ mô — tick ở mục 1 form lệnh."}
+        Dòng trên của ô là kết quả theo luật cổng (từ 21/12/2026: chỉ số trên EMA21 và vĩ mô {kind === "vn" ? "đủ 2/2" : "từ 1/2"} thì được trade, mốc vốn theo tuần). {recorded ? `${recorded} lệnh đã ghi đủ vĩ mô.` : "Chưa lệnh nào ghi đủ 2 món vĩ mô — tick ở mục 1 form lệnh."}
       </p>
       <div className="table-wrap">
         <table className="table macro-grid">
@@ -553,7 +558,7 @@ function MacroGrid({ st, regime }) {
                 <td className="mono"><b>{riskBandText(MACRO_LADDER[lv])}</b></td>
                 {MACRO_COLS.map((c, ci) => (
                   <Fragment key={c.label}>
-                    {cell(st.macro[lv][ci], c.n === null ? "theo Ghost" : `→ ${riskBandText({ min: macroPct(lv, kind, c.n), max: macroPct(lv, kind, c.n) })}${lv === 0 && c.n === 2 ? " · lọc mã chờ" : ""}`)}
+                    {cell(st.macro[lv][ci], c.n === null ? "chưa rõ cổng" : lv > 0 && macroGate(kind, c.n) ? "→ được trade · mốc tuần" : `→ đứng ngoài${lv === 0 && c.n === 2 ? " · lọc mã chờ" : ""}`)}
                   </Fragment>
                 ))}
               </tr>

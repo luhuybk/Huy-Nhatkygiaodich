@@ -236,6 +236,7 @@ export function bandLevel(band) {
   return 1;
 }
 
+// BẢNG GỘP CŨ — chỉ còn dùng cho lệnh vào trước GATE_RULE_FROM (xem LUẬT CỔNG bên dưới).
 // Bảng gộp (chốt lại 06/12/2026 — đi MỘT con số, không đi khoảng). Mỗi hàng = bậc khung Ghost,
 // mỗi mảng = [0 xác nhận, 1 xác nhận, 2 xác nhận]. 0 = đứng ngoài.
 // 20/12/2026: BỎ MỐC 0,3% cho cổ phiếu (người dùng chốt) — mọi ô 0,3 thành đứng ngoài, không làm tròn lên 0,6.
@@ -265,11 +266,29 @@ export function macroAdjustBand(band, kind, n) {
   return { min: v, max: v };
 }
 
-// Khung vốn cuối của lệnh: một con số theo bảng gộp (khung Ghost × số xác nhận vĩ mô) khi đã tick đủ hai món; chưa tick thì là khung Ghost.
+// ── LUẬT CỔNG (từ 21/12/2026 — người dùng chốt, thay bảng gộp Ghost × Vĩ mô) ───────────────────────────────
+// Thị trường chung chỉ còn trả lời "được trade hay đứng ngoài":
+//   cổng MỞ  = trạng thái không phải "đứng ngoài" (chỉ số trên EMA21) VÀ vĩ mô đủ (US ≥ 1/2, VN = 2/2)
+//   cổng ĐÓNG = đứng ngoài.
+// Cổng mở thì đi theo MỐC TUẦN ở Phân bổ vốn (0,6 → 1,2 → 1,8: tuần lãi lên 1 mốc, tuần lỗ xuống 1 mốc, cả tuần
+// không có lệnh thì thử nước lại ở mốc thấp nhất) — range / EMA9 / độ dốc không còn quyết định vốn.
+// Kiểm 90 mã Exness 2007–2026: bỏ vĩ mô 0/2 là phần tạo khác biệt, chia mức theo khung Ghost không thêm lãi
+// (xem Sổ tay bài học "Đi vốn theo đường cong vốn tuần trước"). Ghost V3 bản 18 dùng đúng luật này.
+// Lệnh vào TRƯỚC ngày này vẫn chấm theo bảng gộp cũ, để thống kê "đúng khung / vượt khung" của quá khứ không đổi.
+export const GATE_RULE_FROM = "2026-12-21";
+export const GATE_BAND = { min: 0.6, max: 1.8 };
+export const gateRule = (t) => !t || !t.entryDate || String(t.entryDate) >= GATE_RULE_FROM;
+export const macroGate = (kind, n) => (kind === "vn" ? n === 2 : n >= 1);
+
+// Khung vốn cuối của lệnh. Luật cổng: đứng ngoài, hoặc cả dải mốc tuần (0,6–1,8%). Lệnh cũ: một con số theo bảng
+// gộp (khung Ghost × số xác nhận vĩ mô) khi đã tick đủ hai món; chưa tick thì là khung Ghost.
 export function tradeRiskBand(t, state) {
   const band = stateRiskBand(state);
   const m = tradeMacro(t);
-  return m ? macroAdjustBand(band, m.kind, m.n) : band;
+  if (!gateRule(t)) return m ? macroAdjustBand(band, m.kind, m.n) : band;
+  if (!band) return band;
+  if (band.max === 0 || (m && !macroGate(m.kind, m.n))) return { min: 0, max: 0 };
+  return { ...GATE_BAND };
 }
 
 export function riskFit(t, state) {

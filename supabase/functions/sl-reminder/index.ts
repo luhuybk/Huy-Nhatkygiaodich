@@ -575,7 +575,8 @@ function capRule(m: CapMarket) {
   const out = { ...CAP_R_RULE };
   (Object.keys(CAP_R_RULE) as CapRuleKey[]).forEach((k) => { out[k] = capNum(r[k], CAP_R_RULE[k]); });
   out.minUp = Math.max(0, Math.round(out.minUp));
-  return out;
+  // Luật theo tuần (chốt 21/12/2026 cho cổ phiếu): tuần lãi lên 1 mốc, tuần lỗ xuống 1 mốc, cả tuần không có lệnh về mốc thấp nhất.
+  return { ...out, weekly: !!r.weekly };
 }
 function capTierList(m: CapMarket) {
   const hold = capNum(m.holdTier, 0) > 0 ? capNum(m.holdTier, 0) : null;
@@ -601,7 +602,14 @@ function capRStats(plan: CapPlan, m: CapMarket, trades: Record<string, unknown>[
     }
     return { r, n };
   };
-  return { linked: names.size > 0, w1: sum(1), w2: sum(2), w4: sum(4) };
+  // Tuần này mảng có lệnh "sống" không (đóng trong tuần hoặc đang giữ) — như marketRStats.active ở web.
+  const active = trades.some((t) => {
+    if (!owns(t)) return false;
+    const closed = !(t.profit === "" || t.profit === null || t.profit === undefined) && Number.isFinite(Number(t.profit));
+    if (closed) { const d = String(t.exitDate || t.entryDate || ""); return !!d && d >= weekNow && d <= to; }
+    return !!t.entryDate && String(t.entryDate) <= to;
+  });
+  return { linked: names.size > 0, w1: sum(1), w2: sum(2), w4: sum(4), active };
 }
 function capSuggest(plan: CapPlan, m: CapMarket, st: ReturnType<typeof capRStats>, dd: { level: string }, weekNow: string) {
   const rule = capRule(m);
@@ -611,6 +619,17 @@ function capSuggest(plan: CapPlan, m: CapMarket, st: ReturnType<typeof capRStats
   let idx = -1;
   list.forEach((p, i) => { if (p <= base) idx = i; });
   if (idx < 0) idx = 0;
+  if (rule.weekly) {
+    // Bản chép nhánh weekly của suggestNextTier (web).
+    const inList = list[idx] === base;
+    let t = idx, hit = false;
+    if (dd.level === "cut") { t = 0; hit = true; }
+    else if (!st.active) { t = 0; hit = true; }
+    else if (st.w1.n && st.w1.r > 0) { if (dd.level !== "warn") { t = Math.min(list.length - 1, idx + 1); hit = true; } }
+    else if (st.w1.n && st.w1.r < 0) { t = Math.max(0, inList ? idx - 1 : idx); hit = true; }
+    const p = hit ? list[t] : base;
+    return { base, pct: p, action: p > base ? "up" : p < base ? "down" : "same" };
+  }
   let target = idx, fired = false, toHold = false, down = 0;
   if (st.w4.r <= rule.holdM && st.w4.n) toHold = true;
   if (dd.level === "cut") toHold = true;

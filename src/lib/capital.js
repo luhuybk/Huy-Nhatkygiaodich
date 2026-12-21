@@ -16,6 +16,11 @@ export const DD_CUT_DEFAULT = 12;
 //   holdM: 4 tuần ≤ ngưỡng → về mốc cầm chừng.
 //   upW1 + upM: 1 tuần ≥ upW1 VÀ 4 tuần ≥ upM → tăng 1 bậc (mỗi tuần tối đa 1 bậc).
 //   minUp: 1 tuần phải có ít nhất chừng này lệnh mới được tăng — 1 lệnh ăn 3R chưa nói lên gì.
+// LUẬT THEO TUẦN (rRule.weekly = true, chốt 21/12/2026 cho cổ phiếu): bỏ hết các ngưỡng trên —
+//   tuần lãi (R các lệnh đóng trong tuần > 0) → lên 1 mốc · tuần lỗ → xuống 1 mốc ·
+//   cả tuần không có lệnh nào (không đóng, không giữ) → về mốc thấp nhất để thử nước lại.
+//   Kiểm 90 mã Exness 2007–2026: sau tuần lãi lệnh +0,08R, sau tuần lỗ +0,016R; ngưỡng ±1R / ±2R hay "tối thiểu 2 lệnh"
+//   không cho kết quả tốt hơn "cứ lãi lên, cứ lỗ xuống". Sụt vốn chạm ngưỡng giảm hẳn vẫn kéo về cầm chừng.
 export const R_RULE_DEFAULT = { downW1: -2, downW2: -3, holdM: -5, upW1: 2, upM: 0, minUp: 2 };
 export const R_RULE_FIELDS = ["downW1", "downW2", "holdM", "upW1", "upM", "minUp"];
 
@@ -109,6 +114,7 @@ export function normalizeRRule(raw) {
   const out = {};
   R_RULE_FIELDS.forEach((k) => { out[k] = num(r[k], R_RULE_DEFAULT[k]); });
   out.minUp = Math.max(0, Math.round(out.minUp));
+  out.weekly = !!r.weekly;
   return out;
 }
 
@@ -833,7 +839,14 @@ export function marketRStats(m, trades, accounts, dateStr, plan = null) {
       missing: list.length - withR.length,
     };
   });
-  return { linked: names.size > 0, windows };
+  // Tuần này mảng có lệnh nào "sống" không: đóng trong tuần, hoặc đang giữ. Không có thì luật theo tuần cho thử nước lại.
+  const w1From = ranges[0].from;
+  const active = (trades || []).some((t) => {
+    if (!t || !owns(t)) return false;
+    if (computeResult(t).status === "closed") { const d = dateKey(t); return !!d && d >= w1From && d <= to; }
+    return !!t.entryDate && t.entryDate <= to;
+  });
+  return { linked: names.size > 0, windows, active };
 }
 
 const fmtRShort = (v) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Number(Math.abs(v).toFixed(1)).toString().replace(".", ",")}R`;
@@ -855,6 +868,25 @@ export function suggestNextTier(plan, m, stats, dd, dateStr) {
   // Khung nào chạm ngưỡng — để giao diện tô đúng ô đó.
   const hits = {};
   const { w1, w2, w4 } = stats.windows;
+  if (rule.weekly) {
+    // Luật theo tuần: mỗi tuần tối đa 1 mốc, lên hay xuống theo dấu của R tuần này.
+    const cur = list[idx] === base ? idx : idx + 0.5; // mức đang đi đã bị gỡ khỏi danh sách: nằm giữa hai mốc
+    let target = idx;
+    let fired = false;
+    if (dd && dd.level === "cut") { target = 0; fired = true; hits.dd = "hold"; reasons.push(`sụt vốn ${fmtPctVN(dd.pct, 1)}`); }
+    else if (!stats.active) { target = 0; fired = true; reasons.push("Cả tuần không có lệnh — tuần sau thử nước lại"); }
+    else if (w1.n && w1.r > 0) {
+      if (dd && dd.level === "warn") reasons.push(`tuần lãi ${fmtRShort(w1.r)} nhưng đang cảnh báo sụt vốn ${fmtPctVN(dd.pct, 1)} — chưa lên`);
+      else { target = Math.min(list.length - 1, Math.floor(cur) + 1); fired = true; hits.w1 = "up"; reasons.push(`tuần lãi ${fmtRShort(w1.r)} → lên 1 mốc`); }
+    } else if (w1.n && w1.r < 0) { target = Math.max(0, Math.ceil(cur) - 1); fired = true; hits.w1 = "down"; reasons.push(`tuần lỗ ${fmtRShort(w1.r)} → xuống 1 mốc`); }
+    else reasons.push(w1.n ? "Tuần hoà — giữ mốc" : "Tuần này chưa đóng lệnh nào — giữ mốc");
+    const pct = fired ? list[target] : base;
+    const action = pct > base ? "up" : pct < base ? "down" : "same";
+    if (action === "same" && fired && target === 0) reasons.push("đã ở mốc thấp nhất");
+    if (action === "same" && fired && hits.w1 === "up") reasons.push("đã ở mốc cao nhất");
+    const steps = Math.max(1, Math.abs(list.indexOf(pct) - (list.includes(base) ? list.indexOf(base) : idx)));
+    return { base, pct, action, reasons, rule, hold: action === "down" && pct === m.holdTier, hits, steps: action === "same" ? 0 : steps };
+  }
   let target = idx;
   let fired = false;
   let toHold = false;

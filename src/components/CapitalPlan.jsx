@@ -1211,10 +1211,19 @@ const RULE_LABELS = [
 function RuleEditor({ market, onSave, onCopyAll }) {
   const rule = normalizeRRule(market.rRule);
   const set = (k, v) => onSave({ ...market, rRule: normalizeRRule({ ...rule, [k]: v }) });
-  const isDefault = Object.keys(R_RULE_DEFAULT).every((k) => rule[k] === R_RULE_DEFAULT[k]);
+  const isDefault = !rule.weekly && Object.keys(R_RULE_DEFAULT).every((k) => rule[k] === R_RULE_DEFAULT[k]);
   return (
     <div className="cap-rp-rule">
-      <div className="cap-rp-rule-grid">
+      <label className="cap-rp-rule-weekly">
+        <input type="checkbox" checked={rule.weekly} onChange={(e) => set("weekly", e.target.checked)} />
+        <span><b>Theo tuần</b> — tuần lãi lên 1 mốc · tuần lỗ xuống 1 mốc · cả tuần không có lệnh thì về mốc thấp nhất (thử nước lại)</span>
+      </label>
+      {rule.weekly ? (
+        <p className="field-hint" style={{ margin: "6px 0 0" }}>
+          Đang dùng luật theo tuần nên các ngưỡng R bên dưới không áp dụng. R tuần tính trên lệnh ĐÃ ĐÓNG — lệnh đang giữ chưa tính, nếu đường cong vốn thật đi ngược thì chọn theo đường cong vốn.
+        </p>
+      ) : null}
+      <div className="cap-rp-rule-grid" style={rule.weekly ? { opacity: 0.45, pointerEvents: "none" } : undefined}>
         {RULE_LABELS.map(([k, label, unit]) => (
           <label key={k} className="cap-rp-rule-field">
             <span>{label}</span>
@@ -1273,14 +1282,18 @@ function RPerformancePanel({ plan, trades, resources, dds, today, weeks, onChang
           const action = s ? s.action : "none";
           const rule = s ? s.rule : normalizeRRule(m.rRule);
           const verdict = !s ? "Chưa có mức" : action === "none" ? "Chưa gắn tài khoản"
-            : action === "up" ? "Tăng 1 bậc" : action === "down" ? (s.hold ? "Về cầm chừng" : `Hạ ${s.steps || 1} bậc`) : "Giữ mức";
+            : action === "up" ? "Tăng 1 bậc" : action === "down" ? (rule.weekly && !stats.active ? "Thử nước lại" : s.hold && !rule.weekly ? "Về cầm chừng" : `Hạ ${s.steps || 1} bậc`) : "Giữ mức";
           // Ngưỡng viết tắt cho gọn thẻ; rê chuột vào ô có đủ chữ.
-          const thresholds = {
+          const thresholds = rule.weekly ? { w1: <>▼ lỗ · ▲ lãi</>, w2: <>—</>, w4: <>—</> } : {
             w1: <>▼{fmtRVN(rule.downW1)} ▲{fmtRVN(rule.upW1)}</>,
             w2: <>▼{fmtRVN(rule.downW2)}</>,
             w4: <><Shield size={9} style={{ verticalAlign: -1 }} />{fmtRVN(rule.holdM)}</>,
           };
-          const thresholdTip = {
+          const thresholdTip = rule.weekly ? {
+            w1: "Luật theo tuần: tuần lãi lên 1 mốc, tuần lỗ xuống 1 mốc, cả tuần không có lệnh thì về mốc thấp nhất",
+            w2: "Luật theo tuần không xét khung 2 tuần",
+            w4: "Luật theo tuần không xét khung 4 tuần",
+          } : {
             w1: `Hạ 1 bậc khi ≤ ${fmtRVN(rule.downW1)}; tăng 1 bậc khi ≥ ${fmtRVN(rule.upW1)} (kèm 4 tuần ≥ ${fmtRVN(rule.upM)}, tối thiểu ${rule.minUp} lệnh)`,
             w2: `Hạ 1 bậc khi ≤ ${fmtRVN(rule.downW2)}`,
             w4: `Về cầm chừng khi ≤ ${fmtRVN(rule.holdM)}`,
@@ -1290,6 +1303,7 @@ function RPerformancePanel({ plan, trades, resources, dds, today, weeks, onChang
               <div className="cap-rp-card-head">
                 <b className="cap-rp-card-name">{parentId ? <CornerDownRight size={12} className="cap-child-mark" /> : null}{marketColor(m, accounts) ? <span className="cap-mk-dot" /> : null}{m.name}</b>
                 {m.side ? <small className="cap-side-tag">phụ</small> : null}
+                {rule.weekly ? <small className="cap-side-tag" title="Luật theo tuần: lãi lên 1 mốc, lỗ xuống 1 mốc">theo tuần</small> : null}
                 <span className="cap-rp-verdict">{verdict}</span>
                 <button type="button" className={`row-btn ${openRule === m.id ? "row-btn-on" : ""}`} title="Luật gợi ý của mảng này"
                   onClick={() => setOpenRule(openRule === m.id ? null : m.id)}><Settings2 size={13} /></button>
