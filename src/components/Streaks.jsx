@@ -1,54 +1,333 @@
 import { useMemo, useState } from "react";
 import { Activity } from "lucide-react";
-import { ResponsiveContainer, ComposedChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, LabelList } from "recharts";
+import { ResponsiveContainer, ComposedChart, Area, Bar, Cell, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceArea, ReferenceLine } from "recharts";
 import { DashboardFilters } from "./Dashboard.jsx";
-import { ChartCard, StatCard } from "./ui.jsx";
+import { ChartLegend, StatCard } from "./ui.jsx";
 import { ACCENT, GRID, LOSS, MUTED, WIN, tooltipStyle } from "../lib/constants.js";
-import { expandAccountFilter, toFilterList, buildStreakCurve, closedOf, closedOfUSD, dateKey, fmt, fmtR, inRange, maxDrawdownR, streakErrorBreakdown, streakLadder } from "../lib/helpers.js";
+import { expandAccountFilter, toFilterList, buildRiskCurve, buildStreakCurve, closedOf, closedOfUSD, dateKey, fmt, fmtR, inRange, streakErrorBreakdown, streakExpectation, streakLadder } from "../lib/helpers.js";
 import { useAssetFilter } from "../lib/assetGroups.js";
 
 const THRESHOLDS = [2, 3, 4, 5];
 
-function streakText(s) {
-  const r = s.rCount ? ` · ${fmtR(s.r)}` : "";
-  return `${s.length} lệnh ${s.type === "win" ? "thắng" : "thua"}${r}`;
+const ddDate = (d) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(2, 4)}` : "");
+const ddRange = (a, b) => (a && b && a !== b ? `${ddDate(a)} → ${ddDate(b)}` : ddDate(b || a));
+const daysBetween = (a, b) => (a && b ? Math.max(0, Math.round((new Date(b + "T00:00:00") - new Date(a + "T00:00:00")) / 864e5)) : null);
+const typeWord = (t) => (t === "win" ? "thắng" : "thua");
+const OUTCOME_COLOR = { win: WIN, loss: LOSS, be: MUTED };
+// Ba biểu đồ xếp chồng dùng chung lề + bề rộng trục để từng lệnh thẳng cột với nhau.
+const CHART_MARGIN = { top: 8, right: 30, bottom: 0, left: 0 };
+const Y_WIDTH = 50;
+
+function TipBox({ children }) {
+  return <div style={{ ...tooltipStyle, padding: "8px 10px", lineHeight: 1.6 }}>{children}</div>;
 }
 
-// Chỉ chú thích ở đỉnh/đáy, và chỉ những chuỗi đủ dài — gắn nhãn cho mọi chuỗi thì
-// biểu đồ chỉ còn là một mảng chữ chồng lên nhau.
-function labelRenderer(points) {
-  return (props) => {
-    const p = points[props.index];
-    if (!p || !p.label) return null;
-    const up = p.streakType === "win";
-    // Chuỗi cuối cùng luôn nằm sát mép phải; canh giữa là chữ tràn ra ngoài khung và bị cắt.
-    const ratio = points.length > 1 ? props.index / (points.length - 1) : 0;
-    const anchor = ratio > 0.88 ? "end" : ratio < 0.12 ? "start" : "middle";
-    return (
-      <text x={props.x} y={props.y + (up ? -9 : 17)} textAnchor={anchor}
-        fill={up ? WIN : LOSS} fontSize={10.5} fontWeight={600}>
-        {p.label}
-      </text>
-    );
+function tipPoint(active, payload) {
+  if (!active || !payload || !payload.length) return null;
+  const p = payload[0].payload;
+  return p && p.date ? p : null;
+}
+
+function EquityTooltip({ active, payload }) {
+  const p = tipPoint(active, payload);
+  if (!p) return null;
+  return (
+    <TipBox>
+      <div style={{ color: MUTED }}>Lệnh {p.i} · {ddDate(p.date)} · {p.symbol}</div>
+      <div>Lệnh này: <b style={{ color: OUTCOME_COLOR[p.outcome] }}>{p.rr === null ? (p.outcome === "be" ? "hoà" : `${typeWord(p.outcome)} (chưa ghi rủi ro)`) : fmtR(p.rr)}</b></div>
+      <div>R cộng dồn: <b>{fmtR(p.cumR)}</b></div>
+      <div style={{ color: p.dd < -0.005 ? LOSS : WIN }}>{p.dd < -0.005 ? `Cách đỉnh ${fmtR(p.dd)} (đỉnh ${fmtR(p.peak)})` : "Đang ở đỉnh"}</div>
+      {p.run ? <div style={{ color: OUTCOME_COLOR[p.runType] }}>{p.run} lệnh {typeWord(p.runType)} liền</div> : null}
+    </TipBox>
+  );
+}
+
+// "20 lệnh gần nhất": mỗi ô một lệnh, cũ bên trái — nhìn là thấy đang thắng thua xen kẽ hay dồn cục.
+function RecentStrip({ points, count = 30 }) {
+  const list = points.slice(1).slice(-count);
+  if (!list.length) return null;
+  return (
+    <>
+      <div className="streak-strip">
+        {list.map((p) => (
+          <i key={p.i} style={{ background: OUTCOME_COLOR[p.outcome], opacity: p.outcome === "be" ? 0.45 : 1 }}
+            title={`${ddDate(p.date)} · ${p.symbol} · ${p.rr === null ? (p.outcome === "be" ? "hoà" : typeWord(p.outcome)) : fmtR(p.rr)}`} />
+        ))}
+      </div>
+      <div className="streak-meter-cap"><span>{list.length} lệnh gần nhất (cũ → mới)</span><span>xanh thắng · đỏ thua · xám hoà</span></div>
+    </>
+  );
+}
+
+function Meter({ ratio, tone }) {
+  const w = Math.max(0, Math.min(1, ratio || 0)) * 100;
+  return <div className="streak-meter"><span style={{ width: `${w}%`, background: tone === "win" ? WIN : tone === "warn" ? ACCENT : LOSS }} /></div>;
+}
+
+function NowPanel({ curve, risk }) {
+  const cur = curve.current;
+  const record = cur ? (cur.type === "win" ? curve.longestWin : curve.longestLoss) : null;
+  const atRecord = cur && record && cur.length >= record.length;
+  const deepest = risk.deepest;
+  const open = risk.open;
+  const dd = risk.currentDD;
+  const ddRatio = deepest && deepest.depth > 0 ? dd / deepest.depth : 0;
+  const ddTone = !open || dd < 0.005 ? "win" : ddRatio >= 0.5 ? "loss" : "warn";
+  const since = open ? risk.total - open.peakI : 0;
+  return (
+    <div className="streak-now">
+      <div className={`streak-now-card ${cur ? cur.type : ""}`}>
+        <span className="streak-now-label">Chuỗi hiện tại</span>
+        <span className={`streak-now-value ${cur ? (cur.type === "win" ? "text-win" : "text-loss") : ""}`}>
+          {cur ? `${cur.type === "win" ? "Thắng" : "Thua"} ${cur.length} lệnh liền` : "—"}
+        </span>
+        <span className="streak-now-sub">
+          {cur ? <>{cur.rCount ? <b>{fmtR(cur.r)}</b> : "chưa ghi rủi ro"} · từ {ddDate(cur.from)}</> : null}
+        </span>
+        {cur && record ? (
+          <>
+            <Meter ratio={cur.length / record.length} tone={cur.type === "win" ? "win" : "loss"} />
+            <div className="streak-meter-cap">
+              <span>{atRecord ? "Đang ngang kỷ lục" : `${cur.length} / ${record.length} lệnh`}</span>
+              <span>Kỷ lục {typeWord(cur.type)} liền: <b>{record.length} lệnh</b>{record.rCount ? ` (${fmtR(record.r)})` : ""}</span>
+            </div>
+          </>
+        ) : null}
+        <RecentStrip points={risk.points} />
+      </div>
+
+      <div className={`streak-now-card ${ddTone}`}>
+        <span className="streak-now-label">Sụt giảm hiện tại (cách đỉnh R)</span>
+        {risk.rCovered === 0 ? (
+          <>
+            <span className="streak-now-value">—</span>
+            <span className="streak-now-sub">Chưa lệnh nào ghi Rủi ro (số tiền) nên chưa tính được R.</span>
+          </>
+        ) : open && dd >= 0.005 ? (
+          <>
+            <span className={`streak-now-value ${ddTone === "loss" ? "text-loss" : "text-warn"}`}>{fmtR(-dd)}</span>
+            <span className="streak-now-sub">
+              Đỉnh <b>{fmtR(open.peak)}</b>{open.peakDate ? ` ngày ${ddDate(open.peakDate)}` : ""} · đã {since} lệnh chưa lên đỉnh mới · cần <b>{fmtR(dd)}</b> để gỡ
+            </span>
+            <Meter ratio={ddRatio} tone={ddTone} />
+            <div className="streak-meter-cap">
+              <span>{ddRatio >= 0.995 ? "Đang là đợt sụt sâu nhất" : `${Math.round(ddRatio * 100)}% của đợt sâu nhất`}</span>
+              <span>Sụt sâu nhất từng có: <b>{fmtR(-deepest.depth)}</b></span>
+            </div>
+            {open.depth - dd > 0.005 ? <div className="streak-now-note">Đáy đợt này là {fmtR(-open.depth)} ({ddDate(open.troughDate)}) — đã hồi được {fmtR(open.depth - dd)}.</div> : null}
+          </>
+        ) : (
+          <>
+            <span className="streak-now-value text-win">Đang ở đỉnh</span>
+            <span className="streak-now-sub">R cộng dồn <b>{fmtR(risk.cumR)}</b> — không có khoản sụt nào đang phải gỡ.</span>
+            {deepest ? (
+              <div className="streak-meter-cap" style={{ marginTop: 10 }}>
+                <span />
+                <span>Sụt sâu nhất từng có: <b>{fmtR(-deepest.depth)}</b> ({ddRange(deepest.startDate, deepest.troughDate)})</span>
+              </div>
+            ) : null}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Nhãn của vùng tô: canh theo vị trí vùng trên trục để chữ không tràn ra ngoài khung khi vùng nằm sát mép.
+// Nhãn "đang sụt" đặt ở đáy vùng: trên màn hẹp hai nhãn cùng nằm trên đỉnh sẽ đè lên nhau.
+function areaLabel(text, color, ratio, bottom) {
+  return ({ viewBox }) => {
+    if (!viewBox) return null;
+    const anchor = ratio > 0.78 ? "end" : ratio < 0.22 ? "start" : "middle";
+    const x = anchor === "end" ? viewBox.x + viewBox.width - 4 : anchor === "start" ? viewBox.x + 4 : viewBox.x + viewBox.width / 2;
+    return <text x={x} y={bottom ? viewBox.y + viewBox.height - 7 : viewBox.y + 14} textAnchor={anchor} fill={color} fontSize={11} fontWeight={600}>{text}</text>;
   };
 }
 
-function StreakTooltip({ active, payload }) {
-  if (!active || !payload || !payload.length) return null;
-  const p = payload[0].payload;
-  if (!p || !p.date) return null;
-  const win = p.streakType === "win";
+function RiskCharts({ risk, minLen }) {
+  const pts = risk.points;
+  const deepest = risk.deepest;
+  const open = risk.open && risk.currentDD >= 0.005 ? risk.open : null;
+  const showR = risk.rCovered > 0;
+  const bars = useMemo(() => pts.map((p) => ({
+    ...p,
+    // Lệnh chưa ghi rủi ro vẫn có một cột ±1 (nhạt) để chuỗi không bị hở.
+    bar: p.rr !== null ? p.rr : p.outcome === "win" ? 1 : p.outcome === "loss" ? -1 : 0,
+  })), [pts]);
+  const bands = risk.runs.filter((r) => r.length >= minLen);
+  const dateTick = (i) => ddDate((pts[i] || {}).date);
+  const axis = { tick: { fontSize: 10, fill: MUTED }, width: Y_WIDTH };
+  const hiddenX = <XAxis dataKey="i" scale="band" tick={false} axisLine={false} tickLine={false} height={4} />;
+
   return (
-    <div style={{ ...tooltipStyle, padding: "8px 10px", lineHeight: 1.6 }}>
-      <div style={{ color: MUTED }}>Lệnh {p.i} · {p.date} · {p.symbol}</div>
-      <div style={{ color: win ? WIN : LOSS, fontWeight: 600 }}>
-        {win ? "Thắng" : "Thua"} {p.streak} lệnh liên tiếp
+    <div className="chart-card">
+      {showR ? (
+        <>
+          <div className="chart-head">
+            <span className="chart-title">Đường R cộng dồn và các đợt sụt</span>
+            <span className="chart-sub">
+              Tính trên {risk.rCovered}/{risk.total} lệnh có ghi Rủi ro (số tiền). Khoảng hở giữa đường vàng và đường đỉnh chính là khoản đang sụt.
+            </span>
+          </div>
+          <div style={{ width: "100%", height: 280 }}>
+            <ResponsiveContainer>
+              <ComposedChart data={pts} margin={CHART_MARGIN} syncId="streak-risk">
+                <CartesianGrid stroke={GRID} strokeDasharray="3 3" />
+                {hiddenX}
+                <YAxis {...axis} tickFormatter={(v) => `${v}R`} domain={["auto", "auto"]} />
+                <ReferenceLine y={0} stroke={MUTED} strokeDasharray="4 4" />
+                {deepest ? (
+                  <ReferenceArea x1={deepest.peakI} x2={deepest.troughI} fill={LOSS} fillOpacity={0.13} stroke={LOSS} strokeOpacity={0.35}
+                    label={areaLabel(`Sụt sâu nhất ${fmtR(-deepest.depth)}`, LOSS, (deepest.peakI + deepest.troughI) / 2 / Math.max(1, pts.length - 1))} />
+                ) : null}
+                {open && open !== deepest ? (
+                  <ReferenceArea x1={open.peakI} x2={pts.length - 1} fill={ACCENT} fillOpacity={0.1} stroke={ACCENT} strokeOpacity={0.3}
+                    label={areaLabel(`Đang sụt ${fmtR(-risk.currentDD)}`, ACCENT, 1, true)} />
+                ) : null}
+                <Tooltip content={<EquityTooltip />} cursor={{ stroke: MUTED, strokeWidth: 1, strokeDasharray: "3 3" }} />
+                <Line type="stepAfter" dataKey="peak" stroke={MUTED} strokeWidth={1} strokeDasharray="4 3" dot={false} isAnimationActive={false} />
+                <Line type="linear" dataKey="cumR" stroke={ACCENT} strokeWidth={2} dot={false} isAnimationActive={false} />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+
+          <div className="streak-chart-block">
+            <span className="streak-chart-title">Cách đỉnh bao nhiêu R — càng sâu là càng sụt, chạm vạch 0 là đã gỡ xong</span>
+            <div style={{ width: "100%", height: 130 }}>
+              <ResponsiveContainer>
+                <ComposedChart data={pts} margin={CHART_MARGIN} syncId="streak-risk">
+                  <CartesianGrid stroke={GRID} strokeDasharray="3 3" />
+                  {hiddenX}
+                  <YAxis {...axis} tickFormatter={(v) => `${v}R`} domain={[(min) => Math.floor(min), 0]} />
+                  <Tooltip content={() => null} cursor={{ stroke: MUTED, strokeWidth: 1, strokeDasharray: "3 3" }} />
+                  <Area type="linear" dataKey="dd" stroke={LOSS} strokeWidth={1.5} fill={LOSS} fillOpacity={0.22} isAnimationActive={false} />
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        </>
+      ) : (
+        <div className="chart-head">
+          <span className="chart-title">Từng lệnh thắng / thua</span>
+          <span className="chart-sub">Chưa lệnh nào ghi Rủi ro (số tiền) nên chưa vẽ được đường R và các đợt sụt — điền ô Rủi ro khi nhập lệnh.</span>
+        </div>
+      )}
+
+      <div className={showR ? "streak-chart-block" : ""}>
+        <span className="streak-chart-title">
+          Từng lệnh (R) — dải màu là chuỗi từ {minLen} lệnh liền, số ở trên là độ dài chuỗi
+        </span>
+        <div style={{ width: "100%", height: 190 }}>
+          <ResponsiveContainer>
+            <ComposedChart data={bars} margin={{ ...CHART_MARGIN, top: 18 }} syncId="streak-risk">
+              <CartesianGrid stroke={GRID} strokeDasharray="3 3" vertical={false} />
+              <XAxis dataKey="i" scale="band" tick={{ fontSize: 10, fill: MUTED }} tickFormatter={dateTick} minTickGap={44} interval="preserveStartEnd" />
+              <YAxis {...axis} tickFormatter={(v) => `${v}R`} />
+              {bands.map((r) => (
+                <ReferenceArea key={r.startI} x1={r.startI} x2={r.endI} fill={r.type === "win" ? WIN : LOSS} fillOpacity={0.13}
+                  label={{ value: r.length, position: "insideTop", offset: -13, fill: r.type === "win" ? WIN : LOSS, fontSize: 11, fontWeight: 700 }} />
+              ))}
+              <ReferenceLine y={0} stroke={MUTED} />
+              <Tooltip content={showR ? () => null : <EquityTooltip />} cursor={{ fill: "rgba(255,255,255,0.06)" }} />
+              <Bar dataKey="bar" isAnimationActive={false} maxBarSize={14}>
+                {bars.map((p) => <Cell key={p.i} fill={OUTCOME_COLOR[p.outcome] || MUTED} fillOpacity={p.rr === null ? 0.4 : 1} />)}
+              </Bar>
+            </ComposedChart>
+          </ResponsiveContainer>
+        </div>
       </div>
-      <div>Lệnh này: {fmtR(p.rr)}</div>
-      <div style={{ color: MUTED }}>
-        Cộng dồn: {p.net > 0 ? "+" : ""}{p.net} lệnh · {fmtR(p.cumR)}
-      </div>
+
+      <ChartLegend items={[
+        ...(showR ? [
+          { color: "var(--accent)", label: "R cộng dồn" },
+          { color: "var(--text-dim)", label: "Đỉnh cũ (nét đứt)" },
+          { color: "var(--loss)", label: "Vùng đỏ: đợt sụt sâu nhất" },
+          ...(open && open !== deepest ? [{ color: "var(--accent)", label: "Vùng vàng: đợt đang sụt" }] : []),
+        ] : []),
+        { color: "var(--win)", label: "Lệnh thắng" },
+        { color: "var(--loss)", label: "Lệnh thua" },
+      ]} />
     </div>
+  );
+}
+
+function EpisodeTable({ risk }) {
+  const rows = [...risk.episodes].filter((e) => e.depth >= 0.005).sort((a, b) => b.depth - a.depth).slice(0, 6);
+  if (!rows.length) return <p className="empty-note">Chưa có đợt sụt nào trong khoảng đang xem.</p>;
+  return (
+    <div className="table-wrap">
+      <table className="table">
+        <thead>
+          <tr><th>Đợt sụt</th><th>Sâu</th><th>Từ đỉnh</th><th>Tới đáy</th><th>Lệnh trên đường xuống</th><th>Gỡ lại đỉnh</th><th>Cả đợt</th></tr>
+        </thead>
+        <tbody>
+          {rows.map((e, i) => {
+            const ongoing = e.recoveredI === null;
+            const down = e.troughI - e.peakI;
+            const whole = risk.span(e);
+            const days = daysBetween(e.startDate, ongoing ? risk.points[e.endI].date : e.recoveredDate);
+            const left = ongoing ? e.peak - risk.cumR : 0;
+            return (
+              <tr key={e.peakI} className={ongoing ? "streak-row-open" : ""}>
+                <td><b>#{i + 1}</b>{ongoing ? <span className="rec-chip rec-chip-warn" style={{ marginLeft: 6 }}>đang diễn ra</span> : null}</td>
+                <td className="text-loss"><b>{fmtR(-e.depth)}</b></td>
+                <td>{e.peakDate ? ddDate(e.peakDate) : "đầu kỳ"} <span className="err-note">({fmtR(e.peak)})</span></td>
+                <td>{ddDate(e.troughDate)} <span className="err-note">({fmtR(e.trough)})</span></td>
+                <td>{down} lệnh <span className="err-note">({e.losses} thua{e.wins ? `, ${e.wins} thắng` : ""}{e.be ? `, ${e.be} hoà` : ""})</span></td>
+                <td>
+                  {ongoing
+                    ? <span className="text-loss">Chưa gỡ — còn cách đỉnh {fmtR(-left)}</span>
+                    : <>{ddDate(e.recoveredDate)} <span className="err-note">(sau {e.recoveredI - e.troughI} lệnh)</span></>}
+                </td>
+                <td>{whole} lệnh{days !== null ? <span className="err-note"> · {days} ngày</span> : null}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function ExpectTable({ data }) {
+  if (!data || !data.rows.length) return <p className="empty-note">Cần có cả lệnh thắng lẫn lệnh thua mới ước lượng được.</p>;
+  const verdict = data.longest > data.expectedLongest * 1.4 + 1
+    ? <>dài hơn hẳn mức xác suất — xem bảng <b>Ngưỡng tâm lý</b> và <b>Lỗi setup trong chuỗi thua</b> bên dưới để biết có phải càng thua càng đánh tệ.</>
+    : <>nằm trong mức bình thường của xác suất — đây là giá phải trả của hệ thống, không phải dấu hiệu bạn đánh sai.</>;
+  return (
+    <>
+      <p className="field-hint" style={{ marginBottom: 10 }}>
+        Tỷ lệ thắng <b>{data.winRate.toFixed(0)}%</b> trên {data.n} lệnh thì riêng xác suất đã cho ra chuỗi thua dài nhất khoảng <b>{data.expectedLongest} lệnh</b>.
+        Dài nhất của bạn là <b>{data.longest} lệnh</b> — {verdict}
+      </p>
+      <div className="table-wrap">
+        <table className="table">
+          <thead>
+            <tr><th>Chuỗi thua dài</th><th>Bạn đã gặp</th><th>Theo xác suất</th><th>Nhịp gặp</th><th>Nhận xét</th></tr>
+          </thead>
+          <tbody>
+            {data.rows.map((r) => {
+              const heavy = r.actual > r.expected * 1.5 + 1;
+              const light = r.expected >= 2 && r.actual < r.expected * 0.5;
+              return (
+                <tr key={r.k}>
+                  <td><b>từ {r.k} lệnh liền</b></td>
+                  <td>{r.actual} lần</td>
+                  <td>~{r.expected >= 10 ? r.expected.toFixed(0) : r.expected.toFixed(1)} lần</td>
+                  <td>cứ ~{Math.round(r.every)} lệnh một lần</td>
+                  <td className={heavy ? "text-loss" : light ? "text-win" : "err-note"}>
+                    {heavy ? "Dày hơn ngẫu nhiên" : light ? "Thưa hơn ngẫu nhiên" : r.actual === 0 ? "Chưa gặp — rồi sẽ gặp" : "Bình thường"}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="field-hint" style={{ marginTop: 8 }}>
+        "Theo xác suất" coi mỗi lệnh độc lập với lệnh trước. Dùng cột "Nhịp gặp" để chọn mức rủi ro: chuỗi thua nào cứ vài chục lệnh gặp một lần thì tài khoản phải chịu được.
+      </p>
+    </>
   );
 }
 
@@ -166,9 +445,6 @@ function ErrorInStreakTable({ data, minLen, hasCatalog }) {
   );
 }
 
-const ddDate = (d) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(2, 4)}` : "");
-const ddRange = (a, b) => (a && b && a !== b ? `${ddDate(a)} → ${ddDate(b)}` : ddDate(b || a));
-
 export function StreakPage({ trades, resources, setupErrors }) {
   const [scope, setScope] = useState("");
   const [range, setRange] = useState("");
@@ -186,18 +462,9 @@ export function StreakPage({ trades, resources, setupErrors }) {
   const closed = singleAccount ? closedOf(scoped) : closedOfUSD(scoped, resources);
   const curve = useMemo(() => buildStreakCurve(closed), [closed]);
   const ladder = useMemo(() => streakLadder(closed), [closed]);
-  const dd = useMemo(() => maxDrawdownR(closed), [closed]);
+  const risk = useMemo(() => buildRiskCurve(closed), [closed]);
+  const expect = useMemo(() => streakExpectation(curve), [curve]);
   const errorSplit = useMemo(() => streakErrorBreakdown(curve, setupErrors, minLen), [curve, setupErrors, minLen]);
-
-  // Nhãn gắn vào bản sao, không sửa dữ liệu gốc — đổi ngưỡng là vẽ lại chứ không tích tụ.
-  const points = useMemo(() => {
-    const marked = curve.points.map((p) => ({ ...p, label: "" }));
-    curve.streaks.forEach((s) => {
-      const keep = s.length >= minLen || s === curve.longestWin || s === curve.longestLoss || s === curve.costliestLoss;
-      if (keep && marked[s.endIndex]) marked[s.endIndex].label = streakText(s);
-    });
-    return marked;
-  }, [curve, minLen]);
 
   const scopeBar = (
     <DashboardFilters asset={asset} multi resources={resources} account={scope} onAccount={setScope} range={range} onRange={setRange}
@@ -216,82 +483,61 @@ export function StreakPage({ trades, resources, setupErrors }) {
     );
   }
 
-  const cur = curve.current;
-  const showR = curve.rCovered > 0;
+  const deepest = risk.deepest;
+  const slowest = risk.slowest;
+  const slowDays = slowest ? daysBetween(slowest.startDate, slowest.recoveredI === null ? risk.points[slowest.endI].date : slowest.recoveredDate) : null;
 
   return (
     <div>
       {scopeBar}
-      <p className="field-hint" style={{ marginBottom: 12 }}>
-        Mỗi lệnh thắng đẩy đường cong lên 1, mỗi lệnh thua kéo xuống 1 — nên mỗi đoạn lên hoặc xuống liền mạch
-        chính là một chuỗi, và đỉnh/đáy là chỗ chuỗi đứt. Đường R chạy song song để thấy một chuỗi thua dài
-        thực ra tốn bao nhiêu: thua 10 lệnh mà chỉ mất 6R nghĩa là bạn cắt lỗ tốt.
-        {curve.beCount ? ` Bỏ qua ${curve.beCount} lệnh hòa (không làm đứt chuỗi).` : ""}
-      </p>
 
-      <div className="stat-grid stat-grid-5">
-        <StatCard label="Chuỗi hiện tại"
-          value={cur ? `${cur.length} lệnh ${cur.type === "win" ? "thắng" : "thua"}` : "—"}
-          tone={cur ? (cur.type === "win" ? "win" : "loss") : ""}
-          sub={cur && cur.rCount ? fmtR(cur.r) : "chưa ghi rủi ro"} />
+      <NowPanel curve={curve} risk={risk} />
+
+      <h4 className="rec-title" style={{ marginTop: 4 }}>Kỷ lục trong khoảng đang xem</h4>
+      <div className="stat-grid stat-grid-5" style={{ marginBottom: 8 }}>
         <StatCard label="Chuỗi thắng dài nhất"
           value={curve.longestWin ? `${curve.longestWin.length} lệnh` : "—"} tone="win"
-          sub={curve.longestWin && curve.longestWin.rCount ? fmtR(curve.longestWin.r) : ""} />
+          sub={curve.longestWin ? `${curve.longestWin.rCount ? `${fmtR(curve.longestWin.r)} · ` : ""}${ddRange(curve.longestWin.from, curve.longestWin.to)}` : ""} />
         <StatCard label="Chuỗi thua dài nhất"
           value={curve.longestLoss ? `${curve.longestLoss.length} lệnh` : "—"} tone="loss"
-          sub={curve.longestLoss && curve.longestLoss.rCount ? `${fmtR(curve.longestLoss.r)} · ${fmtR(curve.longestLoss.r / curve.longestLoss.rCount)}/lệnh` : ""} />
+          sub={curve.longestLoss ? `${curve.longestLoss.rCount ? `${fmtR(curve.longestLoss.r)} · ` : ""}${ddRange(curve.longestLoss.from, curve.longestLoss.to)}` : ""} />
         <StatCard label="Chuỗi thua tốn nhất"
           value={curve.costliestLoss ? fmtR(curve.costliestLoss.r) : "—"} tone="loss"
-          sub={curve.costliestLoss ? `${curve.costliestLoss.length} lệnh · ${curve.costliestLoss.to}` : "chưa lệnh nào ghi rủi ro"} />
+          sub={curve.costliestLoss ? `${curve.costliestLoss.length} lệnh thua liền · ${ddDate(curve.costliestLoss.to)}` : "chưa lệnh nào ghi rủi ro"} />
         <StatCard label="Sụt sâu nhất (Max DD)"
-          value={dd.r ? fmtR(-dd.r) : "—"} tone="loss"
-          sub={dd.r ? `${dd.losses} thua${dd.wins ? ` + ${dd.wins} thắng xen giữa` : ""}${dd.be ? ` + ${dd.be} hoà` : ""} · ${ddRange(dd.from, dd.to)}` : (dd.count ? "chưa từng sụt" : "chưa lệnh nào ghi rủi ro")} />
+          value={deepest ? fmtR(-deepest.depth) : "—"} tone="loss"
+          sub={deepest
+            ? `${deepest.troughI - deepest.peakI} lệnh: ${deepest.losses} thua${deepest.wins ? `, ${deepest.wins} thắng` : ""}${deepest.be ? `, ${deepest.be} hoà` : ""} · ${ddRange(deepest.startDate, deepest.troughDate)}`
+            : (risk.rCovered ? "chưa từng sụt" : "chưa lệnh nào ghi rủi ro")} />
+        <StatCard label="Lâu gỡ nhất"
+          value={slowest ? `${risk.span(slowest)} lệnh` : "—"} tone={slowest && slowest.recoveredI === null ? "loss" : "warn"}
+          sub={slowest ? `${slowDays !== null ? `${slowDays} ngày · ` : ""}${slowest.recoveredI === null ? "chưa gỡ lại đỉnh" : `gỡ xong ${ddDate(slowest.recoveredDate)}`}` : ""} />
       </div>
-      {dd.r ? (
-        <p className="field-hint" style={{ marginTop: -12, marginBottom: 12 }}>
-          <b>Sụt sâu nhất</b> là đường R cộng dồn tụt từ đỉnh xuống đáy — lệnh thắng xen giữa vẫn tính chung cả đợt, nên luôn ≥ "chuỗi thua tốn nhất"
-          (chỉ cộng các lệnh thua liền nhau). Cùng số với Max Drawdown (R) ở Tổng quan khi chọn cùng bộ lọc.
-          {" "}{dd.recovered ? `Đợt này đã gỡ lại đỉnh ngày ${ddDate(dd.recoveredDate)}.` : "Đợt này chưa gỡ lại đỉnh cũ."}
-          {dd.current > 0.005 && Math.abs(dd.current - dd.r) > 0.005 ? ` Hiện đang cách đỉnh ${fmtR(-dd.current)}.` : ""}
-        </p>
-      ) : null}
+      <p className="field-hint" style={{ marginBottom: 14 }}>
+        <b>Chuỗi thua</b> chỉ đếm các lệnh thua LIỀN nhau (có 1 lệnh thắng là đứt). <b>Đợt sụt</b> tính từ đỉnh R xuống đáy, lệnh thắng xen giữa vẫn tính chung —
+        nên Max DD luôn ≥ chuỗi thua tốn nhất, và trùng số Max Drawdown (R) ở Tổng quan khi cùng bộ lọc.
+        {curve.beCount ? ` Lệnh hoà (${curve.beCount}) không làm đứt chuỗi.` : ""}
+      </p>
 
-      <div className="scope-bar" style={{ marginTop: 12 }}>
-        <span className="field-label" style={{ marginRight: 4 }}>Chuỗi đáng chú ý từ:</span>
+      <div className="scope-bar" style={{ marginTop: 0 }}>
+        <span className="field-label" style={{ marginRight: 4 }}>Tô chuỗi từ:</span>
         {THRESHOLDS.map((n) => (
           <button key={n} type="button" className={`chip-btn ${minLen === n ? "chip-active" : ""}`} onClick={() => setMinLen(n)}>
             {n} lệnh
           </button>
         ))}
-        <span className="field-hint" style={{ margin: "0 0 0 6px" }}>Dùng cho cả chú thích trên biểu đồ lẫn bảng lỗi bên dưới. Chuỗi dài nhất và tốn nhất luôn được chú thích.</span>
+        <span className="field-hint" style={{ margin: "0 0 0 6px" }}>Dùng cho dải màu ở biểu đồ từng lệnh và bảng lỗi bên dưới.</span>
       </div>
 
-      <ChartCard title="Đường cong chuỗi thắng / thua"
-        subtitle={showR ? `Trục phải tính R trên ${curve.rCovered}/${curve.total} lệnh có ghi Rủi ro (số tiền)` : "Chưa lệnh nào ghi Rủi ro (số tiền) nên không vẽ được đường R"}
-        height={360}
-        legend={showR ? [
-          { color: "var(--accent)", label: "Số lệnh cộng dồn (trục trái)" },
-          { color: "var(--text-dim)", label: "R cộng dồn (trục phải)" },
-        ] : null}>
-        <ResponsiveContainer>
-          <ComposedChart data={points} margin={{ top: 26, right: 16, bottom: 10, left: 0 }}>
-            <CartesianGrid stroke={GRID} strokeDasharray="3 3" />
-            <XAxis dataKey="i" tick={{ fontSize: 10, fill: MUTED }} minTickGap={28} />
-            {/* Nới hai đầu trục để đỉnh/đáy không nằm sát mép — chú thích ở đó sẽ đè lên trục hoành. */}
-            <YAxis yAxisId="net" tick={{ fontSize: 10, fill: MUTED }} width={42} allowDecimals={false}
-              domain={[(min) => min - 1, (max) => max + 1]} />
-            {showR ? <YAxis yAxisId="r" orientation="right" tick={{ fontSize: 10, fill: MUTED }} width={46} domain={["auto", "auto"]} /> : null}
-            <ReferenceLine yAxisId="net" y={0} stroke={MUTED} strokeDasharray="4 4" />
-            <Tooltip content={<StreakTooltip />} cursor={{ stroke: MUTED, strokeWidth: 1, strokeDasharray: "3 3" }} />
-            {showR ? <Line yAxisId="r" type="monotone" dataKey="cumR" stroke={MUTED} strokeWidth={1.5} strokeDasharray="5 3" dot={false} /> : null}
-            <Line yAxisId="net" type="linear" dataKey="net" stroke={ACCENT} strokeWidth={2} dot={false} isAnimationActive={false}>
-              <LabelList dataKey="label" content={labelRenderer(points)} />
-            </Line>
-          </ComposedChart>
-        </ResponsiveContainer>
-      </ChartCard>
+      <RiskCharts risk={risk} minLen={minLen} />
 
-      <h4 className="rec-title">Ngưỡng tâm lý — chất lượng lệnh theo trạng thái trước đó</h4>
+      <h4 className="rec-title" style={{ marginTop: 18 }}>Các đợt sụt sâu nhất</h4>
+      <EpisodeTable risk={risk} />
+
+      <h4 className="rec-title" style={{ marginTop: 18 }}>Chuỗi thua dài cỡ nào là bình thường?</h4>
+      <ExpectTable data={expect} />
+
+      <h4 className="rec-title" style={{ marginTop: 18 }}>Ngưỡng tâm lý — chất lượng lệnh theo trạng thái trước đó</h4>
       <p className="field-hint" style={{ marginBottom: 10 }}>
         Mỗi lệnh được xếp theo chuỗi đang có NGAY TRƯỚC khi vào lệnh. Chỗ winrate và R tụt hẳn xuống
         là ngưỡng nên dừng tay.

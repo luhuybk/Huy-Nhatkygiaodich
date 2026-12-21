@@ -2604,6 +2604,85 @@ export function buildStreakCurve(closed) {
   };
 }
 
+// Một lượt đi qua mọi lệnh đã đóng cho trang Chuỗi: đường R cộng dồn, đỉnh cũ, khoảng cách tới đỉnh,
+// TỪNG ĐỢT SỤT (đỉnh → đáy → gỡ lại) và dải chuỗi thắng/thua theo cùng một trục số lệnh — để ba biểu
+// đồ xếp chồng khớp nhau từng lệnh. Lệnh không ghi rủi ro vẫn chiếm một chỗ trên trục (R coi như 0),
+// lệnh hoà không làm đứt chuỗi. Độ sâu đợt sụt lớn nhất luôn bằng maxDrawdownR(closed).r.
+export function buildRiskCurve(closed) {
+  const sorted = sortedByCloseDate(closed);
+  const points = [{ i: 0, date: "", symbol: "", outcome: "", rr: null, cumR: 0, peak: 0, dd: 0, run: 0, runType: "" }];
+  const episodes = [];
+  const runs = [];
+  let cum = 0, peak = 0, peakI = 0, peakDate = "", ep = null, run = null, rCovered = 0;
+
+  sorted.forEach((x, k) => {
+    const i = k + 1;
+    const date = dateKey(x.t) || "";
+    const outcome = x.r.outcome === "win" || x.r.outcome === "loss" ? x.r.outcome : "be";
+    const rr = x.r.rr !== null && Number.isFinite(x.r.rr) ? x.r.rr : null;
+    if (rr !== null) { cum += rr; rCovered += 1; }
+
+    if (cum >= peak - 1e-9) {
+      if (ep) { ep.recoveredI = i; ep.recoveredDate = date; ep = null; }
+      peak = Math.max(peak, cum); peakI = i; peakDate = date;
+    } else {
+      if (!ep) {
+        ep = { peakI, peakDate, peak, startDate: date, depth: 0, troughI: i, troughDate: date, trough: cum,
+          recoveredI: null, recoveredDate: "", endI: i, wins: 0, losses: 0, be: 0, _w: 0, _l: 0, _b: 0 };
+        episodes.push(ep);
+      }
+      if (outcome === "win") ep._w += 1; else if (outcome === "loss") ep._l += 1; else ep._b += 1;
+      ep.endI = i;
+      if (peak - cum > ep.depth + 1e-9) {
+        ep.depth = peak - cum; ep.troughI = i; ep.troughDate = date; ep.trough = cum;
+        ep.wins = ep._w; ep.losses = ep._l; ep.be = ep._b;
+      }
+    }
+
+    if (outcome !== "be") {
+      if (!run || run.type !== outcome) { run = { type: outcome, length: 0, r: 0, rCount: 0, startI: i, endI: i, from: date, to: date }; runs.push(run); }
+      run.length += 1; run.endI = i; run.to = date;
+      if (rr !== null) { run.r += rr; run.rCount += 1; }
+    }
+    points.push({ i, date, symbol: x.t.symbol || "", outcome, rr, cumR: cum, peak, dd: Math.min(0, cum - peak),
+      run: run ? run.length : 0, runType: run ? run.type : "" });
+  });
+
+  episodes.forEach((e) => { delete e._w; delete e._l; delete e._b; });
+  const last = points[points.length - 1];
+  const open = episodes.length && episodes[episodes.length - 1].recoveredI === null ? episodes[episodes.length - 1] : null;
+  const deepest = episodes.reduce((b, e) => (!b || e.depth > b.depth ? e : b), null);
+  // Lâu gỡ nhất: số lệnh từ đỉnh tới lúc vượt lại đỉnh (đợt chưa gỡ thì tính tới lệnh cuối).
+  const span = (e) => (e.recoveredI === null ? e.endI : e.recoveredI) - e.peakI;
+  const slowest = episodes.reduce((b, e) => (!b || span(e) > span(b) ? e : b), null);
+  return {
+    points, episodes, runs, rCovered, total: sorted.length,
+    deepest, slowest, open,
+    cumR: last.cumR, peak: last.peak, peakI, peakDate,
+    currentDD: open ? Math.max(0, last.peak - last.cumR) : 0,
+    span,
+  };
+}
+
+// Chuỗi thua dài cỡ nào là "bình thường" với tỷ lệ thắng này? Coi các lệnh độc lập, xác suất thua q:
+// số chuỗi thua dài từ k lệnh trong N lệnh ≈ q^k × (1 + (N − k) × p). So với số lần đã gặp thật để biết
+// chuỗi thua đến từ xác suất (chịu được) hay dày hơn ngẫu nhiên (đánh tệ đi sau khi thua).
+export function streakExpectation(curve) {
+  const streaks = curve.streaks || [];
+  const n = curve.total || 0;
+  const wins = streaks.filter((s) => s.type === "win").reduce((a, s) => a + s.length, 0);
+  if (!n || !wins || wins === n) return null;
+  const p = wins / n, q = 1 - p;
+  const lossRuns = streaks.filter((s) => s.type === "loss");
+  const longest = lossRuns.reduce((m, s) => Math.max(m, s.length), 0);
+  const expectedLongest = Math.max(1, Math.round(Math.log(Math.max(n * p, 1.0001)) / Math.log(1 / q)));
+  const rows = [2, 3, 4, 5, 6, 8, 10, 12, 15, 20].map((k) => {
+    const expected = k > n ? 0 : Math.pow(q, k) * (1 + (n - k) * p);
+    return { k, actual: lossRuns.filter((s) => s.length >= k).length, expected, every: 1 / (p * Math.pow(q, k)) };
+  }).filter((r) => r.actual > 0 || r.expected >= 0.3);
+  return { n, p, q, winRate: p * 100, longest, expectedLongest, rows };
+}
+
 // ——— Báo cáo theo kỳ (tuần / tháng) theo tài khoản ———
 // Tuần tính từ Thứ 2 đến Chủ nhật, đúng nhịp làm việc — không phải 7 ngày trôi từ hôm nay.
 export function weekStart(dateStr) {

@@ -226,10 +226,14 @@ export const PAGE_HELP = {
   },
   streaks: {
     title: "Chuỗi thắng / thua",
-    what: "Xem các chuỗi thắng liên tiếp và thua liên tiếp, và quan trọng nhất: sau mấy lệnh thua thì bạn bắt đầu đánh tệ đi (ngưỡng nên dừng tay).",
+    what: "Trả lời ba câu: mình đang ở đâu (đang thắng/thua mấy lệnh liền, đang cách đỉnh bao nhiêu R), tệ nhất từng tới đâu (chuỗi thua dài nhất, sụt sâu nhất), và sau mấy lệnh thua thì bắt đầu đánh tệ đi.",
     steps: [
-      "Đường cong: thắng thì đi lên 1 bước, thua đi xuống 1 bước. Mỗi đoạn lên/xuống liền là một chuỗi.",
+      "Hai thẻ trên cùng là HIỆN TẠI: chuỗi đang chạy và khoản đang sụt so với đỉnh R. Thanh ngang so với kỷ lục của chính bạn — đầy thanh là đang ở mức tệ nhất từng có.",
+      "Biểu đồ trên: đường vàng là R cộng dồn, nét đứt là đỉnh cũ. Vùng đỏ là đợt sụt sâu nhất (Max DD), vùng vàng là đợt đang sụt.",
+      "Biểu đồ giữa: đang cách đỉnh bao nhiêu R. Chạm vạch 0 là đã gỡ xong.",
+      "Biểu đồ dưới: mỗi cột một lệnh (xanh thắng, đỏ thua, cao thấp theo R). Dải màu + con số ở trên là chuỗi thắng/thua liền.",
       "Hai ô dễ nhầm: \"Chuỗi thua tốn nhất\" chỉ cộng các lệnh thua LIỀN NHAU (có 1 lệnh thắng là đứt). \"Sụt sâu nhất (Max DD)\" tính cả đợt tụt từ đỉnh xuống đáy, lệnh thắng xen giữa vẫn tính chung — nên luôn lớn hơn hoặc bằng, và trùng số Max Drawdown (R) ở Tổng quan.",
+      "Bảng \"Chuỗi thua dài cỡ nào là bình thường\": với tỷ lệ thắng của bạn thì chuỗi thua bao nhiêu lệnh là chuyện xác suất, bao lâu gặp một lần.",
       "Bảng \"Ngưỡng tâm lý\": xếp lệnh theo tình trạng ngay trước đó (sau 1 thua, sau 2 thua…). Chỗ winrate tụt hẳn chính là lúc nên nghỉ.",
       "Bảng \"Lỗi setup trong chuỗi thua\" cho biết lúc thua liền bạn hay mắc lỗi gì.",
     ],
