@@ -3702,7 +3702,7 @@ function tradeCodeSortKey(code) {
   return p ? `${p.yy}|${p.prefix}|${String(p.num).padStart(6, "0")}|${String(p.sub).padStart(3, "0")}` : null;
 }
 
-export function tradeSortValue(t, key, resources) {
+export function tradeSortValue(t, key, resources, tagsOf) {
   const num = (v) => (v === "" || v === null || v === undefined || Number.isNaN(Number(v)) ? null : Number(v));
   const str = (v) => (v ? String(v).toLowerCase() : null);
   const r = computeResult(t);
@@ -3718,6 +3718,8 @@ export function tradeSortValue(t, key, resources) {
     case "setup": return str(t.setup);
     case "timeframe": return str(t.timeframe);
     case "asset": return assetGroupInfo(assetGroupOf(t, resources)).order;
+    // Có lỗi → Home-run → Lỗ đủ → Thường → Chưa chấm; lệnh dính hai loại đứng ngay trước nhóm chỉ dính loại đầu.
+    case "type": { const tags = tagsOf ? tagsOf(t) : []; return tags.length ? tags.map((x) => x.rank).join("").padEnd(3, "9") : null; }
     case "riskPercent": return num(t.riskPercent);
     // Quy đổi USD trước khi so sánh, nếu không lệnh VNĐ luôn nằm ở cực trị của cột này.
     case "profit": return tradeProfitUSD(t, resources);
@@ -3751,14 +3753,14 @@ export function normalizeSort(sort) {
     .map((s) => ({ key: s.key, dir: s.dir === "asc" ? "asc" : "desc" }));
 }
 
-export function sortTrades(trades, sort, resources) {
+export function sortTrades(trades, sort, resources, tagsOf) {
   const levels = normalizeSort(sort);
   if (!levels.length) return trades;
   return [...trades].sort((a, b) => {
     for (const { key, dir } of levels) {
       const mul = dir === "asc" ? 1 : -1;
-      const av = tradeSortValue(a, key, resources);
-      const bv = tradeSortValue(b, key, resources);
+      const av = tradeSortValue(a, key, resources, tagsOf);
+      const bv = tradeSortValue(b, key, resources, tagsOf);
       if (av === null && bv === null) continue; // cùng trống thì để cấp sau phân định
       if (av === null) return 1; // ô trống luôn xuống cuối, bất kể chiều sắp xếp
       if (bv === null) return -1;
@@ -3822,11 +3824,12 @@ const CSV_COLUMNS = [
   ["Lỗi đã ghi", (t) => t.mistakeNote || ""],
 ];
 
-export function tradesToCsv(trades) {
+export function tradesToCsv(trades, tagsOf) {
   // Bọc mọi ô trong dấu nháy kép và nhân đôi nháy bên trong — an toàn với dấu phẩy, xuống dòng, tiếng Việt.
   const cell = (v) => `"${String(v === null || v === undefined ? "" : v).replace(/"/g, '""')}"`;
-  const lines = [CSV_COLUMNS.map(([label]) => cell(label)).join(",")];
-  trades.forEach((t) => lines.push(CSV_COLUMNS.map(([, get]) => cell(get(t))).join(",")));
+  const columns = [...CSV_COLUMNS, ["Loại lệnh", (t) => (tagsOf ? tagsOf(t) : []).map((x) => x.name).join(" + ")]];
+  const lines = [columns.map(([label]) => cell(label)).join(",")];
+  trades.forEach((t) => lines.push(columns.map(([, get]) => cell(get(t))).join(",")));
   // BOM để Excel nhận đúng UTF-8, nếu không tiếng Việt sẽ hiện thành ký tự lạ.
   return "﻿" + lines.join("\r\n");
 }
@@ -3989,7 +3992,8 @@ export function accountOptions(accounts) {
   return out;
 }
 
-export function applyFilters(trades, filters, resources) {
+// tagsOf: hàm lệnh → tag loại lệnh (useTradeTags), cần cho ô lọc "Loại lệnh".
+export function applyFilters(trades, filters, resources, tagsOf) {
   const accountWanted = expandAccountFilter(filters.account, resources && resources.accounts);
   const q = filters.q ? symbolSearchKey(filters.q) : "";
   const codeQ = isCodeQuery(filters.q);
@@ -4006,6 +4010,7 @@ export function applyFilters(trades, filters, resources) {
     if (!filterMatches(t.psychology, filters.psychology)) return false;
     if (filters.asset && toFilterList(filters.asset).length && !filterMatches(assetGroupInfo(assetGroupOf(t, resources)).label, toFilterList(filters.asset))) return false;
     if (filters.grade && !gradeMatches(t.tradeGrade, filters.grade)) return false;
+    if (filters.type && !(tagsOf ? tagsOf(t) : []).some((x) => x.id === filters.type)) return false;
     if (filters.setupError) {
       const state = tradeErrorState(t);
       if (filters.setupError === "clean" && state !== "clean") return false;

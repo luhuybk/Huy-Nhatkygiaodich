@@ -4,6 +4,7 @@ import { AlertTriangle, Check, Download, ImageOff, Printer, RotateCw, X } from "
 import { computeResult, fmtHold, fmtMoney, fmtR, holdHours, mistakeImages, reviewEntries, tradeCurrency, todayStr } from "../lib/helpers.js";
 import { fmtDateVN, printableImage, weekdayVN } from "../lib/printTrades.js";
 import { NOTE_FIELDS, binderInfo, filing, pageName, pageTotal, samePicture, sheetCount, tally, unitKey } from "../lib/binder.js";
+import { TYPE_INFO } from "../lib/tradeTypes.js";
 import { entryTypeLabel, fmtSlip, fmtSpreadPct, slipOf, spreadPctOf } from "../lib/spreadLog.js";
 import { exportPdf } from "../lib/exportPdf.js";
 import { fxDetailText } from "./FxStrength.jsx";
@@ -84,8 +85,8 @@ const PROMPT = {
 
 // Khung chung của cả ba trang. Lỗ đục ở cạnh dài phía trên: cất vào bìa thì xoay ngang bìa, lật lên như lịch để bàn.
 // Tai ghi mã lệnh nằm ở cạnh dưới, sát góc phải, chữ xoay dọc: khi bìa dựng đứng trên kệ thì đó chính là góc trên bên
-// phải của tờ giấy và chữ nằm ngang, lật mép là tìm ra lệnh. Trang 1 mang màu của bìa, trang 2 và 3 màu trung tính để
-// lệnh chuyển bìa thì chỉ phải in lại trang 1.
+// phải của tờ giấy và chữ nằm ngang, lật mép là tìm ra lệnh. Trang 1 mang màu của bìa, trang 2 và 3 màu trung tính: lật
+// mép thấy tai có màu là biết sang lệnh khác.
 function Sheet({ t, page, color, title, chip, children }) {
   return (
     <section className={`bd-sheet ${page === 1 ? "is-info" : "is-pic"}`} style={{ "--bd": color }} data-code={t.code || ""} data-page={page}>
@@ -104,6 +105,8 @@ function Sheet({ t, page, color, title, chip, children }) {
   );
 }
 
+// Tag loại lệnh, có trên cả ba trang: lật tới trang nào cũng biết đang xem lệnh gì.
+const Types = ({ ids }) => ids.map((id) => <span key={id} className="bd-type" style={{ "--tg": TYPE_INFO[id].color }}>{TYPE_INFO[id].name.toUpperCase()}</span>);
 const Side = ({ t }) => <span className={`print-dir ${t.direction === "sell" ? "is-sell" : ""}`}>{t.direction === "sell" ? "SELL" : "BUY"}</span>;
 const Hand = ({ children, lines = 12 }) => <div className="bd-hand"><span>{children}</span>{Array.from({ length: lines }, (_, i) => <i key={i} />)}</div>;
 
@@ -135,9 +138,9 @@ function InfoPage({ unit, cfg, resources, setupErrors, skills }) {
   const [notesRef, notesFit] = useFit(3, t);
   return (
     <Sheet t={t} page={1} color={info.color}
-      chip={<span className="bd-binder">{(t.account || "—").toUpperCase()} · BÌA {info.no} · {info.name.toUpperCase()}</span>}
+      chip={<span className="bd-binder">{(t.account || "—").toUpperCase()} · BÌA {info.no}</span>}
       title={<>
-        <span className="bd-symbol">{t.symbol || "—"}</span><Side t={t} /><span className="bd-rr">{fmtR(r.rr)}</span>
+        <span className="bd-symbol">{t.symbol || "—"}</span><Side t={t} /><span className="bd-rr">{fmtR(r.rr)}</span><Types ids={unit.types} />
         <span className="bd-outcome">{outcome}{r.profit === null ? "" : ` · ${fmtMoney(r.profit, cur)}`}</span>
       </>}>
       {why.length ? <p className="bd-why"><b>Vì sao ở bìa này:</b> {why.join(" · ")}</p> : null}
@@ -178,8 +181,8 @@ function InfoPage({ unit, cfg, resources, setupErrors, skills }) {
   );
 }
 
-// Trang 2, 3: một ảnh chart chiếm hết bề ngang tờ giấy. Chỉ ghi những gì ít khi sửa (mã, ngày giờ, R) để sửa ghi chú
-// trên web thì không phải in lại hai trang tốn mực này.
+// Trang 2, 3: một ảnh chart chiếm hết bề ngang tờ giấy. Chỉ ghi những gì ít khi sửa (mã, loại lệnh, ngày giờ, R) để sửa
+// ghi chú trên web thì không phải in lại hai trang tốn mực này.
 function ChartPage({ unit, page, resources, image, state, onState }) {
   const { t } = unit;
   const both = samePicture(t);
@@ -189,6 +192,11 @@ function ChartPage({ unit, page, resources, image, state, onState }) {
   const r = computeResult(t);
   const hold = holdHours(t);
   const out = page === 3 || both;
+  const at = [
+    page === 2 ? `${both ? "vào " : ""}${dayTime(t.entryDate, t.entryTime)}` : "",
+    out ? `${both ? "thoát " : ""}${dayTime(t.exitDate, t.exitTime)}` : "",
+    out && hold > 0 ? `giữ ${fmtHold(hold)}` : "",
+  ].filter(Boolean);
   return (
     <Sheet t={t} page={page} color="#333"
       chip={<span className="bd-acc">{t.account}</span>}
@@ -196,10 +204,8 @@ function ChartPage({ unit, page, resources, image, state, onState }) {
         <span className="bd-kind">{pageName(t, page).toUpperCase()}</span>
         <span className="bd-symbol">{t.symbol || "—"}</span><Side t={t} />
         {out ? <span className="bd-rr">{fmtR(r.rr)}</span> : null}
-        <span className="bd-when">
-          {page === 2 ? <>{both ? "vào " : ""}{dayTime(t.entryDate, t.entryTime)}</> : null}
-          {out ? <>{both ? <br /> : null}{both ? "thoát " : ""}{dayTime(t.exitDate, t.exitTime)}{hold > 0 ? ` · giữ ${fmtHold(hold)}` : ""}</> : null}
-        </span>
+        <Types ids={unit.types} />
+        <span className="bd-when">{at.join(" · ")}</span>
       </>}>
       <div className="bd-chart-img" style={{ aspectRatio: String(Math.max(1.4, ratio)) }}>
         {state === "failed" ? <div className="print-noimg"><ImageOff size={28} /><p>Không tải được ảnh, tờ này sẽ không in</p><p className="print-link">{src}</p></div>

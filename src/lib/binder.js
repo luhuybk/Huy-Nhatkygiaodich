@@ -3,26 +3,24 @@
 // Mỗi tài khoản có 4 bìa riêng, bộ giấy của một lệnh nằm trong ĐÚNG MỘT bìa → không in trùng. Web nhớ tới
 // từng TRANG: tờ nào kẹt hay thất lạc thì chỉ in lại đúng tờ đó → không in sót.
 //
-// Bốn bìa, xét theo thứ tự ưu tiên (lệnh dính nhiều bìa thì vào bìa đứng trước). Dữ liệu ghi bằng chữ A–D, còn
-// màn hình và giấy ghi bằng SỐ 1–4, vì chữ D trùng với mã của tài khoản Trading - Dài (D-26-001).
-//   4 (D)  Lỗi       đã ghi lỗi (setup, tâm lý, vào / giữ / thoát lệnh), xếp "Giao dịch Tồi", hoặc một trụ chấm thấp
-//   2 (B)  Home-run  từ +2R, hoặc đã tick 🚀
-//   3 (C)  Lỗ đủ     từ −0,8R trở xuống mà không dính lỗi nào — thua đúng luật
-//   1 (A)  Thường    phần còn lại (thắng nhỏ, thua nhỏ, hoà)
-// Lỗi đứng trước Home-run: lệnh thắng lớn mà đánh sai luật là lệnh nguy hiểm nhất, phải nằm ở bìa Lỗi.
+// Bốn bìa = bốn loại lệnh (luật xếp loại và thứ tự ưu tiên nằm ở lib/tradeTypes.js). Dữ liệu ghi bằng chữ A–D, còn màn
+// hình và giấy ghi bằng SỐ 1–4, vì chữ D trùng với mã của tài khoản Trading - Dài (D-26-001).
+//   1 (A) Thường · 2 (B) Home-run · 3 (C) Lỗ đủ · 4 (D) Lỗi
+// Lệnh dính nhiều loại thì nằm ở bìa của loại đứng trước (Lỗi → Home-run → Lỗ đủ → Thường), còn tag trên giấy ghi đủ.
 //
 // copies = "all": bìa 1 thành "Tất cả" (đủ mọi lệnh), lệnh thuộc bìa 2 / 3 / 4 in thêm một bộ cho bìa đó.
 import { avgPillarScore, computeResult, dateKey, todayStr, uid } from "./helpers.js";
 import { parseTradeCode } from "./tradeCode.js";
-import { hasAnyError, printableImage, setupErrorNames } from "./printTrades.js";
+import { printableImage } from "./printTrades.js";
+import { PILLARS, TYPE_CFG, TYPE_INFO, tradeTypes } from "./tradeTypes.js";
 
-export const BINDER_CFG = { hrR: 2, lossR: 0.8, starMax: 3, copies: "one" };
+export const BINDER_CFG = { ...TYPE_CFG, copies: "one" };
 export const BINDER_IDS = ["A", "B", "C", "D"];
 const META = {
-  A: { no: 1, name: "Thường", color: "#64748b" },
-  B: { no: 2, name: "Home-run", color: "#2e8b57" },
-  C: { no: 3, name: "Lỗ đủ", color: "#b45309" },
-  D: { no: 4, name: "Lỗi", color: "#c0392b" },
+  A: { no: 1, name: "Thường", color: TYPE_INFO.A.color },
+  B: { no: 2, name: "Home-run", color: TYPE_INFO.B.color },
+  C: { no: 3, name: "Lỗ đủ", color: TYPE_INFO.C.color },
+  D: { no: 4, name: "Lỗi", color: TYPE_INFO.D.color },
 };
 const vn = (n) => String(n).replace(".", ",");
 
@@ -39,40 +37,10 @@ export function binderInfo(id, cfg) {
   return { id, ...META[id], name, rule, label: `Bìa ${META[id].no} · ${name}` };
 }
 
-const PILLARS = [["ratingKnowledge", "Kiến thức"], ["ratingSkill", "Kỹ năng"], ["ratingRisk", "Quản trị vốn"], ["ratingPsychology", "Tâm lý"]];
-// Các ô chọn sẵn cũng là lời tự nhận lỗi: Tâm lý chọn gì khác "Không lỗi" là có lỗi; Vào / Giữ / Thoát chọn
-// "Bốc đồng", "Quá muộn", "Thoát chậm"… là có lỗi. Danh sách do người dùng tự sửa ở Tài nguyên nên dò theo chữ;
-// mục tự thêm mà không có chữ nào dưới đây thì coi là không lỗi.
-const CLEAN_MIND = /^(không lỗi|không có|không|tốt|ổn|bình thường|bình tĩnh)/i;
-const BAD_MOVE = /quá sớm|quá muộn|bốc đồng|ra xa|muốn thoát|cảm tính|sợ|chậm|sai|đuổi giá|fomo/i;
-function selfReported(t) {
-  const out = [];
-  if (/^sai/i.test(String(t.setupNote || "").trim())) out.push(String(t.setupNote).trim());
-  const mind = String(t.psychology || "").trim();
-  if (mind && !CLEAN_MIND.test(mind)) out.push(`Tâm lý: ${mind}`);
-  [["Vào", t.entrySkill], ["Trong lệnh", t.inTradeSkill], ["Thoát", t.exitSkill]].forEach(([k, v]) => { const s = String(v || "").trim(); if (s && BAD_MOVE.test(s)) out.push(`${k}: ${s}`); });
-  return out;
-}
-
-// Lệnh thuộc bìa nào và VÌ SAO (in luôn lý do lên trang 1). errors = bộ lỗi setup, để đổi id thành tên.
+// Lệnh thuộc bìa nào và VÌ SAO (in luôn lý do lên trang 1), kèm mọi loại của lệnh để in tag.
 export function classifyTrade(t, cfg, errors) {
-  const c = { ...BINDER_CFG, ...(cfg || {}) };
-  const rr = computeResult(t).rr;
-  const why = [];
-  if (hasAnyError(t)) {
-    const names = setupErrorNames(t, errors);
-    if (names.length) why.push(`Lỗi setup: ${names.join(", ")}`);
-    else if ((t.setupErrors || []).length) why.push("Có lỗi setup");
-    if (t.hasMistake) why.push("Lỗi thực thi");
-  }
-  why.push(...selfReported(t));
-  PILLARS.forEach(([k, label]) => { const v = Number(t[k]) || 0; if (v > 0 && v <= c.starMax) why.push(`${label} ${v}★`); });
-  if (String(t.tradeGrade || "").startsWith("toi")) why.push("Giao dịch Tồi");
-  if (why.length) return { id: "D", why };
-  if (rr !== null && rr >= c.hrR) return { id: "B", why: [] };
-  if (t.homeRun) return { id: "B", why: ["Đã tick 🚀 home-run"] };
-  if (rr !== null && rr <= -c.lossR) return { id: "C", why: ["Lỗ đủ mà không ghi lỗi nào"] };
-  return { id: "A", why: [] };
+  const types = tradeTypes(t, cfg, errors);
+  return { ...types[0], types: types.map((x) => x.id) };
 }
 
 export function requiredBinders(t, cfg, errors) {
@@ -123,11 +91,12 @@ const PARTS = [
 const SHARED_PIC = hash("=");
 const NO_PIC = hash("");
 export const sheetSig = (t) => PARTS.map(([, , f]) => hash(f(t))).join(".");
+const typesText = (ids) => [...ids].map((id) => (TYPE_INFO[id] || { name: id }).name).join(" + ");
 const rrOf = (t) => { const rr = computeResult(t).rr; return rr === null ? null : Math.round(rr * 100) / 100; };
 
 // Giấy đã in (log) khác lệnh hiện tại ở đâu → { names, pages, fresh }. names rỗng = giấy còn đúng.
 // fresh = trang lúc in chưa có ảnh nên chưa ra giấy, nay đã dán ảnh: in thêm chứ không phải in lại.
-export function sheetChanges(log, t) {
+export function sheetChanges(log, t, tags) {
   if (!log) return { names: [], pages: [], fresh: [] };
   const names = [];
   const pages = [];
@@ -143,6 +112,7 @@ export function sheetChanges(log, t) {
   const rr = rrOf(t);
   if ((log.r === null || log.r === undefined) !== (rr === null) || (rr !== null && Math.abs(Number(log.r) - rr) >= 0.1)) add("số R", [1, 3]);
   if (log.code && t.code && log.code !== t.code) add(`mã (giấy ghi ${log.code})`, [1, 2, 3]);
+  if (log.tags && tags && log.tags !== tags) add(`loại lệnh (giấy ghi ${typesText(log.tags)})`, [1, 2, 3]);
   const real = realPages(t, pages);
   return { names, pages: names.length && !real.length ? pagesOf(t) : real, fresh: realPages(t, fresh) };
 }
@@ -157,7 +127,8 @@ export function sheetLacks(t) {
 }
 
 // ---- Sổ ghi nhớ đã in (khoá "printBinder" trên máy chủ) ----------------------------------------
-// items: { idLệnh: { A: { at, sig, r, code, acc + an (id + tên tài khoản), b (lượt in), n (in lần mấy), miss: [trang còn thiếu] } } }
+// items: { idLệnh: { A: { at, sig, r, code, tags (các loại lệnh ghi trên giấy, "DC"), acc + an (id + tên tài khoản), b (lượt in),
+//                         n (in lần mấy), miss: [trang còn thiếu] } } }
 // skip:  { idLệnh: "A" }  — các bìa mà lệnh này được quyết định KHÔNG in
 // batches: các lượt in gần nhất, để huỷ ghi nhớ khi bấm nhầm
 // Bản ghi không có `an` là kiểu một tờ dọc có cả hai ảnh (chỉ dùng ngày 22/12/2026). Sang bộ 3 trang thì giấy kiểu cũ
@@ -185,10 +156,12 @@ export const KEEP_BATCHES = 10;
 // Ghi cả id lẫn tên tài khoản: chỉ khi CẢ HAI cùng khác mới là lệnh đã sang tài khoản khác. Đổi tên tài khoản thì
 // id vẫn cũ, xoá rồi tạo lại đúng tên thì tên vẫn cũ — giấy vẫn nằm đúng bìa.
 const accId = (accounts, name) => ((accounts || []).find((a) => a && a.name === name) || {}).id || "";
-const logOf = (t, accounts) => ({ sig: sheetSig(t), r: rrOf(t), code: t.code || "", acc: accId(accounts, t.account), an: t.account || "" });
+const tagsOf = (t, cfg) => classifyTrade(t, cfg).types.join("");
+const logOf = (t, accounts, cfg) => ({ sig: sheetSig(t), r: rrOf(t), code: t.code || "", tags: tagsOf(t, cfg), acc: accId(accounts, t.account), an: t.account || "" });
 
 // rows: [{ t, b, from, status, pages, bad }] — pages = các trang vừa cho in, bad = trang kẹt / mờ trong số đó.
-// Phần nào của tờ giấy đã có trang mới thì ghi dấu vân tay mới; trang chưa in lại giữ dấu cũ để web còn nhắc.
+// Phần nào của tờ giấy đã có trang mới thì ghi dấu vân tay mới; trang chưa in lại giữ dấu cũ để web còn nhắc. In lại cả bộ
+// mà kẹt một trang thì hai trang kia tính là xong, chỉ ghi trang kẹt là còn thiếu.
 // Bản ghi trước đó cất trong lượt in (prev) để huỷ lượt thì trả lại đúng như trước.
 export function markPrinted(state, rows, accounts) {
   const id = uid();
@@ -206,25 +179,31 @@ export function markPrinted(state, rows, accounts) {
     const old = cur[b] || (from && cur[from]) || null;
     // Hỏng hết: lệnh chưa in thì coi như chưa in; giấy cũ cần thay thì vẫn là giấy cũ. Riêng lệnh đang đủ bộ mà
     // đi in lại (thất lạc trang) thì trang đó vẫn đang thiếu, phải ghi lại.
-    const lost = old && (status === "done" || status === "part") ? failed : [];
-    if (!good.length && !lost.length) return;
-    const has = (list3) => realPages(t, list3).every((p) => good.includes(p));
-    const now = logOf(t, accounts);
+    const lost = new Set(old && (status === "done" || status === "part") ? failed : []);
+    if (!good.length && !lost.size) return;
+    const now = logOf(t, accounts, state.cfg);
     let log;
     if (!old) log = { ...now, at: todayStr(), n: 1, miss: all.filter((p) => !good.includes(p)) };
     else {
+      const take = (list3, was, next) => {
+        const real = realPages(t, list3);
+        const out = real.length ? real.some((p) => good.includes(p)) && real.every((p) => pages.includes(p)) : good.length > 0;
+        if (was === next || !out) return was;
+        real.filter((p) => failed.includes(p)).forEach((p) => lost.add(p));
+        return next;
+      };
       const a = String(old.sig || "").split("."); const c = now.sig.split(".");
       log = {
-        ...old, sig: PARTS.map(([, list3], i) => (has(list3) ? c[i] : a[i])).join("."),
-        r: has([1, 3]) ? now.r : old.r, code: has([1, 2, 3]) ? now.code : old.code,
-        acc: has([1, 2, 3]) ? now.acc : old.acc, an: has([1, 2, 3]) ? now.an : old.an,
+        ...old, sig: PARTS.map(([, list3], i) => take(list3, a[i], c[i])).join("."), r: take([1, 3], old.r, now.r),
+        code: take([1, 2, 3], old.code, now.code), tags: take([1, 2, 3], old.tags, now.tags),
+        acc: take([1, 2, 3], old.acc, now.acc), an: take([1, 2, 3], old.an, now.an),
         at: good.length ? todayStr() : old.at, n: (old.n || 0) + (good.length ? 1 : 0),
-        miss: all.filter((p) => ((old.miss || []).includes(p) || lost.includes(p)) && !good.includes(p)),
       };
+      log.miss = all.filter((p) => ((old.miss || []).includes(p) || lost.has(p)) && !good.includes(p));
     }
     log.b = id;
     if (!log.miss.length) delete log.miss;
-    // Chuyển bìa xong khi trang 1 mới (trang ghi tên bìa) đã ra; chưa ra thì giấy vẫn thuộc bìa cũ.
+    // Chuyển bìa xong khi trang 1 mới (trang ghi số bìa) đã ra; chưa ra thì giấy vẫn thuộc bìa cũ.
     const at = from && from !== b && !good.includes(1) ? from : b;
     if (Object.keys(obj(state.items[t.id])).length) prev[t.id] = state.items[t.id];
     const next = { ...cur };
@@ -265,7 +244,7 @@ export function keepSheet(state, unit, accounts, waive) {
   const from = unit.status === "move" ? unit.from : unit.b;
   if (!cur[from]) return state;
   const { [from]: old, ...rest } = cur;
-  const log = { ...old, ...logOf(unit.t, accounts), miss: waive ? [] : unit.miss };
+  const log = { ...old, ...logOf(unit.t, accounts, state.cfg), miss: waive ? [] : unit.miss };
   if (!log.miss.length) delete log.miss;
   return { ...state, items: { ...state.items, [unit.t.id]: { ...rest, [unit.b]: log } } };
 }
@@ -298,13 +277,13 @@ export function setSkip(state, units, on) {
 export function tradeUnits(t, state, errors, accounts) {
   const cfg = state.cfg;
   const logs = obj(state.items[t.id]);
-  const { id: main, why } = classifyTrade(t, cfg, errors);
+  const { id: main, why, types } = classifyTrade(t, cfg, errors);
   const need = cfg.copies === "all" && main !== "A" ? ["A", main] : [main];
   const spare = Object.keys(logs).filter((b) => !need.includes(b));
   const lacks = sheetLacks(t);
   const all = pagesOf(t);
   const here = accId(accounts, t.account);
-  const base = { t, main, why, acc: t.account || "—", log: null, changes: [], lacks, all, pages: all, miss: [] };
+  const base = { t, main, why, types, acc: t.account || "—", log: null, changes: [], lacks, all, pages: all, miss: [] };
   const units = need.map((b) => {
     const from = logs[b] ? b : spare.shift();
     if (!from) {
@@ -312,9 +291,10 @@ export function tradeUnits(t, state, errors, accounts) {
       return { ...base, b, status: lacks.length ? "blocked" : "wait" };
     }
     const log = logs[from];
-    const { names, pages, fresh } = sheetChanges(log, t);
+    const { names, pages, fresh } = sheetChanges(log, t, types.join(""));
     const miss = all.filter((p) => (log.miss || []).includes(p) || fresh.includes(p));
-    // Trang nào cũng ghi tên tài khoản nên sang tài khoản khác là in lại cả bộ; chỉ đổi bìa thì thay mỗi trang 1.
+    // Trang nào cũng ghi tên tài khoản nên sang tài khoản khác là in lại cả bộ. Đổi bìa tức là đổi loại lệnh, mà tag loại
+    // lệnh cũng nằm trên cả ba trang nên sheetChanges đã tính cả bộ; riêng giấy in trước khi có tag thì chỉ thay trang 1.
     const otherAcc = log.an && log.an !== t.account && log.acc !== here ? log.an : "";
     const moved = from !== b || !!otherAcc;
     const todo = all.filter((p) => otherAcc || (moved && p === 1) || pages.includes(p) || miss.includes(p));

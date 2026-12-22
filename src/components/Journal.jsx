@@ -3,6 +3,7 @@ import { useNavTab } from "../lib/useBackNav.js";
 import { BookOpen, X, Pencil, ChevronRight, ChevronLeft, ChevronDown, Check, CalendarDays, FileSpreadsheet, Filter, StickyNote, Copy, AlertCircle, ArrowUpDown, Download, Bookmark, BookmarkPlus, GitCompare, Columns3, SlidersHorizontal, Landmark } from "lucide-react";
 import { AccountTag, CompletionBar, ShotGallery, ImagePreviewStrip as Strip, ConfirmButton, DangerConfirmButton, DetailGroup, DetailRow, FxWarning, MultiFilterSelect, RiskAlertBanner, StarRating, NoteText } from "./ui.jsx";
 import { SlHistoryGroup } from "./EaSl.jsx";
+import { TypeTags, useTradeTags } from "./TypeTags.jsx";
 import { logRangeLabel, logsForTrade, moodMeta } from "../lib/journeyLog.js";
 import { gateRule, groupOf, marketRegimesOf, regimeGroupsOf, riskBandText, riskFit, stateName, stateRiskBand, tradeMacro, tradeRegime, tradeRiskBand, tradeState } from "../lib/marketRegime.js";
 import { fxDetailText } from "./FxStrength.jsx";
@@ -14,7 +15,7 @@ import { chaseOf, entryTypeLabel, fmtSlip, fmtSpreadPct, slipOf, slipText, sprea
 import { GRADE_OPTIONS, RESULT_FILTERS } from "../lib/constants.js";
 import { fmtDateVN } from "../lib/printTrades.js";
 import { binderInfo, tradeUnits } from "../lib/binder.js";
-import { CHECKLIST_FILTERS, COMPLETION_FILTERS, describeFilters, ERROR_FILTERS, GRADE_FILTERS, ISSUE_FILTERS, HOMERUN_FILTERS, LESSON_FILTERS, MISTAKE_FILTERS, VARIANT_FILTERS, REVIEW_FILTERS, SCORE_FILTERS, SKILL_FILTERS } from "../lib/filterLabels.js";
+import { CHECKLIST_FILTERS, COMPLETION_FILTERS, describeFilters, ERROR_FILTERS, GRADE_FILTERS, ISSUE_FILTERS, HOMERUN_FILTERS, LESSON_FILTERS, MISTAKE_FILTERS, VARIANT_FILTERS, REVIEW_FILTERS, SCORE_FILTERS, SKILL_FILTERS, TYPE_FILTERS } from "../lib/filterLabels.js";
 import { applyFilters, errorLabel, accountOptions, awaitingJournal, avgPillarScore, brokerPending, openTradeIssues, tradeIssues, issueStatusLabel, cleanFilters, sortedByOrder, countActiveFilters, filterFingerprint, fmtR, saveFilterPreset, tradeSetSummary, computeResult, computeRiskAlerts, dateKey, reviewState, fmt, fmtHold, fmtMoney, heatColor, holdHours, missingCompletionFields, normalizeSort, partialExitR, partialExitShareR, partialExitsOf, partialExitStats, sortTrades, tradeCompletion, skillLabel, tradeCurrency, tradeErrorState, tradeImageShots, tradeProfitUSD, tradesToCsv, yearKey } from "../lib/helpers.js";
 
 // Bốn khoảng RR hay phải soi lại: thua quá mức đã định, thua trong mức, cắt non, và lệnh ăn đậm.
@@ -34,10 +35,11 @@ function PresetBar({ trades, resources, setupErrors, skills, filters, setFilters
   const list = presets || [];
   const activeCount = countActiveFilters(filters);
   const current = filterFingerprint(filters);
+  const tagsOf = useTradeTags();
   // Số lệnh mỗi bộ lọc sẽ ra — bấm vào rồi mới biết nó rỗng thì mất công một nhịp.
   const counts = useMemo(
-    () => new Map(list.map((p) => [p.id, applyFilters(trades, p.filters || {}, resources).length])),
-    [list, trades, resources]
+    () => new Map(list.map((p) => [p.id, applyFilters(trades, p.filters || {}, resources, tagsOf).length])),
+    [list, trades, resources, tagsOf]
   );
 
   const commit = () => {
@@ -151,6 +153,10 @@ export function JournalFilters({ trades, resources, setupErrors, skills, filters
         <MultiFilterSelect {...menu("psychology")} value={filters.psychology} onChange={set("psychology")} options={resources.psychologies} placeholder="Tâm lý" />
         <select className="input" value={filters.result || ""} onChange={(e) => set("result")(e.target.value)}>
           {RESULT_FILTERS.map((r) => <option key={r.id} value={r.id}>{r.id === "" ? "Kết quả" : r.label}</option>)}
+        </select>
+        <select className="input" value={filters.type || ""} onChange={(e) => set("type")(e.target.value)}>
+          <option value="">Loại lệnh</option>
+          {TYPE_FILTERS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
         </select>
         <select className="input" value={filters.grade || ""} onChange={(e) => set("grade")(e.target.value)}>
           <option value="">Chất lượng lệnh</option>
@@ -285,8 +291,10 @@ function binderText(t, binder, setupErrors, accounts) {
 }
 
 export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setupErrors, skills, binder, onClose, onEdit, onDelete, onUpdate }) {
+  const tagsOf = useTradeTags();
   if (!trade) return null;
   const t = trade;
+  const tags = tagsOf(t);
   // Bấm ô ☐/☑ trong ghi chú là lưu thẳng vào lệnh, khỏi phải mở form sửa.
   const editNote = (field) => (onUpdate ? (text) => onUpdate({ ...t, [field]: text }) : undefined);
   const { rr, outcome, status, profit } = computeResult(t);
@@ -326,6 +334,7 @@ export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setu
           <div className="chart-row">
             <DetailGroup title="Thông tin">
               {t.code ? <DetailRow label="Mã lệnh" value={<span className="mono trade-code">{t.code}{t.reentryOf ? " · vào lại" : ""}</span>} /> : null}
+              {tags.length ? <DetailRow label="Loại lệnh" value={<><TypeTags tags={tags} /><small className="type-why">{tags.flatMap((x) => x.why).join(" · ")}</small></>} /> : null}
               {binder && status === "closed" ? <DetailRow label="Bìa còng" value={binderText(t, binder, setupErrors, resources.accounts)} /> : null}
               <DetailRow label="Ngày entry" value={t.entryDate} />
               <DetailRow label="Giờ entry" value={t.entryTime} />
@@ -512,6 +521,7 @@ const JOURNAL_COLUMNS = [
   { id: "entryDate", key: "entryDate", label: "Ngày" },
   { id: "account", key: "account", label: "Tài khoản", soft: true },
   { id: "symbol", key: "symbol", label: "Symbol" },
+  { id: "type", key: "type", label: "Loại lệnh" },
   { id: "asset", key: "asset", label: "Loại tài sản", soft: true },
   { id: "images", key: null, label: "Ảnh" },
   { id: "direction", key: "direction", label: "Hướng" },
@@ -534,10 +544,10 @@ const JOURNAL_COLUMNS = [
 export const JOURNAL_COLUMN_IDS = JOURNAL_COLUMNS.map((c) => c.id);
 // Cột thêm sau này: bố cục cột đã lưu từ trước chưa có nó nên phải tự chèn vào, không thì không bao
 // giờ hiện. Tắt nó đi thì lưu kèm dấu "!id" để lần sau không bị chèn lại.
-const LATER_COLUMNS = ["asset", "code", "spread", "slip", "entryType"];
+const LATER_COLUMNS = ["asset", "code", "spread", "slip", "entryType", "type"];
 const withHiddenMarks = (ids) => [...ids, ...LATER_COLUMNS.filter((id) => !ids.includes(id)).map((id) => `!${id}`)];
-// Sáu cột trả lời được "lệnh gì, theo kịch bản nào, kết quả ra sao" — phần còn lại là ngữ cảnh.
-const JOURNAL_COMPACT = ["code", "entryDate", "symbol", "setup", "profit", "rr", "status"];
+// Những cột trả lời được "lệnh gì, theo kịch bản nào, kết quả ra sao" — phần còn lại là ngữ cảnh.
+const JOURNAL_COMPACT = ["code", "entryDate", "symbol", "type", "setup", "profit", "rr", "status"];
 
 export function normalizeJournalColumns(value) {
   if (!Array.isArray(value)) return JOURNAL_COLUMN_IDS;
@@ -664,6 +674,7 @@ function useFitToViewport(ref, on) {
 // bút chì tự ẩn và dòng không bấm được. Truyền hàm rỗng là nút vẫn hiện, bấm xác nhận xong không xoá gì.
 export function JournalTable({ trades, resources, onEdit, onEditForm, onDelete, selected, onToggleOne, onToggleAll, sort, onSortChange, columns, sticky }) {
   const res = resources || { checklistItems: [] };
+  const tagsOf = useTradeTags();
   const wrapRef = useRef(null);
   useFitToViewport(wrapRef, sticky && trades.length > 0);
   // Bấm một lần = xem chi tiết, bấm đúp = vào thẳng form sửa. Phải đợi một nhịp mới mở chi tiết:
@@ -742,6 +753,7 @@ export function JournalTable({ trades, resources, onEdit, onEditForm, onDelete, 
             const completion = tradeCompletion(t);
             const shots = tradeImageShots(t);
             const score = avgPillarScore(t);
+            const tags = tagsOf(t);
             const td = (col, inner, extra = {}) => (
               <td key={col.id} {...extra}
                 className={`${extra.className || ""} ${col.num ? "cell-num" : ""} ${col.soft ? "cell-soft" : ""} ${col.strong ? "cell-strong" : ""}`.trim()}>
@@ -772,6 +784,7 @@ export function JournalTable({ trades, resources, onEdit, onEditForm, onDelete, 
                 : t.mt5Login ? <span className="text-warn mono" title={`Lệnh đi từ MT5 #${t.mt5Login}${t.mt5Name ? ` (${t.mt5Name})` : ""} — số này chưa khai ở tài khoản nào. Điền "Số MT5" = ${t.mt5Login} cho đúng tài khoản ở trang Tài khoản thì lệnh tự nhận, hoặc mở lệnh chọn tài khoản tay.`}>MT5 #{t.mt5Login}</span>
                 : EMPTY),
               symbol: td(C.symbol, <>{t.symbol}{t.homeRun ? <span className="homerun-tag" title={t.homeRunNote || "Lệnh home-run"}>🚀</span> : null}</>, { style: { fontWeight: 600 } }),
+              type: td(C.type, tags.length ? <TypeTags tags={tags} /> : EMPTY),
               asset: td(C.asset, (() => {
                 const g = assetGroupInfo(assetGroupOf(t, res));
                 return <span className="asset-tag" style={{ "--ag": g.color }}>{g.label}</span>;
@@ -954,19 +967,20 @@ export function JournalSection({ trades, resources, setupErrors, skills, ledger,
   };
   const setSort = (next) => onUiSettingsChange({ ...uiSettings, journalSort: next });
   const setColumns = (next) => onUiSettingsChange({ ...uiSettings, journalColumns: next });
+  const tagsOf = useTradeTags();
   const filtered = useMemo(
-    () => sortTrades(applyFilters(trades, filters, resources), sort, resources),
-    [trades, filters, resources, sort]
+    () => sortTrades(applyFilters(trades, filters, resources, tagsOf), sort, resources, tagsOf),
+    [trades, filters, resources, sort, tagsOf]
   );
   const riskAlerts = useMemo(() => computeRiskAlerts(resources, trades, ledger), [resources, trades, ledger]);
   // Không theo bộ lọc phía trên: bộ lọc "đang mở" hay dùng sẽ làm lệnh vừa được sàn đóng hộ
   // biến mất khỏi bảng trong khi phần đánh giá còn trống.
-  const awaiting = useMemo(() => sortTrades(trades.filter(awaitingJournal), sort, resources), [trades, sort, resources]);
+  const awaiting = useMemo(() => sortTrades(trades.filter(awaitingJournal), sort, resources, tagsOf), [trades, sort, resources, tagsOf]);
 
   useEffect(() => { setSelected(new Set()); }, [filters]);
 
   const exportCsv = () => {
-    const blob = new Blob([tradesToCsv(filtered)], { type: "text/csv;charset=utf-8;" });
+    const blob = new Blob([tradesToCsv(filtered, tagsOf)], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;

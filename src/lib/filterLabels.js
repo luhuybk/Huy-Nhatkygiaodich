@@ -2,6 +2,7 @@
 // để trong Journal.jsx thì hai file phải import chéo nhau.
 import { GRADE_OPTIONS, RESULT_FILTERS } from "./constants.js";
 import { cleanFilters, skillLabel, toFilterList } from "./helpers.js";
+import { TYPE_INFO } from "./tradeTypes.js";
 
 // Các ô chọn và phần mô tả bộ lọc đã lưu dùng chung một nguồn nhãn. Tách đôi thì sớm muộn
 // cũng lệch nhau, và cái chip hiện tên bộ lọc sẽ mô tả sai thứ nó đang lọc.
@@ -11,6 +12,8 @@ export const GRADE_FILTERS = [
   ...GRADE_OPTIONS.map((g) => ({ id: g.id, label: g.label, short: g.label })),
   { id: "none", label: "Chưa chấm", short: "Chưa chấm" },
 ];
+// Loại lệnh theo tag (lib/tradeTypes.js). Lệnh dính hai loại thì lọc loại nào cũng ra.
+export const TYPE_FILTERS = ["D", "B", "C", "A", "X"].map((id) => ({ id, label: TYPE_INFO[id].name }));
 export const SKILL_FILTERS = [
   { id: "any", label: "Có dùng kỹ năng (bất kỳ)" },
   { id: "none", label: "Không dùng kỹ năng nào" },
@@ -95,6 +98,7 @@ export function describeFilters(filters, resources, setupErrors, skills) {
   if (f.psychology) parts.push(`Tâm lý ${many(f.psychology)}`);
   if (f.asset) parts.push(`Loại tài sản ${many(f.asset)}`);
   if (f.result) parts.push(pick(RESULT_FILTERS, f.result));
+  if (f.type) parts.push(`Loại lệnh ${pick(TYPE_FILTERS, f.type)}`);
   if (f.grade) parts.push(pick(GRADE_FILTERS, f.grade));
   if (f.setupError) parts.push(ERROR_FILTERS.some((o) => o.id === f.setupError) ? pick(ERROR_FILTERS, f.setupError) : errName(f.setupError));
   if (f.skill) {

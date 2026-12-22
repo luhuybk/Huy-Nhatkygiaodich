@@ -113,6 +113,19 @@ export function ensureTradeCodes(trades, accounts) {
   return changed ? out : trades;
 }
 
+// Đổi mã cho riêng một tài khoản, sau khi sửa ô "Mã trong số lệnh" (US Stock - M: D → UM). Chỉ lệnh còn mang mã khác mới
+// được cấp lại, theo thứ tự ngày vào; lệnh vào lại (.2, .3) đổi theo lệnh gốc. Trả về cả các cặp [mã cũ, mã mới] để xem trước.
+export function recodeAccount(trades, account, accounts) {
+  const want = accountCodePrefix(account);
+  const list = ensureTradeCodes(trades || [], accounts);
+  const next = ensureTradeCodes(list.map((t) => {
+    const p = t && t.account === account.name ? parseTradeCode(t.code) : null;
+    return p && !p.sub && p.prefix !== want ? { ...t, code: "" } : t;
+  }), accounts);
+  const moved = next.map((t, i) => [t && list[i].code, t && t.code]).filter(([a, b]) => a !== b);
+  return { trades: next, moved: moved.sort((a, b) => a[1].localeCompare(b[1])) };
+}
+
 // Mã lệnh này SẼ có khi lưu (cho form lệnh mới / vừa đổi re-entry).
 export function previewTradeCode(trade, trades, accounts) {
   if (!trade) return "";

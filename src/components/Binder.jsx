@@ -13,7 +13,7 @@ const PENDING = "binderPending";
 const readPending = () => { try { const v = JSON.parse(readLocalUi(PENDING, "")); return v && Array.isArray(v.rows) ? v : null; } catch { return null; } };
 const STATUS_TEXT = {
   done: "đã in đủ", part: "đã in, còn thiếu trang", stale: "đã in, web sửa thêm sau đó", move: "đã in, cần chuyển bìa", extra: "có giấy dư", wait: "chờ in",
-  blocked: "chưa nên in", skip: "không in", open: "lệnh đang mở", gap: "số bỏ trống (lệnh đã xoá)",
+  blocked: "chưa nên in", skip: "không in", open: "lệnh đang mở", gap: "số bỏ trống (lệnh đã xoá hoặc đổi mã)",
 };
 const codeOf = (t) => t.code || t.symbol || "?";
 const pagesText = (list) => `trang ${list.join(", ")}`;
@@ -329,7 +329,7 @@ export function BinderPage({ trades, resources, setupErrors, skills, binder, onC
               <TodoRow key={unitKey(u)} unit={u} cfg={cfg} onOpen={onOpenTrade}
                 text={<>rút khỏi bìa {binderInfo(u.from, cfg).no}, sang <b>{homeOf(u, cfg)} · {binderInfo(u.b, cfg).name}</b>{u.why.length ? ` (${u.why.join(" · ")})` : ""}</>}>
                 <button type="button" className="btn btn-ghost" disabled={locked} onClick={() => open([u])}>In lại {pagesText(u.pages)}</button>
-                <button type="button" className="btn btn-ghost" title="Dùng giấy cũ: sửa số bìa ở góc trang 1 bằng bút rồi cất sang bìa mới" onClick={() => onChange(keepSheet(binder, u, accounts))}>Đã chuyển tay</button>
+                <button type="button" className="btn btn-ghost" title="Dùng giấy cũ: sửa số bìa ở trang 1 và tag loại lệnh bằng bút, rồi cất sang bìa mới" onClick={() => onChange(keepSheet(binder, u, accounts))}>Đã chuyển tay</button>
               </TodoRow>
             ))}
             {report.stale.map((u) => (

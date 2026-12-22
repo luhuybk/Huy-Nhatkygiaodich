@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Bookmark, GitCompare } from "lucide-react";
 import { applyFilters, cleanFilters, countActiveFilters, fmt, fmtR, tradeSetSummary } from "../lib/helpers.js";
 import { FxWarning } from "./ui.jsx";
+import { useTradeTags } from "./TypeTags.jsx";
 import { describeFilters } from "../lib/filterLabels.js";
 
 // Dưới ngần này lệnh đã đóng thì mọi con số chỉ là nhiễu. Không chặn người dùng xem, nhưng
@@ -21,6 +22,7 @@ const ROWS = [
 
 export function FilterCompare({ trades, resources, setupErrors, skills, presets, currentFilters }) {
   const list = presets || [];
+  const tagsOf = useTradeTags();
   const [picked, setPicked] = useState(() => new Set(list.slice(0, 2).map((p) => p.id)));
   const current = cleanFilters(currentFilters);
   const hasCurrent = countActiveFilters(current) > 0;
@@ -37,14 +39,14 @@ export function FilterCompare({ trades, resources, setupErrors, skills, presets,
     // phải có mốc để biết tập đó khá hơn hay tệ hơn mặt bằng chung.
     const cols = [{ id: "__all", name: "Tất cả lệnh", desc: "Mốc so sánh — toàn bộ nhật ký", list: trades }];
     if (hasCurrent && useCurrent) {
-      cols.push({ id: "__current", name: "Bộ lọc đang dùng", desc: describeFilters(current, resources, setupErrors, skills), list: applyFilters(trades, current, resources) });
+      cols.push({ id: "__current", name: "Bộ lọc đang dùng", desc: describeFilters(current, resources, setupErrors, skills), list: applyFilters(trades, current, resources, tagsOf) });
     }
     list.forEach((p) => {
       if (!picked.has(p.id)) return;
-      cols.push({ id: p.id, name: p.name, desc: describeFilters(p.filters, resources, setupErrors, skills), list: applyFilters(trades, p.filters || {}, resources) });
+      cols.push({ id: p.id, name: p.name, desc: describeFilters(p.filters, resources, setupErrors, skills), list: applyFilters(trades, p.filters || {}, resources, tagsOf) });
     });
     return cols.map((c) => ({ ...c, s: tradeSetSummary(c.list, resources) }));
-  }, [trades, resources, setupErrors, skills, list, picked, hasCurrent, useCurrent, current]);
+  }, [trades, resources, setupErrors, skills, list, picked, hasCurrent, useCurrent, current, tagsOf]);
 
   const bestOf = (row) => {
     if (!row.better || columns.length < 2) return null;

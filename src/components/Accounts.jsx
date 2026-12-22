@@ -1,11 +1,11 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useNavTab } from "../lib/useBackNav.js";
 import { Pencil, ChevronLeft, PauseCircle, PlayCircle, ChevronDown } from "lucide-react";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, BarChart, Bar, Cell } from "recharts";
 import { ACCENT, CURRENCIES, FLOW_TYPES, GRID, LOSS, MUTED, WIN, tooltipCursor, tooltipItemStyle, tooltipLabelStyle, tooltipStyle } from "../lib/constants.js";
 import { ChartCard, ConfirmButton, DangerConfirmButton, Field, IdSelect, MoneyInput, StatCard } from "./ui.jsx";
 import { assetGroupOfSymbol } from "../lib/assetGroups.js";
-import { accountCodePrefix } from "../lib/tradeCode.js";
+import { accountCodePrefix, recodeAccount } from "../lib/tradeCode.js";
 import { ACCOUNT_COLORS, accountColor, computeResult, familyScope, rootAccounts, totalOpenRisk, accountBalance, accountOpenRisk, buildBalanceCurve, buildGrowthSeries, closedOf, computeAdvancedMetrics, emptyFlow, fmt, fmtMoney, toUSD, uid, fxRate, missingFxAccounts, todayStr } from "../lib/helpers.js";
 
 // Ngưỡng cảnh báo rủi ro tổng. 6% là "đang gánh nặng", 10% là một phiên xấu đủ thổi bay
@@ -336,7 +336,7 @@ export function AccountsList({ accounts, ledger, trades, timeframes, capitalPlan
               onChange={(e) => setF("dnseAccount")(e.target.value.replace(/\D/g, ""))} placeholder="VD: 0001234567" />
           </Field>
           <Field label="Mã trong số lệnh"
-            hint={`Lệnh của tài khoản này đánh số ${accountCodePrefix(form)}-${String(new Date().getFullYear()).slice(2)}-001, 002… (mỗi năm đếm lại). Bỏ trống thì app tự đặt theo khung / tên. Đổi mã chỉ áp cho lệnh mới — lệnh cũ giữ mã đã cấp.`}>
+            hint={`Lệnh của tài khoản này đánh số ${accountCodePrefix(form)}-${String(new Date().getFullYear()).slice(2)}-001, 002… (mỗi năm đếm lại). Bỏ trống thì app tự đặt theo khung / tên. Đổi mã chỉ áp cho lệnh mới; muốn đổi cả lệnh cũ thì lưu xong bấm nút ở khung Mã lệnh.`}>
             <input className="input mono" value={form.codePrefix || ""} maxLength={6}
               onChange={(e) => setF("codePrefix")(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))} placeholder={`Tự đặt: ${accountCodePrefix({ ...form, codePrefix: "" })}`} />
           </Field>
@@ -623,9 +623,11 @@ export function AccountDetail({ account, accounts, fxRates, ledger, trades, onBa
 
 // Bảng mã lệnh: mỗi tài khoản đang đánh số theo mã nào + nút đánh số lại toàn bộ (dùng khi vừa đổi mã
 // tài khoản và muốn lệnh cũ theo mã mới — làm sớm, trước khi mã lệnh được ghi ở nơi khác).
-function TradeCodePanel({ accounts, trades, onRenumber }) {
+function TradeCodePanel({ accounts, trades, onRenumber, onRecode }) {
   const yy = String(new Date().getFullYear()).slice(2);
-  const rows = (accounts || []).filter((a) => a && a.name && !a.closed && (trades || []).some((t) => t.account === a.name));
+  const rows = useMemo(() => (accounts || []).filter((a) => a && a.name && !a.closed && (trades || []).some((t) => t.account === a.name)), [accounts, trades]);
+  // Tài khoản còn lệnh mang mã khác: vừa đổi "Mã trong số lệnh", hoặc lệnh chuyển từ tài khoản khác sang.
+  const stray = useMemo(() => rows.map((a) => ({ a, moved: recodeAccount(trades, a, accounts).moved })).filter((x) => x.moved.length), [rows, accounts, trades]);
   if (!rows.length || !onRenumber) return null;
   return (
     <div className="trade-code-panel">
@@ -634,14 +636,20 @@ function TradeCodePanel({ accounts, trades, onRenumber }) {
         {rows.map((a, i) => (
           <span key={a.id || a.name}>{i ? " · " : ""}{a.name} <span className="trade-code">{accountCodePrefix(a)}-{yy}-001</span></span>
         ))}
-        . Muốn đổi mã thì sửa ô <i>Mã trong số lệnh</i> của tài khoản, rồi bấm đánh số lại để cả lệnh cũ theo mã mới.
+        . Muốn đổi mã thì sửa ô <i>Mã trong số lệnh</i> của tài khoản. Lệnh cũ còn mang mã cũ thì nút đổi hiện ngay ở khung này.
       </div>
       <DangerConfirmButton label="Đánh số lại toàn bộ lệnh" confirmLabel="Bấm lần nữa — mọi lệnh được cấp lại mã" onConfirm={onRenumber} />
+      {stray.map(({ a, moved }) => (
+        <div key={a.id || a.name} className="trade-code-stray">
+          <span><b>{a.name}</b>: {moved.length} lệnh còn mang mã khác. <span className="mono">{moved.slice(0, 8).map((p) => p.join(" → ")).join(", ")}{moved.length > 8 ? "…" : ""}</span></span>
+          <DangerConfirmButton label={`Đổi ${moved.length} lệnh sang ${accountCodePrefix(a)}`} confirmLabel="Bấm lần nữa để đổi mã" onConfirm={() => onRecode(a)} />
+        </div>
+      ))}
     </div>
   );
 }
 
-export function AccountsSection({ accounts, ledger, trades, timeframes, capitalPlan, onStopAccount, onAccountsChange, onMoveTrades, onMoveTradesBy, onLedgerChange, fxRates, onFxRatesChange, onRenumberCodes }) {
+export function AccountsSection({ accounts, ledger, trades, timeframes, capitalPlan, onStopAccount, onAccountsChange, onMoveTrades, onMoveTradesBy, onLedgerChange, fxRates, onFxRatesChange, onRenumberCodes, onRecodeAccount }) {
   const [tab, setTab] = useNavTab("accountsTab", "list");
   const [viewingId, setViewingId] = useState("");
   const [editTarget, setEditTarget] = useState(null);
@@ -673,7 +681,7 @@ export function AccountsSection({ accounts, ledger, trades, timeframes, capitalP
         <button className={`subtab ${tab === "list" ? "subtab-active" : ""}`} onClick={() => setTab("list")}>Tài khoản</button>
         <button className={`subtab ${tab === "flow" ? "subtab-active" : ""}`} onClick={() => setTab("flow")}>Nạp / Rút / Chuyển vốn</button>
       </div>
-      {tab === "list" ? <TradeCodePanel accounts={accounts} trades={trades} onRenumber={onRenumberCodes} /> : null}
+      {tab === "list" ? <TradeCodePanel accounts={accounts} trades={trades} onRenumber={onRenumberCodes} onRecode={onRecodeAccount} /> : null}
       {tab === "list" ? <AccountsList accounts={accounts} ledger={ledger} trades={trades} timeframes={timeframes} capitalPlan={capitalPlan} onStopAccount={onStopAccount} onChange={onAccountsChange} onMoveTrades={onMoveTrades} onMoveTradesBy={onMoveTradesBy} fxRates={fxRates} onFxRatesChange={onFxRatesChange}
         onView={setViewingId} editTarget={editTarget} onEditConsumed={() => setEditTarget(null)}
         deleteTarget={deleteTarget} onDeleteConsumed={() => setDeleteTarget("")} />

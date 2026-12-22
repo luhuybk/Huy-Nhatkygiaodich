@@ -20,6 +20,7 @@ import { migrateNoGo,
 import { ReminderBell } from "./components/ReminderBell.jsx";
 import { useNotifyUnread } from "./lib/notifyFeed.js";
 import { LinkIndexProvider, SloganBar, useStickyTab, formModalDirty } from "./components/ui.jsx";
+import { TradeTypeProvider } from "./components/TypeTags.jsx";
 import { buildLinkIndex } from "./lib/linkIndex.js";
 import { countInlineImages, replaceInlineImages, uploadInlineImage } from "./lib/storage.js";
 import { normalizeJourneyLog } from "./lib/journeyLog.js";
@@ -28,7 +29,7 @@ import { applyMt5Inbox, healMt5Accounts, MT5_INBOX_KEY, MT5_SEEN_KEY } from "./l
 import { applyEntryTypes, applyMt5Spreads, attachClicks, attachFills, attachSpreads, SPREAD_LOG_KEY } from "./lib/spreadLog.js";
 import { applyDnseInbox, DNSE_INBOX_KEY, DNSE_SEEN_KEY } from "./lib/dnseInbox.js";
 import { createTradeSync, mergeTrade } from "./lib/tradeSync.js";
-import { ensureTradeCodes } from "./lib/tradeCode.js";
+import { ensureTradeCodes, recodeAccount } from "./lib/tradeCode.js";
 import { defaultCapitalPlan, normalizeCapitalPlan, splitMultiAccountMarkets, syncLadderBases } from "./lib/capital.js";
 
 const Dashboard = lazy(() => import("./components/Dashboard.jsx").then((m) => ({ default: m.Dashboard })));
@@ -1165,6 +1166,7 @@ function AppShell({ onSignOut, userEmail }) {
 
   return (
     <LinkIndexProvider value={linkIndex}>
+    <TradeTypeProvider cfg={printBinder.cfg} errors={setupErrors}>
     <div className="app" style={cssVars}>
       <SloganBar slogan={uiSettings.journeySlogan} onChange={(next) => persistUiSettings({ ...uiSettings, journeySlogan: next })} onNavigate={() => goTo("principles")} />
       <div className="app-shell">
@@ -1275,7 +1277,8 @@ function AppShell({ onSignOut, userEmail }) {
                   capitalPlan={capitalPlan} onStopAccount={handleStopAccount}
                   onAccountsChange={handleAccountsChange} onMoveTrades={handleMoveTrades} onMoveTradesBy={handleMoveTradesBy} onLedgerChange={persistLedger}
                   fxRates={resources.fxRates} onFxRatesChange={(next) => persistResources({ ...resources, fxRates: next })}
-                  onRenumberCodes={() => persistTrades(trades.map((t) => (t && t.code ? { ...t, code: "" } : t)))} />
+                  onRenumberCodes={() => persistTrades(trades.map((t) => (t && t.code ? { ...t, code: "" } : t)))}
+                  onRecodeAccount={(a) => persistTrades(recodeAccount(trades, a, resources.accounts).trades)} />
               ) :
               view === "capitalplan" ? (
                 <CapitalPlanPage plan={capitalPlan} onChange={persistCapitalPlan} trades={trades} resources={resources}
@@ -1403,6 +1406,7 @@ function AppShell({ onSignOut, userEmail }) {
           onNewTrade={() => newTradeRef.current()} />
       ) : null}
     </div>
+    </TradeTypeProvider>
     </LinkIndexProvider>
   );
 }
