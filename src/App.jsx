@@ -10,7 +10,7 @@ import {
   BookOpen, PlusCircle, Database, LayoutDashboard, Star, StickyNote, Settings, Layers,
   Wallet, Hash, Grid3x3, Grid2x2, Target, TrendingUp, AlertTriangle, Ruler, PiggyBank,
   Shapes, GraduationCap, CalendarDays, LineChart as LineChartIcon, Bell, Menu, X, Gauge, ListChecks, Bug, Activity, CalendarRange, Stethoscope, TrendingDown, Scale,
-  NotebookPen, Globe2, Search, Shield, Pin, PinOff, ChevronRight, LogOut, Coins } from "lucide-react";
+  NotebookPen, Globe2, Search, Shield, Pin, PinOff, ChevronRight, LogOut, Coins, Printer } from "lucide-react";
 import "./styles.css";
 import { DEFAULT_RESOURCES, DEFAULT_UI_SETTINGS, DEFAULT_PRINCIPLES, THEME_PRESETS, ACCENT_PRESETS, SYMBOL_CATALOG_VERSION } from "./lib/constants.js";
 import { migrateNoGo,
@@ -23,6 +23,7 @@ import { LinkIndexProvider, SloganBar, useStickyTab, formModalDirty } from "./co
 import { buildLinkIndex } from "./lib/linkIndex.js";
 import { countInlineImages, replaceInlineImages, uploadInlineImage } from "./lib/storage.js";
 import { normalizeJourneyLog } from "./lib/journeyLog.js";
+import { normalizeBinder } from "./lib/binder.js";
 import { applyMt5Inbox, healMt5Accounts, MT5_INBOX_KEY, MT5_SEEN_KEY } from "./lib/mt5Inbox.js";
 import { applyEntryTypes, applyMt5Spreads, attachClicks, attachFills, attachSpreads, SPREAD_LOG_KEY } from "./lib/spreadLog.js";
 import { applyDnseInbox, DNSE_INBOX_KEY, DNSE_SEEN_KEY } from "./lib/dnseInbox.js";
@@ -39,6 +40,7 @@ const SystemQualityPage = lazy(() => import("./components/SystemQuality.jsx").th
 const MarketRegimePage = lazy(() => import("./components/MarketRegime.jsx").then((m) => ({ default: m.MarketRegimePage })));
 const MistakeCostPage = lazy(() => import("./components/MistakeCost.jsx").then((m) => ({ default: m.MistakeCostPage })));
 const EdgePage = lazy(() => import("./components/EdgeAnalysis.jsx").then((m) => ({ default: m.EdgePage })));
+const BinderPage = lazy(() => import("./components/Binder.jsx").then((m) => ({ default: m.BinderPage })));
 const EntryCostPage = lazy(() => import("./components/EntryCost.jsx").then((m) => ({ default: m.EntryCostPage })));
 const StreakPage = lazy(() => import("./components/Streaks.jsx").then((m) => ({ default: m.StreakPage })));
 const WeeklyReportPage = lazy(() => import("./components/WeeklyReport.jsx").then((m) => ({ default: m.WeeklyReportPage })));
@@ -102,6 +104,7 @@ const NAV_GROUPS = [
       { key: "capitalplan", label: "Phân bổ vốn", icon: Scale },
       { key: "setuplib", label: "Setup mẫu", icon: Layers },
       { key: "setuperrors", label: "Lỗi & Đừng vào", icon: Bug },
+      { key: "binder", label: "Bìa còng (in lệnh)", icon: Printer },
       { key: "notes", label: "Ghi chú", icon: StickyNote },
       { key: "lessons", label: "Hành trình giao dịch", icon: GraduationCap },
       { key: "principles", label: "Nguyên tắc", icon: ListChecks },
@@ -212,6 +215,8 @@ function AppShell({ onSignOut, userEmail }) {
   const [skippedSetups, setSkippedSetups] = useState([]);
   const [setupVariants, setSetupVariants] = useState([]);
   const [setupErrors, setSetupErrors] = useState([]);
+  // Bìa còng: lệnh nào đã in, đang nằm ở bìa nào (lib/binder.js)
+  const [printBinder, setPrintBinder] = useState(() => normalizeBinder(null));
   const [reminders, setReminders] = useState([]);
   // Thông báo mới loại quan trọng (vốn · dời SL · tin tức) chưa xem ở Hộp thư — chấm trên chuông
   const notifyUnread = useNotifyUnread(!loading);
@@ -244,7 +249,7 @@ function AppShell({ onSignOut, userEmail }) {
 
   useEffect(() => {
     (async () => {
-      const [ts, rs, lg, nt, ls, pi, pl, nl, pr, sl, us, ms, ss, sv, rm, ca, ce, cf, sr, sw, bk, scl, smt, tdn, se, sk, fp, tp, cp, jl] = await Promise.all([
+      const [ts, rs, lg, nt, ls, pi, pl, nl, pr, sl, us, ms, ss, sv, rm, ca, ce, cf, sr, sw, bk, scl, smt, tdn, se, sk, fp, tp, cp, jl, pb] = await Promise.all([
         safeGet("trades", []),
         safeGet("resources", DEFAULT_RESOURCES),
         safeGet("ledger", []),
@@ -275,6 +280,7 @@ function AppShell({ onSignOut, userEmail }) {
         safeGet("tradingPlans", []),
         safeGet("capitalPlan", null),
         safeGet("journeyLog", null),
+        safeGet("printBinder", null),
       ]);
       const normRs = normalizeResources(rs);
       // Mã lệnh (H4-26-001…): lệnh nào chưa có mã thì cấp luôn và lưu — lần đầu là đánh số cả lệnh cũ.
@@ -312,6 +318,7 @@ function AppShell({ onSignOut, userEmail }) {
       setSkippedSetups(ss);
       setSetupVariants(sv);
       setSetupErrors(Array.isArray(se) ? se : []);
+      setPrintBinder(normalizeBinder(pb));
       setCapitalAccounts(ca);
       setCapitalEntries(ce);
       setCapitalFlows(cf);
@@ -365,6 +372,7 @@ function AppShell({ onSignOut, userEmail }) {
           // Lệnh lưu lỗi bằng id trỏ vào bộ này. Bản sao lưu tay có, bản tự động thì trước đây
           // thiếu — khôi phục từ bản tự động là mọi dấu tick lỗi trỏ vào khoảng không.
           setupErrors: Array.isArray(se) ? se : [],
+          printBinder: normalizeBinder(pb),
         }, Date.now());
         const nextBackups = pruneBackups([snap, ...currentBackups]);
         setBackups(nextBackups);
@@ -466,6 +474,7 @@ function AppShell({ onSignOut, userEmail }) {
     tradingPlans: (v) => setTradingPlans(arr(v)),
     capitalPlan: (v) => { const n = normalizeCapitalPlan(v); setCapitalPlan(n); return n; },
     journeyLog: (v) => setJourneyLog(normalizeJourneyLog(v)),
+    printBinder: (v) => setPrintBinder(normalizeBinder(v)),
   };
   const pendingKeysRef = useRef([]);
   pendingKeysRef.current = pendingSaves.map((x) => x.key);
@@ -607,6 +616,7 @@ function AppShell({ onSignOut, userEmail }) {
   const persistFilterPresets = useCallback(async (next) => { setFilterPresets(next); noteSave("journalFilterPresets", next, await safeSet("journalFilterPresets", next)); }, []);
   const persistPrinciples = useCallback(async (next) => { setPrinciples(next); noteSave("principles", next, await safeSet("principles", next)); }, []);
   const persistSetupLibrary = useCallback(async (next) => { setSetupLibrary(next); noteSave("setupLibrary", next, await safeSet("setupLibrary", next)); }, []);
+  const persistPrintBinder = useCallback(async (next) => { setPrintBinder(next); noteSave("printBinder", next, await safeSet("printBinder", next)); }, []);
   const persistSetupErrors = useCallback(async (next) => { setSetupErrors(next); noteSave("setupErrors", next, await safeSet("setupErrors", next)); }, []);
   // 30/11: bản tách "Đừng vào" (29/11) gộp lại vào bộ lỗi — chuyển dữ liệu cũ một lần sau khi tải xong.
   useEffect(() => {
@@ -1014,6 +1024,7 @@ function AppShell({ onSignOut, userEmail }) {
     if (data.setupCheckLog) persistSetupCheckLog(data.setupCheckLog, { replace: true });
     if (data.setupErrors) persistSetupErrors(data.setupErrors);
     if (data.skills) persistSkills(data.skills);
+    if (data.printBinder) persistPrintBinder(normalizeBinder(data.printBinder));
     if (data.journalFilterPresets) persistFilterPresets(data.journalFilterPresets);
   };
   // Ảnh cũ vẫn nằm dạng base64 trong dữ liệu. Đẩy hết lên Storage rồi thay bằng đường dẫn,
@@ -1066,7 +1077,7 @@ function AppShell({ onSignOut, userEmail }) {
       trades, resources, ledger, notes, lessons, processImprovements, problemLogs, newsLogs, skills,
       journalFilterPresets: filterPresets, tradingPlans, capitalPlan: capitalPlanSaved, journeyLog,
       principles, setupLibrary, setupErrors, missedSetups, skippedSetups, setupVariants, reminders,
-      capitalAccounts, capitalEntries, capitalFlows, slReminderSettings, symbolWatches, setupCheckLog,
+      capitalAccounts, capitalEntries, capitalFlows, slReminderSettings, symbolWatches, setupCheckLog, printBinder,
     }, Date.now());
     const next = pruneBackups([snap, ...backups]);
     setBackups(next);
@@ -1096,6 +1107,7 @@ function AppShell({ onSignOut, userEmail }) {
     persistPrinciples(DEFAULT_PRINCIPLES);
     persistSetupLibrary([]);
     persistSetupErrors([]);
+    persistPrintBinder(normalizeBinder(null));
     persistMissedSetups([]);
     persistSkippedSetups([]);
     persistSetupVariants([]);
@@ -1127,7 +1139,7 @@ function AppShell({ onSignOut, userEmail }) {
     trades, resources, ledger, notes, lessons, processImprovements, problemLogs, newsLogs, journeyLog, skills, tradingPlans,
     principles, setupLibrary, missedSetups, skippedSetups, setupVariants, setupErrors, reminders,
     capitalAccounts, capitalEntries, capitalFlows, uiSettings, slReminderSettings, symbolWatches,
-    setupCheckLog, slMutedTrades, taskDone, filterPresets,
+    setupCheckLog, slMutedTrades, taskDone, filterPresets, printBinder,
     // Bản sao lưu giữ nguyên URL ảnh của cả những bản ghi đã xóa (stripInlineImages chỉ bỏ
     // base64, không bỏ đường dẫn). Thiếu nó ở đây thì quét coi các ảnh đó là mồ côi, xóa đi,
     // và bản khôi phục sau này mất sạch ảnh.
@@ -1251,7 +1263,7 @@ function AppShell({ onSignOut, userEmail }) {
               view === "structureperf" ? <DimensionPerformance trades={trades} resources={resources} dimension="structure" onViewTrade={startEdit} /> :
               view === "weekdayperf" ? <DimensionPerformance trades={trades} resources={resources} dimension="weekday" onViewTrade={startEdit} /> :
               view === "heatmap" ? <HeatmapPage trades={trades} resources={resources} /> :
-              view === "weeklyreport" ? <WeeklyReportPage trades={trades} resources={resources} ledger={ledger} journeyLog={journeyLog} setupErrors={setupErrors} skills={skills} /> :
+              view === "weeklyreport" ? <WeeklyReportPage trades={trades} resources={resources} ledger={ledger} journeyLog={journeyLog} setupErrors={setupErrors} skills={skills} onOpenBinder={() => goTo("binder")} /> :
               view === "streaks" ? <StreakPage trades={trades} resources={resources} setupErrors={setupErrors} /> :
               view === "systemquality" ? <SystemQualityPage trades={trades} resources={resources} /> :
               view === "edge" ? <EdgePage trades={trades} resources={resources} onOpenTrade={setViewingTrade} /> :
@@ -1295,11 +1307,12 @@ function AppShell({ onSignOut, userEmail }) {
                   onChangeSymbolLists={symbolListSavers}
                   onGoToJournal={(f) => { persistUiSettings({ ...uiSettings, journalFilters: f }); setView("journal"); }} />
               ) :
+              view === "binder" ? <BinderPage trades={trades} resources={resources} setupErrors={setupErrors} binder={printBinder} onChange={persistPrintBinder} onOpenTrade={setViewingTrade} /> :
               view === "principles" ? <PrinciplesSection principles={principles} onChange={persistPrinciples} /> :
               view === "resources" ? (
                 <ResourceManager resources={resources} onChange={handleResourcesChange} />
               ) :
-              <SettingsSection trades={trades} resources={resources} ledger={ledger} notes={notes} lessons={lessons} processImprovements={processImprovements} problemLogs={problemLogs} newsLogs={newsLogs} journeyLog={journeyLog} tradingPlans={tradingPlans} capitalPlan={capitalPlanSaved} skills={skills} journalFilterPresets={filterPresets} principles={principles} setupLibrary={setupLibrary} setupErrors={setupErrors} missedSetups={missedSetups}
+              <SettingsSection trades={trades} resources={resources} ledger={ledger} notes={notes} lessons={lessons} processImprovements={processImprovements} problemLogs={problemLogs} newsLogs={newsLogs} journeyLog={journeyLog} tradingPlans={tradingPlans} capitalPlan={capitalPlanSaved} skills={skills} printBinder={printBinder} journalFilterPresets={filterPresets} principles={principles} setupLibrary={setupLibrary} setupErrors={setupErrors} missedSetups={missedSetups}
                 skippedSetups={skippedSetups} setupVariants={setupVariants} reminders={reminders}
                 capitalAccounts={capitalAccounts} capitalEntries={capitalEntries} capitalFlows={capitalFlows}
                 uiSettings={uiSettings} onUiSettingsChange={persistUiSettings}
@@ -1375,6 +1388,7 @@ function AppShell({ onSignOut, userEmail }) {
             onOpenLog={() => { setViewingTrade(null); goTo("journeylog"); }}
             setupErrors={setupErrors}
             skills={skills}
+            binder={printBinder}
             onClose={() => setViewingTrade(null)}
             onEdit={(t) => { setViewingTrade(null); openEditForm(t); }}
             onDelete={handleDelete}

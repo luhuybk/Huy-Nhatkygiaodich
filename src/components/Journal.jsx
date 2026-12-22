@@ -12,6 +12,8 @@ import { FilterCompare } from "./FilterCompare.jsx";
 import { assetGroupInfo, assetGroupOf, assetGroupOptions } from "../lib/assetGroups.js";
 import { chaseOf, entryTypeLabel, fmtSlip, fmtSpreadPct, slipOf, slipText, spreadPctOf, spreadTone, spreadToneClass } from "../lib/spreadLog.js";
 import { GRADE_OPTIONS, RESULT_FILTERS } from "../lib/constants.js";
+import { fmtDateVN } from "../lib/printTrades.js";
+import { binderInfo, tradeUnits } from "../lib/binder.js";
 import { CHECKLIST_FILTERS, COMPLETION_FILTERS, describeFilters, ERROR_FILTERS, GRADE_FILTERS, ISSUE_FILTERS, HOMERUN_FILTERS, LESSON_FILTERS, MISTAKE_FILTERS, VARIANT_FILTERS, REVIEW_FILTERS, SCORE_FILTERS, SKILL_FILTERS } from "../lib/filterLabels.js";
 import { applyFilters, errorLabel, accountOptions, awaitingJournal, avgPillarScore, brokerPending, openTradeIssues, tradeIssues, issueStatusLabel, cleanFilters, sortedByOrder, countActiveFilters, filterFingerprint, fmtR, saveFilterPreset, tradeSetSummary, computeResult, computeRiskAlerts, dateKey, reviewState, fmt, fmtHold, fmtMoney, heatColor, holdHours, missingCompletionFields, normalizeSort, partialExitR, partialExitShareR, partialExitsOf, partialExitStats, sortTrades, tradeCompletion, skillLabel, tradeCurrency, tradeErrorState, tradeImageShots, tradeProfitUSD, tradesToCsv, yearKey } from "../lib/helpers.js";
 
@@ -272,7 +274,18 @@ function FilteredSummary({ list, total, resources, selected }) {
 }
 
 
-export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setupErrors, skills, onClose, onEdit, onDelete, onUpdate }) {
+// "Bìa D · Lỗi — đã in 22/12/2026": đang xem lệnh trên web mà muốn lấy tờ giấy thì biết mở bìa nào.
+function binderText(t, binder, setupErrors) {
+  const units = tradeUnits(t, binder, setupErrors);
+  return units.map((u) => {
+    const at = u.from || u.b;
+    const where = `Bìa ${at} · ${binderInfo(at, binder.cfg).name}`;
+    if (u.log) return `${where} — đã in ${fmtDateVN(u.log.at)}${u.status === "move" ? `, cần chuyển sang bìa ${u.b}` : ""}`;
+    return `${where} — ${u.status === "skip" ? "không in" : "chưa in"}`;
+  }).join(" · ");
+}
+
+export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setupErrors, skills, binder, onClose, onEdit, onDelete, onUpdate }) {
   if (!trade) return null;
   const t = trade;
   // Bấm ô ☐/☑ trong ghi chú là lưu thẳng vào lệnh, khỏi phải mở form sửa.
@@ -314,6 +327,7 @@ export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setu
           <div className="chart-row">
             <DetailGroup title="Thông tin">
               {t.code ? <DetailRow label="Mã lệnh" value={<span className="mono trade-code">{t.code}{t.reentryOf ? " · vào lại" : ""}</span>} /> : null}
+              {binder && status === "closed" ? <DetailRow label="Bìa còng" value={binderText(t, binder, setupErrors)} /> : null}
               <DetailRow label="Ngày entry" value={t.entryDate} />
               <DetailRow label="Giờ entry" value={t.entryTime} />
               <DetailRow label="Tài khoản" value={t.account ? <AccountTag name={t.account} accounts={resources && resources.accounts} /> : ""} />

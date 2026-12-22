@@ -20,6 +20,7 @@ const KEYWORDS = {
   structureperf: "diem cau truc",
   heatmap: "heatmap",
   weeklyreport: "in pdf tong ket",
+  binder: "in giay bia cong ho so luu tru a4 print muc luc",
   mistakecost: "sai lam",
   edge: "ky vong expectancy winrate ti le thang payoff home run chia von",
   reminders: "nhac nho telegram lich",

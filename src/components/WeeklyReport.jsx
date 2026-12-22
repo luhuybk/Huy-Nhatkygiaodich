@@ -61,7 +61,7 @@ function MonthWeeks({ trades, resources, monthStart, onPickWeek }) {
   );
 }
 
-export function WeeklyReportPage({ trades: allTrades, resources, ledger, journeyLog, setupErrors, skills }) {
+export function WeeklyReportPage({ trades: allTrades, resources, ledger, journeyLog, setupErrors, skills, onOpenBinder }) {
   // Hàng hóa đánh chung tài khoản với FX: lọc theo nhóm tài sản thì cả bảng, xu hướng, từng tuần
   // trong tháng lẫn bản in đều chỉ còn nhóm đó.
   const asset = useAssetFilter(allTrades, resources);
@@ -132,6 +132,9 @@ export function WeeklyReportPage({ trades: allTrades, resources, ledger, journey
           onClick={() => setPrinting(true)}>
           <Printer size={14} /> In lệnh {meta.noun} này
         </button>
+        {onOpenBinder ? (
+          <button type="button" className="btn btn-ghost" title="Mỗi lệnh một tờ A4 dọc để cất vào bìa còng — web nhớ tờ nào đã in" onClick={onOpenBinder}>Bìa còng</button>
+        ) : null}
         <AssetFilter asset={asset} style={{ marginLeft: 10 }} />
       </div>
       {printing ? (

@@ -1,22 +1,23 @@
-// Xuất các tờ đang hiện ở trang xem trước bản in thành file PDF A4 ngang. Dùng chung cho In lệnh,
-// In setup miss / skip và Sổ bài học.
+// Xuất các tờ đang hiện ở trang xem trước bản in thành file PDF A4 ngang ({ portrait: true } = A4 dọc).
+// Dùng chung cho In lệnh, In setup miss / skip, Sổ bài học và Bìa còng (dọc).
 // Ảnh trắng 1×1 thay cho ảnh nào không tải được — một ảnh lỗi không được làm hỏng cả file.
 const BLANK_PX = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
-const PAGE_RATIO = 210 / 297;
 const EXPORT_WIDTH = 2000;
 
 // Tải về thành PDF để cất lên Google Drive: chụp từng tờ ĐANG HIỆN ở trang xem trước thành ảnh
 // rồi xếp vào PDF A4 ngang — file ra đúng y như bản in. Hai thư viện (~400 KB) chỉ được tải lúc
 // bấm nút, trang web bình thường không nặng thêm. Trang tổng kết cao hơn một tờ thì cắt ra nhiều tờ.
-export async function exportPdf(nodes, fileName, onProgress) {
+export async function exportPdf(nodes, fileName, onProgress, { portrait = false } = {}) {
   const [{ toCanvas }, { jsPDF }] = await Promise.all([import("html-to-image"), import("jspdf")]);
-  const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4", compress: true });
+  const orientation = portrait ? "portrait" : "landscape";
+  const [pageW, pageHmm] = portrait ? [210, 297] : [297, 210];
+  const pdf = new jsPDF({ orientation, unit: "mm", format: "a4", compress: true });
   let first = true;
   const addPage = (canvas) => {
-    if (!first) pdf.addPage("a4", "landscape");
+    if (!first) pdf.addPage("a4", orientation);
     first = false;
-    const h = Math.min(210, (canvas.height / canvas.width) * 297);
-    pdf.addImage(canvas.toDataURL("image/jpeg", 0.86), "JPEG", 0, 0, 297, h);
+    const h = Math.min(pageHmm, (canvas.height / canvas.width) * pageW);
+    pdf.addImage(canvas.toDataURL("image/jpeg", 0.86), "JPEG", 0, 0, pageW, h);
   };
   for (let i = 0; i < nodes.length; i += 1) {
     onProgress(i + 1, nodes.length);
@@ -41,7 +42,7 @@ export async function exportPdf(nodes, fileName, onProgress) {
       // file font Google của app — lần bấm đầu tiên đứng hàng chục giây ở trang 1.
       skipFonts: true,
     });
-    const pageH = Math.round(canvas.width * PAGE_RATIO);
+    const pageH = Math.round((canvas.width * pageHmm) / pageW);
     if (canvas.height <= pageH + 4) { addPage(canvas); continue; }
     // Dải cuối mỏng hơn ~2% tờ chỉ là lề thừa, cắt ra thành một trang gần trắng thì bỏ.
     for (let y = 0; y < canvas.height && canvas.height - y > pageH * 0.02;) {

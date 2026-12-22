@@ -22,7 +22,7 @@ export const BACKUP_KEYS = [
   "trades", "resources", "ledger", "notes", "lessons", "processImprovements", "problemLogs", "newsLogs", "journeyLog",
   "tradingPlans", "capitalPlan", "skills", "journalFilterPresets", "principles", "setupLibrary", "setupErrors", "uiSettings",
   "missedSetups", "skippedSetups", "setupVariants", "reminders", "capitalAccounts", "capitalEntries", "capitalFlows",
-  "slReminderSettings", "symbolWatches", "setupCheckLog",
+  "slReminderSettings", "symbolWatches", "setupCheckLog", "printBinder",
 ];
 // Telegram nhận file tối đa 50 MB qua bot. Quá mốc này thì bỏ ảnh nhúng base64 (ảnh trong kho ảnh chỉ là đường dẫn, vẫn giữ).
 export const BACKUP_MAX_BYTES = 45 * 1024 * 1024;

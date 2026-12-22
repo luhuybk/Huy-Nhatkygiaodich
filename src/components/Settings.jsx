@@ -5,7 +5,7 @@ import { BACKUP_KEEP } from "../lib/helpers.js";
 import { DangerConfirmButton, Field, StatCard } from "./ui.jsx";
 import { normalizeListsDeep } from "../lib/listContinue.js";
 
-export function SettingsSection({ trades, resources, ledger, notes, lessons, processImprovements, problemLogs, newsLogs, journeyLog, tradingPlans, capitalPlan, skills, journalFilterPresets, principles, setupLibrary, setupErrors, missedSetups, skippedSetups, setupVariants, reminders, capitalAccounts, capitalEntries, capitalFlows, uiSettings, onUiSettingsChange, slReminderSettings, symbolWatches, setupCheckLog, backups, onRestoreBackup, onBackupNow, inlineImageCount, imageMigration, onMigrateImages, onImportAll, onReset }) {
+export function SettingsSection({ trades, resources, ledger, notes, lessons, processImprovements, problemLogs, newsLogs, journeyLog, tradingPlans, capitalPlan, skills, printBinder, journalFilterPresets, principles, setupLibrary, setupErrors, missedSetups, skippedSetups, setupVariants, reminders, capitalAccounts, capitalEntries, capitalFlows, uiSettings, onUiSettingsChange, slReminderSettings, symbolWatches, setupCheckLog, backups, onRestoreBackup, onBackupNow, inlineImageCount, imageMigration, onMigrateImages, onImportAll, onReset }) {
   const [msg, setMsg] = useState("");
   const [fixMsg, setFixMsg] = useState("");
 
@@ -25,7 +25,7 @@ export function SettingsSection({ trades, resources, ledger, notes, lessons, pro
   };
 
   const doExport = () => {
-    const payload = { trades, resources, ledger, notes, lessons, processImprovements, problemLogs, newsLogs, journeyLog, tradingPlans, capitalPlan, skills, journalFilterPresets, principles, setupLibrary, setupErrors, uiSettings, missedSetups, skippedSetups, setupVariants, reminders, capitalAccounts, capitalEntries, capitalFlows, slReminderSettings, symbolWatches, setupCheckLog, exportedAt: new Date().toISOString() };
+    const payload = { trades, resources, ledger, notes, lessons, processImprovements, problemLogs, newsLogs, journeyLog, tradingPlans, capitalPlan, skills, journalFilterPresets, principles, setupLibrary, setupErrors, uiSettings, missedSetups, skippedSetups, setupVariants, reminders, capitalAccounts, capitalEntries, capitalFlows, slReminderSettings, symbolWatches, setupCheckLog, printBinder, exportedAt: new Date().toISOString() };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");

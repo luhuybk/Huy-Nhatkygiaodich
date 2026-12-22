@@ -224,6 +224,21 @@ export const PAGE_HELP = {
     terms: ["R"],
     tips: ["Mỗi Chủ nhật mở trang này, rồi sang Hành trình giao dịch → Cải thiện quy trình viết đánh giá tuần."],
   },
+  binder: {
+    title: "Bìa còng (in lệnh)",
+    what: "In lệnh ra giấy để cất vào 4 bìa còng mà không in trùng, không in sót. Mỗi lệnh đã đóng là một tờ A4 dọc: ảnh vào, ảnh thoát, điểm sao, ghi chú và chỗ ghi tay. Web nhớ tờ nào đã in, đang nằm ở bìa nào.",
+    steps: [
+      "Bốn thẻ trên cùng là bốn bìa. Bấm một thẻ thì hàng chờ và bảng soát chỉ còn bìa đó.",
+      "Lần đầu có nhiều lệnh cũ: in hết, hoặc chọn ngày rồi bấm \"Bỏ … tờ\" để chỉ in từ đó trở đi.",
+      "Mỗi cuối tuần bấm \"Xem và in … tờ\". Giấy ra máy đã gom sẵn từng bìa, cứ thế cất.",
+      "In xong web hỏi giấy ra đủ chưa. Tờ nào kẹt, mờ thì đánh dấu — chỉ tờ đó về lại hàng chờ.",
+      "\"Giấy đã in cần xử lý\": sửa lệnh trên web sau khi in thì tờ giấy cũ hiện ở đây, kèm việc cần làm (in lại, chuyển bìa, rút bỏ).",
+      "\"Bảng soát mã\": ô tô màu là tờ phải có trong bìa. Lật bìa thấy thiếu số nào thì bấm số đó để in lại.",
+    ],
+    terms: [["Mã lệnh", "H4-26-083 là lệnh thứ 83 của tài khoản H4 trong năm 2026. In to ở góc trên bên phải tờ giấy, xếp theo số này."],
+      ["Thứ tự xét bìa", "Lỗi, rồi Home-run, rồi Lỗ đủ, còn lại vào Thường. Lệnh thắng lớn mà đánh sai vẫn nằm ở bìa Lỗi."], "R"],
+    tips: ["Đục lỗ: đặt máy đục ngay vạch nhỏ giữa mép trái tờ giấy.", "In mục lục mỗi tháng một lần, kẹp đầu bìa A: nhìn là biết mã nào nằm ở bìa nào."],
+  },
   streaks: {
     title: "Chuỗi thắng / thua",
     what: "Trả lời ba câu: mình đang ở đâu (đang thắng/thua mấy lệnh liền, đang cách đỉnh bao nhiêu R), tệ nhất từng tới đâu (chuỗi thua dài nhất, sụt sâu nhất), và sau mấy lệnh thua thì bắt đầu đánh tệ đi.",
