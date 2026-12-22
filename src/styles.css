@@ -523,7 +523,8 @@
           cursor:pointer; border:1px solid var(--border); background:var(--surface-2); color:var(--text); }
         .btn-primary { background:linear-gradient(180deg, color-mix(in srgb, var(--accent) 100%, white 8%), var(--accent)); border-color:var(--accent); color:#1a1206; font-weight:700; box-shadow:0 1px 0 rgba(255,255,255,0.15) inset, 0 2px 6px rgba(0,0,0,0.25); }
         .btn-ghost { background:none; }
-        .btn-danger { background:var(--loss); border-color:var(--loss); color:#fff; }
+        /* ".app button { color:inherit }" mạnh hơn một lớp đơn, phải kèm .app thì chữ mới trắng. */
+        .btn-danger, .app .btn-danger { background:var(--loss); border-color:var(--loss); color:#fff; }
         .toolbar { display:flex; gap:12px; align-items:center; margin-bottom:14px; flex-wrap:wrap; }
         .search-box { display:flex; align-items:center; gap:8px; background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:6px 12px; min-width:200px; }
         .table-wrap { overflow-x:auto; border:1px solid var(--border); border-radius:10px; }
