@@ -170,8 +170,8 @@ function TrustCard({ rows, noun, closed, children }) {
   const small = rows.filter((r) => r.nR < MIN_SURE).length;
   return (
     <div className={`streak-now-card ${sure.length ? "warn" : ""}`}>
-      <span className="streak-now-label">Đủ tin để đổi cách đánh chưa?</span>
-      <span className="streak-now-value is-word">{sure.length ? `Có, ${sure.length} ${noun}` : good.length || bad.length ? "Chưa chắc" : "Chưa"}</span>
+      <span className="streak-now-label">Chênh nhau thật hay do may?</span>
+      <span className="streak-now-value is-word">{sure.length ? `Thật, ở ${sure.length} ${noun}` : good.length || bad.length ? "Chưa chắc" : "Chưa thấy gì rõ"}</span>
       <span className="streak-now-sub">
         {good.length ? <>{sure.some((r) => r.good) ? "Tốt" : "Có vẻ tốt"}: <b>{names(good)}</b>. </> : null}
         {bad.length ? <>{sure.some((r) => !r.good) ? "Tệ" : "Có vẻ tệ"}: <b>{names(bad)}</b>. </> : null}
@@ -180,7 +180,7 @@ function TrustCard({ rows, noun, closed, children }) {
           : `Các ${noun} chênh nhau cỡ này thì bốc đại cũng hay ra — đừng bỏ hay dồn vốn vào ${noun} nào chỉ vì bảng này.`}
       </span>
       {small ? <span className="streak-now-note">{small === rows.length ? `Chưa ${noun} nào đủ ${MIN_SURE} lệnh.` : `${small}/${rows.length} ${noun} chưa đủ ${MIN_SURE} lệnh.`}</span> : null}
-      {sure.length && days.length ? <span className="streak-now-note">Mới tính trên {dmy(days[0])} → {dmy(days[days.length - 1])}. Thị trường đổi chiều thì kết quả có thể đổi theo.</span> : null}
+      {sure.length && days.length ? <span className="streak-now-note">Khó mà do may, nhưng mới tính trên {dmy(days[0])} → {dmy(days[days.length - 1])}. Thị trường đổi chiều thì kết quả có thể đổi theo.</span> : null}
       {children}
     </div>
   );
