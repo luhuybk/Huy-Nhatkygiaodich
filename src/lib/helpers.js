@@ -888,6 +888,14 @@ export function canonicalSymbol(raw, known) {
 // Khoá gom nhóm theo mã: "CADCHF" (lệnh cũ) và "CAD/CHF" (lệnh mới) là cùng một mã — thống kê theo
 // symbol phải gộp chung, không thì một cặp tách làm hai dòng.
 export const symbolGroupKey = (s) => (s ? canonicalSymbol(s) : "");
+// Vàng, hàng hóa, crypto từng gõ tay bằng tên tắt ("XAU", "USOIL"); từ khi EA tự tạo lệnh thì mang tên sàn ("XAUUSD",
+// "XTIUSD"). Cùng một món nên bảng thống kê phải cộng chung. Chỉ dùng để THỐNG KÊ: tìm kiếm vẫn theo đúng chữ đã ghi.
+const BARE_SYMBOL = /^(XAU|XAG|XPT|XPD|XCU|XAL|XNI|XPB|XZN|XNG|BTC|ETH)$/;
+const SAME_SYMBOL = { USOIL: "XTIUSD", UKOIL: "XBRUSD" };
+export function symbolStatKey(s) {
+  const k = symbolGroupKey(s);
+  return BARE_SYMBOL.test(k) ? `${k}USD` : SAME_SYMBOL[k] || k;
+}
 // Lệnh cũ ghi mã chưa chuẩn ("CADCHF", "eurusd", gõ Telex) → đổi về cách viết chuẩn một lần cho cả nhật
 // ký. Gom theo từng cặp cũ → mới để xem trước; kèm danh sách symbol trong Tài nguyên đã gộp trùng.
 export function symbolFixPlan(trades, resources) {
@@ -4156,7 +4164,7 @@ export function buildInsights(closed) {
 }
 
 export function keyForDim(t, dim) {
-  if (dim === "symbol") return symbolGroupKey(t.symbol) || "—";
+  if (dim === "symbol") return symbolStatKey(t.symbol) || "—";
   if (dim === "setup") return t.setup || "Chưa gắn setup";
   // Theo ngày mở lệnh (entryDate), không phải ngày đóng — winrate theo thứ phục vụ quyết định vào lệnh.
   if (dim === "weekday") { const wd = weekdayIndex(t.entryDate); return wd === null ? "—" : WEEKDAY_LABEL[wd]; }

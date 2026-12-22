@@ -1,12 +1,16 @@
-import { useState, useEffect, useMemo } from "react";
-import { LayoutDashboard, ChevronDown, ChevronLeft, ChevronRight, GraduationCap, Map as MapIcon } from "lucide-react";
+import { useState, useMemo } from "react";
+import { LayoutDashboard, ChevronDown, ChevronRight, GraduationCap, Map as MapIcon } from "lucide-react";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, BarChart, Bar, PieChart, Pie, Cell } from "recharts";
-import { ACCENT, DIM_CONFIG, DRILL_DIMS, GRADE_OPTIONS, GRID, LOSS, MUTED, RANGE_OPTIONS, R_BUCKETS, WEEKDAY_LABEL, WEEKDAY_ORDER, WIN, tooltipCursor, tooltipItemStyle, tooltipLabelStyle, tooltipStyle } from "../lib/constants.js";
+import { ACCENT, GRADE_OPTIONS, GRID, LOSS, MUTED, RANGE_OPTIONS, R_BUCKETS, WEEKDAY_LABEL, WEEKDAY_ORDER, WIN, tooltipCursor, tooltipItemStyle, tooltipLabelStyle, tooltipStyle } from "../lib/constants.js";
 import { ChartCard, MultiFilterSelect, RiskAlertBanner, StatCard } from "./ui.jsx";
 import { CapitalSummaryCard } from "./CapitalPlan.jsx";
 import { JournalTable } from "./Journal.jsx";
-import { readLocalUi, writeLocalUi, symbolGroupKey, accountFamily, accountOptions, openTradeIssues, corePlanItems, lessonLevel, avgPillarScore, closedOf, closedOfUSD, computeAdvancedMetrics, computeRiskAlerts, dateKey, fmt, fmtHold, fmtMoney, fmtR, groupStats, heatColor, inRange, keyForDim, monthKey, weekdayIndex } from "../lib/helpers.js";
+import { readLocalUi, writeLocalUi, symbolStatKey, accountFamily, accountOptions, openTradeIssues, corePlanItems, lessonLevel, avgPillarScore, closedOf, closedOfUSD, computeAdvancedMetrics, computeRiskAlerts, dateKey, fmt, fmtHold, fmtMoney, fmtR, groupStats, heatColor, inRange, monthKey, weekdayIndex } from "../lib/helpers.js";
 import { useAssetFilter } from "../lib/assetGroups.js";
+import { symbolNames } from "../lib/groupPerf.js";
+
+const shortDay = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d) ? `${d.slice(8)}/${d.slice(5, 7)}` : d);
+const shortMonth = (k) => (/^\d{4}-\d{2}$/.test(k) ? `T${Number(k.slice(5))}/${k.slice(2, 4)}` : k);
 
 function renderPieSliceLabel(total) {
   return ({ cx, cy, midAngle, outerRadius, value }) => {
@@ -188,10 +192,12 @@ export function Dashboard({ trades, resources, ledger, account, onAccountChange,
   const countByMonth = monthKeys.map((k) => ({ month: k, count: byMonth[k].count }));
 
   const bySession = groupStats(closed, (t) => t.session);
-  const sessionData = Object.entries(bySession).map(([name, s]) => ({ name, pnl: Number(s.pnl.toFixed(2)) }));
+  const sessionData = Object.entries(bySession).map(([name, s]) => ({ name: name === "—" ? "Chưa ghi phiên" : name, pnl: Number(s.pnl.toFixed(2)) }));
 
-  const bySymbol = groupStats(closed, (t) => symbolGroupKey(t.symbol));
-  const topSymbols = Object.entries(bySymbol).sort((a, b) => b[1].pnl - a[1].pnl).slice(0, 6).map(([name, s]) => ({ name, pnl: Number(s.pnl.toFixed(2)) }));
+  const bySymbol = groupStats(closed, (t) => symbolStatKey(t.symbol));
+  const symName = symbolNames(trades);
+  const topSymbols = Object.entries(bySymbol).sort((a, b) => b[1].pnl - a[1].pnl).slice(0, 6)
+    .map(([key, s]) => ({ name: symName.has(key) ? symName.get(key).label : key, pnl: Number(s.pnl.toFixed(2)) }));
 
   const violations = closed.filter((x) => x.t.ratingRisk > 0 && x.t.ratingRisk <= 2).length;
   const compliant = closed.filter((x) => x.t.ratingRisk >= 4).length;
@@ -241,7 +247,7 @@ export function Dashboard({ trades, resources, ledger, account, onAccountChange,
           <ResponsiveContainer>
             <LineChart data={equityData}>
               <CartesianGrid stroke={GRID} strokeDasharray="3 3" />
-              <XAxis dataKey="date" tick={{ fontSize: 10, fill: MUTED }} minTickGap={30} padding={{ left: 20, right: 20 }} />
+              <XAxis dataKey="date" tickFormatter={shortDay} tick={{ fontSize: 10, fill: MUTED }} minTickGap={30} padding={{ left: 20, right: 20 }} />
               <YAxis tick={{ fontSize: 10, fill: MUTED }} width={46} />
               <Tooltip contentStyle={tooltipStyle} itemStyle={tooltipItemStyle} labelStyle={tooltipLabelStyle} />
               <Line type="monotone" dataKey="equity" name="Lãi/lỗ cộng dồn" stroke={ACCENT} strokeWidth={2} dot={false} />
@@ -315,7 +321,7 @@ export function Dashboard({ trades, resources, ledger, account, onAccountChange,
           <ResponsiveContainer>
             <BarChart data={pnlByMonth}>
               <CartesianGrid stroke={GRID} strokeDasharray="3 3" />
-              <XAxis dataKey="month" tick={{ fontSize: 10, fill: MUTED }} />
+              <XAxis dataKey="month" tickFormatter={shortMonth} tick={{ fontSize: 10, fill: MUTED }} />
               <YAxis tick={{ fontSize: 10, fill: MUTED }} width={46} />
               <Tooltip contentStyle={tooltipStyle} itemStyle={tooltipItemStyle} labelStyle={tooltipLabelStyle} cursor={tooltipCursor} />
               <Bar dataKey="pnl" name="Lãi/lỗ" maxBarSize={64}>{pnlByMonth.map((d, i) => <Cell key={i} fill={d.pnl >= 0 ? WIN : LOSS} />)}</Bar>
@@ -326,7 +332,7 @@ export function Dashboard({ trades, resources, ledger, account, onAccountChange,
           <ResponsiveContainer>
             <BarChart data={countByMonth}>
               <CartesianGrid stroke={GRID} strokeDasharray="3 3" />
-              <XAxis dataKey="month" tick={{ fontSize: 10, fill: MUTED }} />
+              <XAxis dataKey="month" tickFormatter={shortMonth} tick={{ fontSize: 10, fill: MUTED }} />
               <YAxis tick={{ fontSize: 10, fill: MUTED }} width={46} />
               <Tooltip contentStyle={tooltipStyle} itemStyle={tooltipItemStyle} labelStyle={tooltipLabelStyle} cursor={tooltipCursor} />
               <Bar dataKey="count" name="Số lệnh" fill={ACCENT} maxBarSize={64} />
@@ -401,57 +407,11 @@ export function Dashboard({ trades, resources, ledger, account, onAccountChange,
       <div className="heat-strip">
         {monthKeys.map((k) => (
           <div key={k} className="heat-cell" style={{ background: heatColor(byMonth[k].pnl, Math.max(1, ...monthKeys.map((x) => Math.abs(byMonth[x].pnl)))) }}>
-            <span className="heat-label">{k}</span>
+            <span className="heat-label">{shortMonth(k)}</span>
             <span className={`heat-value ${byMonth[k].pnl >= 0 ? "text-win" : "text-loss"}`}>{fmt(byMonth[k].pnl)}</span>
             <span className="heat-sub">{byMonth[k].count} lệnh</span>
           </div>
         ))}
-      </div>
-    </div>
-  );
-}
-
-export function RankTable({ title, rows, tone }) {
-  return (
-    <div>
-      <h4 className="rank-title">{title}</h4>
-      <div className="table-wrap">
-        <table className="table">
-          <thead><tr><th>Tên</th><th>Số lệnh</th><th>Tỷ lệ thắng</th><th>Tổng R</th></tr></thead>
-          <tbody>
-            {rows.length === 0 ? <tr><td colSpan={4} className="empty-note">Chưa đủ dữ liệu.</td></tr> : rows.map(([name, s]) => (
-              <tr key={name}>
-                <td>{name}</td>
-                <td className="mono">{s.count}</td>
-                <td className="mono">{((s.wins / s.count) * 100).toFixed(0)}%</td>
-                <td className={`mono ${s.totalR >= 0 ? "text-win" : "text-loss"}`}>{s.totalR > 0 ? "+" : ""}{s.totalR.toFixed(2)}R</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
-}
-
-export function TopBottom({ closed }) {
-  const bySetup = groupStats(closed, (t) => t.setup || "Chưa gắn setup");
-  const bySymbol = groupStats(closed, (t) => symbolGroupKey(t.symbol));
-  const setupEntries = Object.entries(bySetup).filter(([, s]) => s.count >= 1);
-  const symbolEntries = Object.entries(bySymbol).filter(([, s]) => s.count >= 1);
-  const topSetup = [...setupEntries].sort((a, b) => b[1].totalR - a[1].totalR).slice(0, 5);
-  const botSetup = [...setupEntries].sort((a, b) => a[1].totalR - b[1].totalR).slice(0, 5);
-  const topSymbol = [...symbolEntries].sort((a, b) => b[1].totalR - a[1].totalR).slice(0, 5);
-  const botSymbol = [...symbolEntries].sort((a, b) => a[1].totalR - b[1].totalR).slice(0, 5);
-  return (
-    <div>
-      <div className="chart-row">
-        <RankTable title="Top 5 Setup tốt nhất" rows={topSetup} />
-        <RankTable title="Top 5 Setup kém nhất" rows={botSetup} />
-      </div>
-      <div className="chart-row">
-        <RankTable title="Cặp tiền tốt nhất" rows={topSymbol} />
-        <RankTable title="Cặp tiền kém nhất" rows={botSymbol} />
       </div>
     </div>
   );
@@ -516,71 +476,6 @@ export function RDistribution({ closed, resources, onViewTrade }) {
           <JournalTable trades={outliers.map((x) => x.t)} resources={resources} onEdit={onViewTrade} />
         </div>
       ) : null}
-    </div>
-  );
-}
-
-export function PerformanceDrilldown({ closed }) {
-  const [dim, setDim] = useState("symbol");
-  const [selected, setSelected] = useState("");
-  useEffect(() => setSelected(""), [dim]);
-
-  const groups = groupStats(closed, (t) => keyForDim(t, dim));
-  const entries = Object.entries(groups).sort((a, b) => b[1].count - a[1].count);
-
-  if (selected) {
-    const items = closed.filter((x) => keyForDim(x.t, dim) === selected);
-    const sorted = [...items].sort((a, b) => dateKey(a.t).localeCompare(dateKey(b.t)));
-    let cum = 0;
-    const equityData = sorted.map((x) => { cum += x.r.profit; return { date: dateKey(x.t), equity: Number(cum.toFixed(2)) }; });
-    const wins = items.filter((x) => x.r.outcome === "win").length;
-    const s = groups[selected];
-    return (
-      <div>
-        <button type="button" className="btn btn-ghost" style={{ marginBottom: 14 }} onClick={() => setSelected("")}><ChevronLeft size={14} /> Tất cả {DRILL_DIMS.find((d) => d.key === dim).label.toLowerCase()}</button>
-        <h3 className="block-title" style={{ marginTop: 0 }}>{selected}</h3>
-        <div className="stat-grid" style={{ gridTemplateColumns: "repeat(4,1fr)", marginBottom: 18 }}>
-          <StatCard label="Số lệnh" value={s.count} />
-          <StatCard label="Tỷ lệ thắng" value={`${((wins / s.count) * 100).toFixed(0)}%`} tone={wins / s.count >= 0.5 ? "win" : "loss"} />
-          <StatCard label="Tổng R" value={`${s.totalR.toFixed(2)}R`} tone={s.totalR >= 0 ? "win" : "loss"} />
-          <StatCard label="Tổng lãi/lỗ" value={fmt(s.pnl)} tone={s.pnl >= 0 ? "win" : "loss"} />
-        </div>
-        <ChartCard title="Đường cong vốn riêng" height={200}>
-          <ResponsiveContainer>
-            <LineChart data={equityData}>
-              <CartesianGrid stroke={GRID} strokeDasharray="3 3" />
-              <XAxis dataKey="date" tick={{ fontSize: 10, fill: MUTED }} minTickGap={30} padding={{ left: 20, right: 20 }} />
-              <YAxis tick={{ fontSize: 10, fill: MUTED }} width={46} />
-              <Tooltip contentStyle={tooltipStyle} itemStyle={tooltipItemStyle} labelStyle={tooltipLabelStyle} />
-              <Line type="monotone" dataKey="equity" name="Lãi/lỗ cộng dồn" stroke={ACCENT} strokeWidth={2} dot={false} />
-            </LineChart>
-          </ResponsiveContainer>
-        </ChartCard>
-        <h4 className="rank-title" style={{ marginTop: 18 }}>Lịch sử giao dịch</h4>
-        {/* Bảng chỉ để xem: không truyền onEdit / onDelete thì nút bút chì, thùng rác tự ẩn. */}
-        <JournalTable trades={items.map((x) => x.t)} />
-      </div>
-    );
-  }
-
-  return (
-    <div>
-      <div className="subtabs">
-        {DRILL_DIMS.map((d) => <button key={d.key} className={`subtab ${dim === d.key ? "subtab-active" : ""}`} onClick={() => setDim(d.key)}>{d.label}</button>)}
-      </div>
-      <div className="resource-list">
-        {entries.length === 0 ? <p className="empty-note">Chưa có dữ liệu.</p> : null}
-        {entries.map(([name, s]) => (
-          <button type="button" key={name} className="drill-row" onClick={() => setSelected(name)}>
-            <span className="drill-name">{name}</span>
-            <span className="drill-stats">
-              <span className="mono">{s.count} lệnh</span>
-              <span className="mono">{((s.wins / s.count) * 100).toFixed(0)}% thắng</span>
-              <span className={`mono ${s.totalR >= 0 ? "text-win" : "text-loss"}`}>{s.totalR > 0 ? "+" : ""}{s.totalR.toFixed(2)}R</span>
-            </span>
-          </button>
-        ))}
-      </div>
     </div>
   );
 }
@@ -674,142 +569,6 @@ export function AdvancedMetrics({ closed, currency = "USD" }) {
           <StatCard label="Winrate Short" value={m.shortWinrate === null ? "—" : `${m.shortWinrate.toFixed(1)}%`} tone={m.shortWinrate >= 50 ? "win" : "loss"} />
           <StatCard label="Net Profit Short" value={fmtMoney(m.shortsPnl, currency)} tone={m.shortsPnl >= 0 ? "win" : "loss"} />
         </div>
-      </div>
-    </div>
-  );
-}
-
-export function DimensionPerformance({ trades, resources, dimension, onViewTrade }) {
-  const [selected, setSelected] = useState("");
-  const cfg = DIM_CONFIG[dimension];
-  // Mã viết liền / có "/" gộp làm một, khớp với keyForDim.
-  const allItems = useMemo(() => {
-    const list = cfg.allItems(trades, resources);
-    return dimension === "symbol" ? [...new Set(list.map(symbolGroupKey).filter(Boolean))].sort() : list;
-  }, [trades, resources, dimension]); // eslint-disable-line react-hooks/exhaustive-deps
-  const closedUSD = closedOfUSD(trades, resources);
-  const quickStats = useMemo(() => {
-    const out = {};
-    allItems.forEach((s) => { out[s] = { count: 0, pnl: 0, wins: 0, totalR: 0 }; });
-    closedUSD.forEach((x) => {
-      const key = keyForDim(x.t, dimension);
-      if (!out[key]) out[key] = { count: 0, pnl: 0, wins: 0, totalR: 0 };
-      out[key].count += 1;
-      out[key].pnl += x.r.profit;
-      if (x.r.outcome === "win") out[key].wins += 1;
-      if (x.r.rr !== null && Number.isFinite(x.r.rr)) out[key].totalR += x.r.rr;
-    });
-    return out;
-  }, [allItems, closedUSD, dimension]);
-
-  if (selected) {
-    const items = closedUSD.filter((x) => keyForDim(x.t, dimension) === selected);
-    if (items.length === 0) {
-      return (
-        <div>
-          <button type="button" className="btn btn-ghost" style={{ marginBottom: 14 }} onClick={() => setSelected("")}><ChevronLeft size={14} /> {cfg.backLabel}</button>
-          <h3 className="block-title" style={{ marginTop: 0 }}>{selected}</h3>
-          <p className="empty-note">Chưa có giao dịch nào.</p>
-        </div>
-      );
-    }
-    const sorted = [...items].sort((a, b) => dateKey(a.t).localeCompare(dateKey(b.t)));
-    let cum = 0;
-    const equityData = sorted.map((x) => { cum += x.r.profit; return { date: dateKey(x.t), equity: Number(cum.toFixed(2)) }; });
-    const wins = items.filter((x) => x.r.outcome === "win").length;
-    const losses = items.filter((x) => x.r.outcome === "loss").length;
-    const be = items.filter((x) => x.r.outcome === "be").length;
-    const pieData = [{ name: "Thắng", value: wins, color: WIN }, { name: "Thua", value: losses, color: LOSS }, { name: "Hòa", value: be, color: MUTED }].filter((d) => d.value > 0);
-    const pieTotal = pieData.reduce((s, d) => s + d.value, 0) || 1;
-    const pieLegend = pieData.map((d) => ({ color: d.color, label: `${d.name} ${d.value} (${((d.value / pieTotal) * 100).toFixed(0)}%)` }));
-    const byMonth = groupStats(items, (t) => monthKey(dateKey(t)));
-    const monthKeys = Object.keys(byMonth).sort();
-    const pnlByMonth = monthKeys.map((k) => ({ month: k, pnl: Number(byMonth[k].pnl.toFixed(2)) }));
-    const otherDim = dimension === "setup" ? "symbol" : "setup";
-    const byOther = groupStats(items, (t) => keyForDim(t, otherDim) || "—");
-    const otherEntries = Object.entries(byOther);
-    const bestOther = otherEntries.length ? [...otherEntries].sort((a, b) => b[1].pnl - a[1].pnl)[0] : null;
-    const worstOther = otherEntries.length ? [...otherEntries].sort((a, b) => a[1].pnl - b[1].pnl)[0] : null;
-    const otherLabel = otherDim === "setup" ? "Setup" : "Symbol";
-
-    return (
-      <div>
-        <button type="button" className="btn btn-ghost" style={{ marginBottom: 14 }} onClick={() => setSelected("")}><ChevronLeft size={14} /> {cfg.backLabel}</button>
-        <h3 className="block-title" style={{ marginTop: 0 }}>{selected}</h3>
-        <AdvancedMetrics closed={items} />
-        <div className="chart-row">
-          <ChartCard title="Đường cong vốn riêng" height={220}>
-            <ResponsiveContainer>
-              <LineChart data={equityData}>
-                <CartesianGrid stroke={GRID} strokeDasharray="3 3" />
-                <XAxis dataKey="date" tick={{ fontSize: 10, fill: MUTED }} minTickGap={30} padding={{ left: 20, right: 20 }} />
-                <YAxis tick={{ fontSize: 10, fill: MUTED }} width={46} />
-                <Tooltip contentStyle={tooltipStyle} itemStyle={tooltipItemStyle} labelStyle={tooltipLabelStyle} />
-                <Line type="monotone" dataKey="equity" name="Lãi/lỗ cộng dồn" stroke={ACCENT} strokeWidth={2} dot={false} />
-              </LineChart>
-            </ResponsiveContainer>
-          </ChartCard>
-          <ChartCard title="Thắng / Thua" legend={pieLegend}>
-            <ResponsiveContainer>
-              <PieChart>
-                <Pie data={pieData} dataKey="value" nameKey="name" innerRadius={45} outerRadius={75} paddingAngle={2}
-                  label={renderPieSliceLabel(pieTotal)} labelLine={{ stroke: "var(--border)" }}>
-                  {pieData.map((d, i) => <Cell key={i} fill={d.color} />)}
-                </Pie>
-                <Tooltip contentStyle={tooltipStyle} itemStyle={tooltipItemStyle} labelStyle={tooltipLabelStyle} />
-              </PieChart>
-            </ResponsiveContainer>
-          </ChartCard>
-        </div>
-        <ChartCard title="Hiệu suất theo tháng" height={200} legend={[{ color: WIN, label: "Lãi" }, { color: LOSS, label: "Lỗ" }]}>
-          <ResponsiveContainer>
-            <BarChart data={pnlByMonth}>
-              <CartesianGrid stroke={GRID} strokeDasharray="3 3" />
-              <XAxis dataKey="month" tick={{ fontSize: 10, fill: MUTED }} />
-              <YAxis tick={{ fontSize: 10, fill: MUTED }} width={46} />
-              <Tooltip contentStyle={tooltipStyle} itemStyle={tooltipItemStyle} labelStyle={tooltipLabelStyle} cursor={tooltipCursor} />
-              <Bar dataKey="pnl" name="Lãi/lỗ" maxBarSize={64}>{pnlByMonth.map((d, i) => <Cell key={i} fill={d.pnl >= 0 ? WIN : LOSS} />)}</Bar>
-            </BarChart>
-          </ResponsiveContainer>
-        </ChartCard>
-        {bestOther ? (
-          <div className="stat-grid" style={{ gridTemplateColumns: "repeat(2,1fr)", marginTop: 18 }}>
-            <StatCard label={`${otherLabel} tốt nhất: ${bestOther[0]}`} value={fmt(bestOther[1].pnl)} tone={bestOther[1].pnl >= 0 ? "win" : "loss"} />
-            <StatCard label={`${otherLabel} kém nhất: ${worstOther[0]}`} value={fmt(worstOther[1].pnl)} tone={worstOther[1].pnl >= 0 ? "win" : "loss"} />
-          </div>
-        ) : null}
-        <h4 className="rank-title" style={{ marginTop: 18 }}>Lịch sử giao dịch</h4>
-        <JournalTable trades={items.map((x) => x.t)} resources={resources} onEdit={onViewTrade} />
-      </div>
-    );
-  }
-
-  return (
-    <div>
-      <p className="field-hint" style={{ marginBottom: 12 }}>Bấm vào một thẻ để xem phân tích sâu.</p>
-      <div className="account-card-grid account-card-grid-lg">
-        {allItems.map((s) => {
-          const q = quickStats[s] || { count: 0, pnl: 0, wins: 0, totalR: 0 };
-          return (
-            <button type="button" key={s} className="account-card" onClick={() => setSelected(s)}>
-              <div className="account-card-head"><strong>{s}</strong></div>
-              {q.count === 0 ? (
-                <span className="empty-note">Chưa có giao dịch</span>
-              ) : (
-                <>
-                  <div className={`account-card-balance ${q.pnl >= 0 ? "text-win" : "text-loss"}`} style={{ fontSize: 19 }}>
-                    {fmtMoney(q.pnl, "USD")}
-                  </div>
-                  <div className="account-card-rows">
-                    <div><span>Số lệnh</span><span className="mono">{q.count}</span></div>
-                    <div><span>Winrate</span><span className="mono">{((q.wins / q.count) * 100).toFixed(1)}%</span></div>
-                    <div><span>Kỳ vọng TB / lệnh (R)</span><span className="mono">{fmtR(q.totalR / q.count)}</span></div>
-                  </div>
-                </>
-              )}
-            </button>
-          );
-        })}
       </div>
     </div>
   );

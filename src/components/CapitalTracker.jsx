@@ -1,67 +1,10 @@
 import { useState, useEffect } from "react";
 import { useNavTab } from "../lib/useBackNav.js";
-import { Trash2, Pencil, LineChart as LineChartIcon } from "lucide-react";
+import { Trash2, Pencil } from "lucide-react";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip } from "recharts";
 import { ACCENT, CAPITAL_FLOW_TYPES, CURRENCIES, GRID, MUTED, tooltipItemStyle, tooltipLabelStyle, tooltipStyle } from "../lib/constants.js";
 import { ChartCard, ConfirmButton, Field, MoneyInput, StatCard } from "./ui.jsx";
-import { accountColor, buildCapitalIndexCurve, buildTWRCurve, emptyCapitalEntry, emptyCapitalFlow, fmtMoney, todayStr, uid } from "../lib/helpers.js";
-
-export function EquityIndexPage({ resources, ledger, trades }) {
-  const [accountId, setAccountId] = useState(resources.accounts[0]?.id || "");
-  useEffect(() => {
-    if (!accountId && resources.accounts.length) setAccountId(resources.accounts[0].id);
-  }, [resources.accounts]);
-
-  if (resources.accounts.length === 0) {
-    return (
-      <div className="empty-state">
-        <LineChartIcon size={28} color="var(--text-dim)" />
-        <p>Chưa có tài khoản nào — thêm tài khoản ở tab Tài khoản trước.</p>
-      </div>
-    );
-  }
-  const account = resources.accounts.find((a) => a.id === accountId) || resources.accounts[0];
-  const curve = buildTWRCurve(account, ledger, trades);
-  const currentIndex = curve[curve.length - 1].index;
-  const totalReturnPct = currentIndex - 100;
-  let peak = 100, maxDD = 0;
-  curve.forEach((p) => { if (p.index > peak) peak = p.index; const dd = peak - p.index; if (dd > maxDD) maxDD = dd; });
-  const ath = Math.max(...curve.map((p) => p.index));
-
-  return (
-    <div>
-      <p className="field-hint" style={{ marginBottom: 12 }}>
-        Đường cong vốn quy về mốc 100 lúc bắt đầu — chỉ phản ánh hiệu suất giao dịch thực tế, nạp/rút/chuyển vốn không làm đường cong nhảy vọt hay sụt giảm đột ngột (dùng phương pháp Time-Weighted Return, chuẩn của ngành quản lý quỹ).
-      </p>
-      <div className="scope-bar">
-        <span className="field-label" style={{ marginRight: 4 }}>Tài khoản:</span>
-        <select className="input" style={{ maxWidth: 240 }} value={account.id} onChange={(e) => setAccountId(e.target.value)}>
-          {resources.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-        </select>
-        <span className="acct-dot acct-dot-lg" style={{ background: accountColor(account.name, resources.accounts) }} />
-      </div>
-
-      <div className="stat-grid">
-        <StatCard label="Chỉ số hiện tại" value={currentIndex.toFixed(2)} tone={currentIndex >= 100 ? "win" : "loss"} />
-        <StatCard label="Tổng lợi nhuận (chỉ số)" value={`${totalReturnPct > 0 ? "+" : ""}${totalReturnPct.toFixed(2)}%`} tone={totalReturnPct >= 0 ? "win" : "loss"} />
-        <StatCard label="Đỉnh cao nhất" value={ath.toFixed(2)} />
-        <StatCard label="Max Drawdown (chỉ số)" value={`${maxDD.toFixed(2)} điểm`} tone="loss" />
-      </div>
-
-      <ChartCard title={`Đường cong vốn — ${account.name}`} subtitle="Mốc 100 = lúc bắt đầu" height={320}>
-        <ResponsiveContainer>
-          <LineChart data={curve}>
-            <CartesianGrid stroke={GRID} strokeDasharray="3 3" />
-            <XAxis dataKey="date" tick={{ fontSize: 10, fill: MUTED }} minTickGap={40} padding={{ left: 20, right: 20 }} />
-            <YAxis tick={{ fontSize: 10, fill: MUTED }} width={50} domain={["auto", "auto"]} />
-            <Tooltip contentStyle={tooltipStyle} itemStyle={tooltipItemStyle} labelStyle={tooltipLabelStyle} />
-            <Line type="monotone" dataKey="index" stroke={accountColor(account.name, resources.accounts)} strokeWidth={2} dot={false} />
-          </LineChart>
-        </ResponsiveContainer>
-      </ChartCard>
-    </div>
-  );
-}
+import { buildCapitalIndexCurve, emptyCapitalEntry, emptyCapitalFlow, fmtMoney, todayStr, uid } from "../lib/helpers.js";
 
 // Ô tiền đã có số hợp lệ chưa: trống / gõ hỏng (NaN) đều không tính — NaN từng lọt qua phép so `=== ""`.
 const hasAmount = (v) => v !== "" && v !== null && v !== undefined && Number.isFinite(Number(v));

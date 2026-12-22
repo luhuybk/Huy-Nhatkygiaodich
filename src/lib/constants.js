@@ -260,26 +260,4 @@ export const RANGE_OPTIONS = [
   { id: "custom", label: "Tùy chọn khoảng ngày" },
 ];
 
-export const DRILL_DIMS = [
-  { key: "symbol", label: "Theo Pair" },
-  { key: "setup", label: "Theo Setup" },
-  { key: "weekday", label: "Theo Thứ" },
-];
-
-export const DIM_CONFIG = {
-  symbol: { label: "symbol", backLabel: "Tất cả symbol", allItems: (trades, resources) => Array.from(new Set([...(resources.symbols || []), ...trades.map((t) => t.symbol).filter(Boolean)])).sort() },
-  setup: { label: "setup", backLabel: "Tất cả setup", allItems: (trades, resources) => Array.from(new Set([...(resources.setups || []), ...trades.map((t) => t.setup).filter(Boolean)])).sort() },
-  weekday: { label: "thứ", backLabel: "Tất cả các thứ", allItems: () => WEEKDAY_ORDER.map((wd) => WEEKDAY_LABEL[wd]) },
-  structure: {
-    label: "ĐCT", backLabel: "Tất cả điểm cấu trúc",
-    // Lấy cả điểm đang nằm trên lệnh chứ không chỉ thang trong Tài nguyên: gỡ một mức khỏi
-    // thang thì lệnh cũ vẫn mang mức đó, và trang này chỉ vẽ thẻ cho những gì có trong danh
-    // sách — thiếu là cả nhóm lệnh đó biến mất khỏi trang mà không báo gì.
-    allItems: (trades, resources) => sortStructureScores([
-      ...((resources && resources.structureScores) || STRUCTURE_SCORES),
-      ...(trades || []).map((t) => t.structureScore),
-    ]).map((s) => `ĐCT ${s}`),
-  },
-};
-
 export const CATEGORY_COLORS = [ACCENT, WIN, LOSS, "#4a90e2", "#9b7fe0", "#e0a15a", "#5ec8c8", "#c85ea1", "#8b93a0"];

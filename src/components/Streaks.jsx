@@ -9,16 +9,16 @@ import { useAssetFilter } from "../lib/assetGroups.js";
 
 const THRESHOLDS = [2, 3, 4, 5];
 
-const ddDate = (d) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(2, 4)}` : "");
-const ddRange = (a, b) => (a && b && a !== b ? `${ddDate(a)} → ${ddDate(b)}` : ddDate(b || a));
-const daysBetween = (a, b) => (a && b ? Math.max(0, Math.round((new Date(b + "T00:00:00") - new Date(a + "T00:00:00")) / 864e5)) : null);
+export const ddDate = (d) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(2, 4)}` : "");
+export const ddRange = (a, b) => (a && b && a !== b ? `${ddDate(a)} → ${ddDate(b)}` : ddDate(b || a));
+export const daysBetween = (a, b) => (a && b ? Math.max(0, Math.round((new Date(b + "T00:00:00") - new Date(a + "T00:00:00")) / 864e5)) : null);
 const typeWord = (t) => (t === "win" ? "thắng" : "thua");
 const OUTCOME_COLOR = { win: WIN, loss: LOSS, be: MUTED };
 // Ba biểu đồ xếp chồng dùng chung lề + bề rộng trục để từng lệnh thẳng cột với nhau.
 const CHART_MARGIN = { top: 8, right: 30, bottom: 0, left: 0 };
 const Y_WIDTH = 50;
 
-function TipBox({ children }) {
+export function TipBox({ children }) {
   return <div style={{ ...tooltipStyle, padding: "8px 10px", lineHeight: 1.6 }}>{children}</div>;
 }
 
@@ -59,12 +59,12 @@ function RecentStrip({ points, count = 30 }) {
   );
 }
 
-function Meter({ ratio, tone }) {
+export function Meter({ ratio, tone }) {
   const w = Math.max(0, Math.min(1, ratio || 0)) * 100;
   return <div className="streak-meter"><span style={{ width: `${w}%`, background: tone === "win" ? WIN : tone === "warn" ? ACCENT : LOSS }} /></div>;
 }
 
-function NowPanel({ curve, risk }) {
+export function NowPanel({ curve, risk }) {
   const cur = curve.current;
   const record = cur ? (cur.type === "win" ? curve.longestWin : curve.longestLoss) : null;
   const atRecord = cur && record && cur.length >= record.length;
@@ -135,7 +135,7 @@ function NowPanel({ curve, risk }) {
 
 // Nhãn của vùng tô: canh theo vị trí vùng trên trục để chữ không tràn ra ngoài khung khi vùng nằm sát mép.
 // Nhãn "đang sụt" đặt ở đáy vùng: trên màn hẹp hai nhãn cùng nằm trên đỉnh sẽ đè lên nhau.
-function areaLabel(text, color, ratio, bottom) {
+export function areaLabel(text, color, ratio, bottom) {
   return ({ viewBox }) => {
     if (!viewBox) return null;
     const anchor = ratio > 0.78 ? "end" : ratio < 0.22 ? "start" : "middle";
@@ -144,7 +144,7 @@ function areaLabel(text, color, ratio, bottom) {
   };
 }
 
-function RiskCharts({ risk, minLen }) {
+export function RiskCharts({ risk, minLen }) {
   const pts = risk.points;
   const deepest = risk.deepest;
   const open = risk.open && risk.currentDD >= 0.005 ? risk.open : null;

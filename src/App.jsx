@@ -33,10 +33,10 @@ import { ensureTradeCodes, recodeAccount } from "./lib/tradeCode.js";
 import { defaultCapitalPlan, normalizeCapitalPlan, splitMultiAccountMarkets, syncLadderBases } from "./lib/capital.js";
 
 const Dashboard = lazy(() => import("./components/Dashboard.jsx").then((m) => ({ default: m.Dashboard })));
-const DimensionPerformance = lazy(() => import("./components/Dashboard.jsx").then((m) => ({ default: m.DimensionPerformance })));
+const GroupPerfPage = lazy(() => import("./components/GroupPerf.jsx").then((m) => ({ default: m.GroupPerfPage })));
 const Analysis = lazy(() => import("./components/Analysis.jsx").then((m) => ({ default: m.Analysis })));
-const TradeAnalysisPage = lazy(() => import("./components/Analysis.jsx").then((m) => ({ default: m.TradeAnalysisPage })));
-const HeatmapPage = lazy(() => import("./components/Analysis.jsx").then((m) => ({ default: m.HeatmapPage })));
+const TradeAnalysisPage = lazy(() => import("./components/TradeScores.jsx").then((m) => ({ default: m.TradeAnalysisPage })));
+const HeatmapPage = lazy(() => import("./components/HeatCalendar.jsx").then((m) => ({ default: m.HeatmapPage })));
 const SystemQualityPage = lazy(() => import("./components/SystemQuality.jsx").then((m) => ({ default: m.SystemQualityPage })));
 const MarketRegimePage = lazy(() => import("./components/MarketRegime.jsx").then((m) => ({ default: m.MarketRegimePage })));
 const MistakeCostPage = lazy(() => import("./components/MistakeCost.jsx").then((m) => ({ default: m.MistakeCostPage })));
@@ -46,7 +46,7 @@ const EntryCostPage = lazy(() => import("./components/EntryCost.jsx").then((m) =
 const StreakPage = lazy(() => import("./components/Streaks.jsx").then((m) => ({ default: m.StreakPage })));
 const WeeklyReportPage = lazy(() => import("./components/WeeklyReport.jsx").then((m) => ({ default: m.WeeklyReportPage })));
 const AccountsSection = lazy(() => import("./components/Accounts.jsx").then((m) => ({ default: m.AccountsSection })));
-const EquityIndexPage = lazy(() => import("./components/CapitalTracker.jsx").then((m) => ({ default: m.EquityIndexPage })));
+const EquityIndexPage = lazy(() => import("./components/EquityCurve.jsx").then((m) => ({ default: m.EquityIndexPage })));
 const CapitalTrackerPage = lazy(() => import("./components/CapitalTracker.jsx").then((m) => ({ default: m.CapitalTrackerPage })));
 const JournalSection = lazy(() => import("./components/Journal.jsx").then((m) => ({ default: m.JournalSection })));
 const TradeDetailModal = lazy(() => import("./components/Journal.jsx").then((m) => ({ default: m.TradeDetailModal })));
@@ -88,7 +88,7 @@ const NAV_GROUPS = [
       { key: "setupperf", label: "Hiệu suất Setup", icon: Star },
       { key: "structureperf", label: "Phân tích ĐCT", icon: Ruler },
       { key: "marketregime", label: "Thị trường chung", icon: Globe2 },
-      { key: "weekdayperf", label: "Hiệu suất Thứ", icon: CalendarDays },
+      { key: "weekdayperf", label: "Hiệu suất Thứ & giờ", icon: CalendarDays },
       { key: "heatmap", label: "Bản đồ nhiệt", icon: Grid3x3 },
       { key: "weeklyreport", label: "Báo cáo tuần/tháng", icon: CalendarRange },
       { key: "streaks", label: "Chuỗi thắng / thua", icon: Activity },
@@ -1122,6 +1122,12 @@ function AppShell({ onSignOut, userEmail }) {
   };
 
   const goTo = (key) => { setView(key); setMobileNavOpen(false); };
+  // Mở thẳng một nhóm ở trang Hiệu suất: dim = "symbol" | "setup" | "structure" | "weekday".
+  const openPerfGroup = (dim, key) => {
+    if (dim === "symbol") openNavTab("perfView-symbol", "symbol");
+    openNavTab(`perfPick-${dim}`, key);
+    goTo(`${dim}perf`);
+  };
 
   const openRiskBadges = resources.accounts
     .map((a) => ({ account: a, risk: accountOpenRisk(a, ledger, trades) }))
@@ -1257,14 +1263,14 @@ function AppShell({ onSignOut, userEmail }) {
               view === "form" ? (
                 <TradeForm key={editing ? editing.id : "new"} initial={editing} resources={resources} capitalPlan={capitalPlan} setupErrors={setupErrors} skills={skills} trades={trades} ledger={ledger} onSave={handleSaveTrade} onCancel={() => { setEditing(null); setView("journal"); }} onDirtyChange={(d) => { formDirtyRef.current = d; }} />
               ) :
-              view === "analysis" ? <Analysis trades={trades} resources={resources} onViewTrade={startEdit} /> :
-              view === "tradeanalysis" ? <TradeAnalysisPage trades={trades} resources={resources} /> :
+              view === "analysis" ? <Analysis trades={trades} resources={resources} onViewTrade={startEdit} onOpenGroup={openPerfGroup} /> :
+              view === "tradeanalysis" ? <TradeAnalysisPage trades={trades} resources={resources} onViewTrade={startEdit} /> :
               view === "assetmatrix" ? <AssetMatrixPage trades={trades} resources={resources} capitalPlan={capitalPlan} /> :
-              view === "symbolperf" ? <DimensionPerformance trades={trades} resources={resources} dimension="symbol" onViewTrade={startEdit} /> :
-              view === "setupperf" ? <DimensionPerformance trades={trades} resources={resources} dimension="setup" onViewTrade={startEdit} /> :
-              view === "structureperf" ? <DimensionPerformance trades={trades} resources={resources} dimension="structure" onViewTrade={startEdit} /> :
-              view === "weekdayperf" ? <DimensionPerformance trades={trades} resources={resources} dimension="weekday" onViewTrade={startEdit} /> :
-              view === "heatmap" ? <HeatmapPage trades={trades} resources={resources} /> :
+              view === "symbolperf" ? <GroupPerfPage key="symbol" trades={trades} resources={resources} dimension="symbol" onViewTrade={startEdit} /> :
+              view === "setupperf" ? <GroupPerfPage key="setup" trades={trades} resources={resources} dimension="setup" onViewTrade={startEdit} /> :
+              view === "structureperf" ? <GroupPerfPage key="structure" trades={trades} resources={resources} dimension="structure" onViewTrade={startEdit} /> :
+              view === "weekdayperf" ? <GroupPerfPage key="weekday" trades={trades} resources={resources} dimension="weekday" onViewTrade={startEdit} /> :
+              view === "heatmap" ? <HeatmapPage trades={trades} resources={resources} onViewTrade={startEdit} /> :
               view === "weeklyreport" ? <WeeklyReportPage trades={trades} resources={resources} ledger={ledger} journeyLog={journeyLog} setupErrors={setupErrors} skills={skills} onOpenBinder={() => goTo("binder")} /> :
               view === "streaks" ? <StreakPage trades={trades} resources={resources} setupErrors={setupErrors} /> :
               view === "systemquality" ? <SystemQualityPage trades={trades} resources={resources} /> :
