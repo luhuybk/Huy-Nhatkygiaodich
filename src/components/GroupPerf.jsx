@@ -355,6 +355,20 @@ const VIEWS = {
 const BACK = { symbol: "Tất cả mã", currency: "Tất cả đồng tiền", setup: "Tất cả setup", side: "Mua hay bán", setupSide: "Setup kèm hướng", band: "Tất cả bậc điểm", score: "Tất cả mức điểm", weekday: "Tất cả các thứ", hour: "Tất cả các buổi" };
 const EMPTY_LIST = [];
 
+// R âm mà tiền dương (hoặc ngược lại) nhìn như tính sai. Lý do luôn là một: vốn mỗi lệnh to nhỏ khác nhau.
+function signFlips(rows) {
+  // Chỉ kết luận trên các lệnh có R: nếu trái dấu chỉ vì vài lệnh chưa ghi rủi ro thì lý do không phải vốn to nhỏ.
+  const money = (r) => r.items.reduce((t, x) => t + (hasR(x) ? x.r.profit || 0 : 0), 0);
+  const odd = rows.filter((r) => r.nR >= 5 && Math.abs(r.totalR) >= 0.5 && r.totalR * r.pnl < 0 && r.totalR * money(r) < 0);
+  const names = (list) => list.slice(0, 3).map((r) => r.label || r.key).join(", ") + (list.length > 3 ? ` và ${list.length - 3} dòng nữa` : "");
+  const neg = odd.filter((r) => r.totalR < 0);
+  const pos = odd.filter((r) => r.totalR > 0);
+  return [
+    neg.length ? { head: "Âm R mà vẫn lãi tiền", names: names(neg), why: "các lệnh đi vốn lớn ăn tốt hơn các lệnh đi vốn nhỏ." } : null,
+    pos.length ? { head: "Dương R mà vẫn lỗ tiền", names: names(pos), why: "các lệnh đi vốn lớn ăn kém hơn các lệnh đi vốn nhỏ." } : null,
+  ].filter(Boolean);
+}
+
 export function GroupPerfPage({ trades, resources, dimension, onViewTrade }) {
   const views = VIEWS[dimension];
   const [viewId, setViewId] = useNavTab(`perfView-${dimension}`, views[0].id, { allowed: views.map((v) => v.id) });
@@ -429,6 +443,7 @@ export function GroupPerfPage({ trades, resources, dimension, onViewTrade }) {
   const best = ranked[0];
   const worst = ranked[ranked.length - 1];
   const noHour = view.id === "hour" ? closed.filter((x) => !dayPartOf(x.t)).length : 0;
+  const flips = signFlips(rows);
   const unused = view.id === "setup" ? (resources.setups || []).filter((s) => !rows.some((r) => r.key === s)) : EMPTY_LIST;
 
   return (
@@ -462,6 +477,8 @@ export function GroupPerfPage({ trades, resources, dimension, onViewTrade }) {
             <b>Bỏ lệnh lớn nhất</b>: tổng R nếu không có lệnh ăn đậm nhất — tụt về âm nghĩa là cả nhóm sống nhờ một lệnh.{" "}
             <b>Đáng tin chưa?</b>: web bốc đại cùng số lệnh từ phần đang xem vài nghìn lần rồi đếm xem có hay ra kết quả cỡ đó không. "Có vẻ" là nghiêng về phía đó
             nhưng vẫn có thể do may; "rõ" là rất khó do may và đã đủ {MIN_SURE} lệnh; "Chưa nói lên gì" là bốc đại cũng hay ra.
+            {flips.map((f) => <span key={f.head}> <b>{f.head}</b> ({f.names}): {f.why}</span>)}
+            {flips.length ? ` So các ${view.noun} với nhau thì nhìn R, vì tiền còn tùy lệnh đó đi vốn to hay nhỏ.` : ""}
             {view.id === "hour" && noHour ? ` ${noHour} lệnh chưa ghi giờ vào nên không có ở đây.` : ""}
             {view.overlap ? " Mỗi lệnh Forex tính cho cả hai đồng của cặp, nên cộng các dòng lại sẽ lớn hơn tổng thật." : ""}
             {unused.length ? ` Chưa đánh lần nào: ${unused.join(", ")}.` : ""}
