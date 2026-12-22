@@ -1,18 +1,20 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { AlertTriangle, Check, Download, ImageOff, Printer, X } from "lucide-react";
-import { computeResult, fmtHold, fmtMoney, fmtR, holdHours, tradeCurrency, todayStr } from "../lib/helpers.js";
-import { GRADE_OPTIONS } from "../lib/constants.js";
+import { createPortal, flushSync } from "react-dom";
+import { AlertTriangle, Check, Download, ImageOff, Printer, RotateCw, X } from "lucide-react";
+import { computeResult, fmtHold, fmtMoney, fmtR, holdHours, mistakeImages, reviewEntries, tradeCurrency, todayStr } from "../lib/helpers.js";
 import { fmtDateVN, printableImage, weekdayVN } from "../lib/printTrades.js";
-import { BINDER_IDS, NOTE_FIELDS, binderInfo, unitKey } from "../lib/binder.js";
-import { parseTradeCode } from "../lib/tradeCode.js";
+import { NOTE_FIELDS, binderInfo, filing, pageName, pageTotal, samePicture, sheetCount, tally, unitKey } from "../lib/binder.js";
+import { entryTypeLabel, fmtSlip, fmtSpreadPct, slipOf, spreadPctOf } from "../lib/spreadLog.js";
 import { exportPdf } from "../lib/exportPdf.js";
+import { fxDetailText } from "./FxStrength.jsx";
+import { stars, tradeSheetData } from "./PrintTrades.jsx";
+import { NoteText } from "./ui.jsx";
 
-// Khổ in A4 DỌC, lề 0: tờ tự chừa lề (trái 20 mm để đục lỗ). Lề 0 thì trình duyệt cũng không in thêm dòng
-// ngày giờ / địa chỉ web ở đầu và chân trang. Đặt bằng thẻ <style> lúc trang in đang mở vì các trang in khác
-// của app dùng A4 ngang (styles.css) — đóng lại là trả về như cũ.
-const PAGE_SHEET = "@media print { @page { size: A4 portrait; margin: 0; } }";
-const PAGE_INDEX = "@media print { @page { size: A4 portrait; margin: 9mm 9mm 9mm 20mm; } }";
+// Khổ in A4 NGANG, lề 0: tờ tự chừa lề (cạnh dài phía trên 17 mm để đục lỗ). Lề 0 thì trình duyệt cũng không in thêm
+// dòng ngày giờ / địa chỉ web. Đặt bằng thẻ <style> lúc trang in đang mở vì các trang in khác của app chừa lề 7 mm
+// (styles.css) — đóng lại là trả về như cũ.
+const PAGE_SHEET = "@media print { @page { size: A4 landscape; margin: 0; } }";
+const PAGE_INDEX = "@media print { @page { size: A4 landscape; margin: 17mm 8mm 7mm; } }";
 function usePrintPage(css, onClose) {
   const close = useRef(onClose);
   close.current = onClose;
@@ -27,53 +29,50 @@ function usePrintPage(css, onClose) {
   }, [css]);
 }
 
-// Ảnh chart TradingView rộng ~5000 px: 30 tờ × 2 ảnh để nguyên tốn cỡ 3 GB bộ nhớ, trình duyệt đứng lúc in.
-// Thu về 2200 px (hơn 300 điểm/inch trên giấy) rồi mới đặt vào tờ. Không đọc được thì dùng thẳng ảnh gốc.
-const MAX_PX = 2200;
-async function slimImage(src) {
-  const res = await fetch(src);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const bmp = await createImageBitmap(await res.blob());
-  if (bmp.width <= MAX_PX) { bmp.close(); return src; }
-  const canvas = document.createElement("canvas");
-  canvas.width = MAX_PX;
-  canvas.height = Math.round((bmp.height * MAX_PX) / bmp.width);
-  const ctx = canvas.getContext("2d");
-  ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-  bmp.close();
-  const blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.92));
-  return blob ? URL.createObjectURL(blob) : src;
-}
-function useSlimImages(urls) {
+// Ảnh chart TradingView rộng ~5000 px, dạng PNG: để nguyên vài chục tấm thì trình duyệt phải giải nén hết lúc in, tốn
+// hàng GB bộ nhớ. Thu về 4000 px dạng JPEG (360 điểm/inch trên giấy, chữ trên chart vẫn sắc) thì trình duyệt chuyển
+// thẳng file ảnh sang máy in. Trình duyệt đời cũ không có luồng riêng thì dùng ảnh gốc.
+const MAX_PX = 4000;
+function useSlimImages(urls, round) {
   const [ready, setReady] = useState({});
-  const key = urls.join("\n");
+  const key = `${round}\n${urls.join("\n")}`;
   useEffect(() => {
     let live = true;
     const made = [];
+    const workers = [];
     const queue = [...new Set(urls)];
-    const work = async () => {
-      while (live && queue.length) {
-        const src = queue.shift();
-        let out = src;
-        try { out = await slimImage(src); } catch { /* để thẻ <img> tự thử với ảnh gốc */ }
-        if (out !== src) made.push(out);
-        if (!live) { if (out !== src) URL.revokeObjectURL(out); return; }
-        setReady((prev) => ({ ...prev, [src]: out }));
-      }
+    const put = (src, out) => { if (live) setReady((prev) => ({ ...prev, [src]: out })); };
+    const useOriginals = (...srcs) => [...srcs, ...queue.splice(0)].filter(Boolean).forEach((src) => put(src, src));
+    const open = () => {
+      const w = new Worker(new URL("../lib/slimImage.worker.js", import.meta.url), { type: "module" });
+      let busy = "";
+      const next = () => { busy = queue.shift() || ""; if (busy) w.postMessage({ src: busy, width: MAX_PX }); else w.terminate(); };
+      w.onmessage = ({ data }) => {
+        if (data.blob) { const url = URL.createObjectURL(data.blob); made.push(url); put(data.src, url); } else put(data.src, data.src);
+        next();
+      };
+      w.onerror = () => { w.terminate(); useOriginals(busy); };
+      workers.push(w);
+      next();
     };
-    for (let i = 0; i < 4; i += 1) work();
-    return () => { live = false; made.forEach((u) => URL.revokeObjectURL(u)); setReady({}); };
+    try { for (let i = Math.min(4, queue.length); i > 0; i -= 1) open(); } catch { useOriginals(); }
+    return () => { live = false; workers.forEach((w) => w.terminate()); made.forEach((u) => URL.revokeObjectURL(u)); setReady({}); };
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   return ready;
 }
 
-const starText = (n) => {
-  const v = Math.max(0, Math.min(5, Math.round(Number(n) || 0)));
-  return v ? `${"★".repeat(v)}${"☆".repeat(5 - v)}` : "—";
-};
+// Chữ to nhất mà vẫn vừa khung: tràn thì xuống một cỡ (0 → max), cỡ nào trông ra sao do CSS .fit-0, .fit-1… quyết định.
+function useFit(max, dep) {
+  const ref = useRef(null);
+  const [level, setLevel] = useState(0);
+  useLayoutEffect(() => { setLevel(0); }, [dep]);
+  useLayoutEffect(() => { const el = ref.current; if (el && level < max && el.scrollHeight > el.clientHeight + 2) setLevel(level + 1); }, [dep, level, max]);
+  return [ref, level];
+}
+
 const filled = (v) => String(v === null || v === undefined ? "" : v).trim();
 const dayTime = (d, time) => (d ? `${weekdayVN(d)} ${fmtDateVN(d)}${time ? ` ${time}` : ""}` : "—");
+const pictureOf = (t, p) => (p === 3 ? printableImage(t.exitImage, t.exitLink) : printableImage(t.entryImage, t.entryLink)) || "";
 
 // Câu hỏi in sẵn cạnh chỗ ghi tay — mỗi bìa một câu, để lúc lật lại biết cần soi cái gì.
 const PROMPT = {
@@ -83,128 +82,177 @@ const PROMPT = {
   D: "Lần sau làm gì để không lặp lại?",
 };
 
-function ChartBox({ title, right, src, link, img, onState }) {
-  const [state, setState] = useState(src ? "loading" : "missing");
-  const [ratio, setRatio] = useState(2.07); // rộng / cao của ảnh chart; lấy theo ảnh thật để khung không thừa khoảng trắng
-  useEffect(() => { onState(state); }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
-  const loaded = (e) => { const { naturalWidth: w, naturalHeight: h } = e.currentTarget; if (w && h) setRatio(w / h); setState("ok"); };
+// Khung chung của cả ba trang. Lỗ đục ở cạnh dài phía trên: cất vào bìa thì xoay ngang bìa, lật lên như lịch để bàn.
+// Tai ghi mã lệnh nằm ở cạnh dưới, sát góc phải, chữ xoay dọc: khi bìa dựng đứng trên kệ thì đó chính là góc trên bên
+// phải của tờ giấy và chữ nằm ngang, lật mép là tìm ra lệnh. Trang 1 mang màu của bìa, trang 2 và 3 màu trung tính để
+// lệnh chuyển bìa thì chỉ phải in lại trang 1.
+function Sheet({ t, page, color, title, chip, children }) {
   return (
-    <div className="bd-chart">
-      <div className="bd-chart-head"><b>{title}</b><span>{right}</span></div>
-      <div className="bd-chart-img" style={{ aspectRatio: String(Math.max(1.75, ratio)) }}>
-        {!src || state === "failed" ? (
-          <div className="print-noimg">
-            <ImageOff size={24} />
-            <p>{state === "failed" ? "Không tải được ảnh" : link ? "Link này không phải ảnh" : "Chưa có ảnh"}</p>
-            {link ? <p className="print-link">{link}</p> : null}
-          </div>
-        ) : img ? <img src={img} alt="" onLoad={loaded} onError={() => setState("failed")} /> : <div className="bd-chart-wait">Đang tải ảnh…</div>}
-      </div>
-    </div>
-  );
-}
-
-// Một lệnh = một tờ A4 dọc in một mặt. Mã lệnh nằm góc trên bên phải (mép ngoài) để lật tìm nhanh; tai màu ở
-// mép phải nằm cao thấp theo tài khoản, nhìn cạnh xấp giấy là thấy chỗ bắt đầu từng tài khoản.
-export function BinderSheet({ unit, cfg, resources, slot = 0, images = {}, onImage = () => {} }) {
-  const { t, b, why } = unit;
-  const info = binderInfo(b, cfg);
-  const r = computeResult(t);
-  const cur = tradeCurrency(t, resources);
-  const sell = t.direction === "sell";
-  const hold = holdHours(t);
-  const grade = GRADE_OPTIONS.find((g) => g.id === t.tradeGrade);
-  const prefix = (parseTradeCode(t.code) || {}).prefix || "";
-  const entrySrc = printableImage(t.entryImage, t.entryLink);
-  const exitSrc = printableImage(t.exitImage, t.exitLink);
-  // "Đúng setup" / "Đúng Setup - Nhưng không Đẹp" là ô chọn sẵn, nằm ở hàng thông tin; chỉ khi gõ dài mới thành ghi chú.
-  const setupMark = filled(t.setupNote).length <= 40 ? filled(t.setupNote) : "";
-  const notes = NOTE_FIELDS.map(([f, label]) => [label, f === "setupNote" && setupMark ? "" : filled(t[f])]).filter(([, v]) => v);
-  // Ghi chú quá dài thì cắt ở cuối khung để lệnh nào cũng gọn đúng một tờ — báo ngay trên giấy là còn chữ trên web.
-  const notesRef = useRef(null);
-  const [cut, setCut] = useState(false);
-  useLayoutEffect(() => { const el = notesRef.current; if (el) setCut(el.scrollHeight > el.clientHeight + 2); }, [t]);
-  const outcome = r.outcome === "win" ? "Thắng" : r.outcome === "loss" ? "Thua" : "Hoà";
-  const facts = [
-    ["Rủi ro", [t.riskPercent ? `${t.riskPercent}%` : "", filled(t.riskAmount) ? fmtMoney(Number(t.riskAmount), cur) : ""].filter(Boolean).join(" · ")],
-    ["Giữ lệnh", hold > 0 ? fmtHold(hold) : ""],
-    ["Phiên", t.session],
-    ["Điểm cấu trúc", filled(t.structureScore)],
-    ["Setup", setupMark],
-    ["Tâm lý", t.psychology],
-    ["Vào · Giữ · Thoát", [t.entrySkill, t.inTradeSkill, t.exitSkill].filter(Boolean).join(" · ")],
-    ["Đánh giá", grade ? grade.label : ""],
-  ].filter(([, v]) => filled(v));
-  return (
-    <section className="bd-sheet" style={{ "--bd": info.color }} data-code={t.code || ""} data-binder={b}>
+    <section className={`bd-sheet ${page === 1 ? "is-info" : "is-pic"}`} style={{ "--bd": color }} data-code={t.code || ""} data-page={page}>
       <i className="bd-punch" aria-hidden="true" />
-      <span className="bd-tab" style={{ top: `${26 + (slot % 8) * 31}mm` }}>{prefix || "?"}</span>
       <header className="bd-head">
-        <div className="bd-head-left">
-          <div className="bd-title">
-            <span className="bd-symbol">{t.symbol || "—"}</span>
-            <span className={`print-dir ${sell ? "is-sell" : ""}`}>{sell ? "SELL" : "BUY"}</span>
-            <span className="bd-rr">{fmtR(r.rr)}</span>
-            <span className="bd-outcome">{outcome}{r.profit === null ? "" : ` · ${fmtMoney(r.profit, cur)}`}</span>
-          </div>
-          <div className="bd-sub">{[t.setup, t.timeframe, t.account].filter(Boolean).join(" · ")}</div>
-        </div>
+        <div className="bd-title">{title}</div>
         <div className="bd-head-right">
+          {chip}
+          <span className="bd-no">trang {page === 3 && samePicture(t) ? 2 : page}/{pageTotal(t)}</span>
           <span className="bd-code">{t.code || "chưa có mã"}</span>
-          <span className="bd-binder">BÌA {b} · {info.name.toUpperCase()}</span>
         </div>
       </header>
-      {why.length ? <p className="bd-why"><b>Vì sao ở bìa này:</b> {why.join(" · ")}</p> : null}
-      <div className="bd-stars">
-        <span>Kiến thức <b>{starText(t.ratingKnowledge)}</b></span>
-        <span>Kỹ năng <b>{starText(t.ratingSkill)}</b></span>
-        <span>Quản trị vốn <b>{starText(t.ratingRisk)}</b></span>
-        <span>Tâm lý <b>{starText(t.ratingPsychology)}</b></span>
-      </div>
-      <ChartBox title="VÀO LỆNH" right={dayTime(t.entryDate, t.entryTime)} src={entrySrc} link={t.entryLink}
-        img={images[entrySrc]} onState={(s) => onImage(`${t.id}-entry`, s)} />
-      <ChartBox title="THOÁT LỆNH" right={dayTime(t.exitDate, t.exitTime)} src={exitSrc} link={t.exitLink}
-        img={images[exitSrc]} onState={(s) => onImage(`${t.id}-exit`, s)} />
-      <div className="bd-facts">{facts.map(([k, v]) => <span key={k}>{k}: <b>{v}</b></span>)}</div>
-      {notes.length ? <div className="bd-notes" ref={notesRef}>{notes.map(([k, v]) => <p key={k}><b>{k}:</b> {v}</p>)}</div> : null}
-      {cut ? <p className="bd-cut">… ghi chú còn dài, xem tiếp trên web ở lệnh {t.code}</p> : null}
-      <div className="bd-hand"><span>Xem lại ngày ____ / ____. {PROMPT[b]}</span>{Array.from({ length: 12 }, (_, i) => <i key={i} />)}</div>
+      {children}
+      <span className="bd-tab">{t.code || t.symbol || "?"}</span>
     </section>
   );
 }
 
-const binderCount = (rows) => BINDER_IDS.map((b) => [b, rows.filter((u) => u.b === b).length]).filter(([, n]) => n);
+const Side = ({ t }) => <span className={`print-dir ${t.direction === "sell" ? "is-sell" : ""}`}>{t.direction === "sell" ? "SELL" : "BUY"}</span>;
+const Hand = ({ children, lines = 12 }) => <div className="bd-hand"><span>{children}</span>{Array.from({ length: lines }, (_, i) => <i key={i} />)}</div>;
 
-// Trang xem trước + in + hỏi lại sau khi in. Trình duyệt không cho biết người dùng bấm In hay Huỷ, giấy có kẹt
-// không — nên in xong luôn hỏi, và chỉ những tờ được xác nhận mới được ghi nhớ là đã in.
-export function PrintBinder({ units, cfg, resources, slotOf, onPrintStart, onConfirm, onClose }) {
+// Trang 1: mọi thông tin và ghi chú của lệnh, chỗ trống còn lại kẻ dòng để ghi tay.
+const IN_HEAD = new Set(["Tài khoản", "Lãi / Lỗ"]); // đã nằm ở đầu trang
+function InfoPage({ unit, cfg, resources, setupErrors, skills }) {
+  const { t, b, why } = unit;
+  const info = binderInfo(b, cfg);
+  const { r, cur, outcome, rows, checked, partialRows } = tradeSheetData(t, { resources, errors: setupErrors, skills });
+  const slip = slipOf(t);
+  // "Đúng setup" / "Đúng Setup - Nhưng không Đẹp" là ô chọn sẵn, nằm ở bảng bên trái; gõ dài mới thành ghi chú.
+  const setupMark = filled(t.setupNote).length <= 40 ? filled(t.setupNote) : "";
+  const facts = [
+    ...rows.filter(([k, v]) => !IN_HEAD.has(k) && v !== "chưa ghi"),
+    ["Nhận xét setup", setupMark],
+    ["Vào bằng", entryTypeLabel(t.entryType)],
+    ["Spread / SL", fmtSpreadPct(spreadPctOf(t))],
+    ["Trượt giá", slip ? fmtSlip(slip.pctR) : ""],
+  ].filter(([, v]) => filled(v));
+  const more = [[(t.inTradeImages || []).filter((x) => x && (x.link || x.image)).length, "ảnh trong lệnh"], [mistakeImages(t).length, "ảnh lỗi"]].filter(([n]) => n).map(([n, what]) => `${n} ${what}`);
+  const notes = [
+    ...NOTE_FIELDS.map(([f, label]) => [label, f === "setupNote" && setupMark ? "" : filled(t[f])]),
+    ["Sức mạnh đồng tiền", fxDetailText(t)],
+    ...reviewEntries(t).map((e) => [`Nhìn lại${e.date ? ` ${fmtDateVN(e.date)}` : ""}`, filled(e.note)]),
+  ].filter(([, v]) => v);
+  // Dài thì thu nhỏ chữ, ghi chú xuống cỡ nhỏ nhất vẫn không vừa mới cắt ở cuối khung: lệnh nào cũng gọn đúng một tờ, và
+  // báo ngay trên giấy là còn chữ trên web.
+  const [factsRef, factsFit] = useFit(2, t);
+  const [notesRef, notesFit] = useFit(3, t);
+  return (
+    <Sheet t={t} page={1} color={info.color}
+      chip={<span className="bd-binder">{(t.account || "—").toUpperCase()} · BÌA {info.no} · {info.name.toUpperCase()}</span>}
+      title={<>
+        <span className="bd-symbol">{t.symbol || "—"}</span><Side t={t} /><span className="bd-rr">{fmtR(r.rr)}</span>
+        <span className="bd-outcome">{outcome}{r.profit === null ? "" : ` · ${fmtMoney(r.profit, cur)}`}</span>
+      </>}>
+      {why.length ? <p className="bd-why"><b>Vì sao ở bìa này:</b> {why.join(" · ")}</p> : null}
+      <div className="bd-body">
+        <div className={`bd-left fit-${factsFit}`} ref={factsRef}>
+          <table className="bd-kv"><tbody>{facts.map(([k, v]) => <tr key={k}><th>{k}</th><td>{v}</td></tr>)}</tbody></table>
+          <table className="bd-kv bd-stars"><tbody>
+            <tr><th>Kiến thức</th><td>{stars(t.ratingKnowledge)}</td><th>Kỹ năng</th><td>{stars(t.ratingSkill)}</td></tr>
+            <tr><th>Quản trị vốn</th><td>{stars(t.ratingRisk)}</td><th>Tâm lý</th><td>{stars(t.ratingPsychology)}</td></tr>
+          </tbody></table>
+          {partialRows.length ? (
+            <table className="bd-kv bd-partial">
+              <thead><tr><th>Chốt bớt</th><th>% vị thế</th><th>Lãi / lỗ</th><th>Ghi chú</th></tr></thead>
+              <tbody>{partialRows.map((x, i) => (
+                <tr key={x.id || i}>
+                  <td>Lần {i + 1}{x.date ? ` · ${fmtDateVN(x.date).slice(0, 5)}` : ""}{x.time ? ` ${x.time}` : ""}</td>
+                  <td>{x.percent === "" ? "—" : `${x.percent}%`}</td>
+                  <td>{x.profit === "" ? "—" : fmtMoney(Number(x.profit), cur)}</td>
+                  <td>{x.note || ""}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          ) : null}
+          {more.length ? <p className="bd-more">Trên web còn {more.join(", ")}.</p> : null}
+        </div>
+        <div className="bd-right">
+          {notes.length || checked.length ? (
+            <div className={`bd-notes fit-${notesFit}`} ref={notesRef}>
+              {notes.map(([k, v]) => <div key={k} className="bd-note-item"><b>{k}</b><div><NoteText text={v} /></div></div>)}
+              {checked.length ? <div className="bd-note-item is-minor"><b>Checklist đã tick</b><div>{checked.map((c) => `☑ ${c}`).join("   ")}</div></div> : null}
+            </div>
+          ) : null}
+          {notesFit === 3 ? <p className="bd-cut">… ghi chú còn dài, xem tiếp trên web ở lệnh {t.code}</p> : null}
+          <Hand lines={20}>Xem lại ngày ____ / ____ / ____. {PROMPT[b]}</Hand>
+        </div>
+      </div>
+    </Sheet>
+  );
+}
+
+// Trang 2, 3: một ảnh chart chiếm hết bề ngang tờ giấy. Chỉ ghi những gì ít khi sửa (mã, ngày giờ, R) để sửa ghi chú
+// trên web thì không phải in lại hai trang tốn mực này.
+function ChartPage({ unit, page, resources, image, state, onState }) {
+  const { t } = unit;
+  const both = samePicture(t);
+  const src = pictureOf(t, page);
+  const [ratio, setRatio] = useState(2.07); // rộng / cao của ảnh; lấy theo ảnh thật để khung không thừa khoảng trắng
+  const loaded = (e) => { const { naturalWidth: w, naturalHeight: h } = e.currentTarget; if (w && h) setRatio(w / h); onState("ok"); };
+  const r = computeResult(t);
+  const hold = holdHours(t);
+  const out = page === 3 || both;
+  return (
+    <Sheet t={t} page={page} color="#333"
+      chip={<span className="bd-acc">{t.account}</span>}
+      title={<>
+        <span className="bd-kind">{pageName(t, page).toUpperCase()}</span>
+        <span className="bd-symbol">{t.symbol || "—"}</span><Side t={t} />
+        {out ? <span className="bd-rr">{fmtR(r.rr)}</span> : null}
+        <span className="bd-when">
+          {page === 2 ? <>{both ? "vào " : ""}{dayTime(t.entryDate, t.entryTime)}</> : null}
+          {out ? <>{both ? <br /> : null}{both ? "thoát " : ""}{dayTime(t.exitDate, t.exitTime)}{hold > 0 ? ` · giữ ${fmtHold(hold)}` : ""}</> : null}
+        </span>
+      </>}>
+      <div className="bd-chart-img" style={{ aspectRatio: String(Math.max(1.4, ratio)) }}>
+        {state === "failed" ? <div className="print-noimg"><ImageOff size={28} /><p>Không tải được ảnh, tờ này sẽ không in</p><p className="print-link">{src}</p></div>
+          : image ? <img src={image} alt="" onLoad={loaded} onError={() => onState("failed")} />
+            : <div className="bd-chart-wait">Đang tải ảnh…</div>}
+      </div>
+      <Hand lines={5}>{both ? "Nhìn lại thấy gì?" : page === 2 ? "Điểm vào: nhìn lại thấy gì?" : "Điểm thoát: nhìn lại thấy gì?"}</Hand>
+    </Sheet>
+  );
+}
+
+const FilingChips = ({ units, cfg }) => filing(units, cfg).map((a) => (
+  <span key={a.acc} className="bd-file">{a.acc}
+    {a.binders.map((b) => <i key={b.id} style={{ "--bd": b.color }} title={b.label}>bìa {b.no} · {b.n} lệnh</i>)}
+  </span>
+));
+
+// Trang xem trước + in + hỏi lại sau khi in. Trình duyệt không cho biết người dùng bấm In hay Huỷ, giấy có kẹt không —
+// nên in xong luôn hỏi, và chỉ những tờ được xác nhận mới được ghi nhớ là đã in.
+// units: bộ giấy cần in, mỗi bộ có pages = các trang in lần này. start = "pick" khi trả lời lại một lượt in còn treo.
+export function PrintBinder({ units, cfg, resources, setupErrors, skills, start = "preview", onPrintStart, onConfirm, onClose }) {
   usePrintPage(PAGE_SHEET, onClose);
-  const [phase, setPhase] = useState("preview"); // preview | ask | pick
-  const [bad, setBad] = useState(() => new Set());
+  const [phase, setPhase] = useState(start); // preview | ask | pick
+  const [bad, setBad] = useState({}); // { "idLệnh:bìa": [trang hỏng] }
   const [states, setStates] = useState({});
+  const [round, setRound] = useState(0);
   const [exporting, setExporting] = useState(null);
   const [msg, setMsg] = useState("");
   const pagesRef = useRef(null);
-  const urls = useMemo(() => units.flatMap((u) => [printableImage(u.t.entryImage, u.t.entryLink), printableImage(u.t.exitImage, u.t.exitLink)]).filter(Boolean), [units]);
-  const images = useSlimImages(urls);
-  const onImage = (key, state) => setStates((prev) => (prev[key] === state ? prev : { ...prev, [key]: state }));
-  const loading = units.flatMap((u) => [`${u.t.id}-entry`, `${u.t.id}-exit`]).filter((k) => (states[k] || "loading") === "loading").length;
-  const broken = units.filter((u) => ["entry", "exit"].some((k) => ["missing", "failed"].includes(states[`${u.t.id}-${k}`])));
-  const good = units.filter((u) => !bad.has(unitKey(u)));
-  const counts = binderCount(units);
+  const sheets = useMemo(() => units.flatMap((u) => u.pages.map((p) => ({ u, p, key: `${unitKey(u)}:${p}`, src: p === 1 ? "" : pictureOf(u.t, p) }))), [units]);
+  const urls = useMemo(() => sheets.map((s) => s.src).filter(Boolean), [sheets]);
+  const images = useSlimImages(urls, round);
+  const onState = (key, state) => setStates((prev) => (prev[key] === state ? prev : { ...prev, [key]: state }));
+  const loading = sheets.filter((s) => s.src && !states[s.key]).length;
+  // Tờ không tải được ảnh thì không in, tự về lại hàng chờ. Trả lời lượt cũ thì ảnh lúc này không liên quan.
+  const failed = start === "pick" ? [] : sheets.filter((s) => states[s.key] === "failed");
+  const count = sheets.length - failed.length;
+  const badOf = (u) => { const k = unitKey(u); return u.pages.filter((p) => (bad[k] || []).includes(p) || failed.some((s) => s.key === `${k}:${p}`)); };
+  const badCount = units.reduce((n, u) => n + badOf(u).length, 0);
+  const lone = (list) => list.map((s) => `${s.u.t.code || s.u.t.symbol} trang ${s.p}`).join(", ");
 
   const print = () => {
     onPrintStart(units);
+    flushSync(() => setPhase("ask")); // vẽ lại xong mới mở hộp thoại in: tờ không có ảnh phải ra khỏi xấp giấy trước đã
     window.print();
-    setPhase("ask");
   };
   const download = async () => {
     const nodes = pagesRef.current ? [...pagesRef.current.querySelectorAll(".bd-sheet")] : [];
     if (!nodes.length) return;
-    setMsg("");
-    const name = `Bia-cong_${todayStr()}_${units.length}-to.pdf`;
+    flushSync(() => { setMsg(""); setExporting({ done: 0, total: nodes.length }); }); // tắt chữ nhắc đục lỗ rồi mới chụp
+    const name = `Bia-cong_${todayStr()}_${units.length}-lenh.pdf`;
     try {
-      const res = await exportPdf(nodes, name, (done, total) => setExporting({ done, total }), { portrait: true });
+      const res = await exportPdf(nodes, name, (done, total) => setExporting({ done, total }), { width: 3400 });
       setMsg(`Đã tải ${name} · ${res.pages} trang · ${(res.size / 1048576).toFixed(1)} MB. Tải PDF chưa tính là đã in.`);
     } catch (err) {
       setMsg(`Không tạo được PDF: ${(err && err.message) || err}. Dùng nút In → chọn "Lưu dưới dạng PDF" thay thế.`);
@@ -212,37 +260,43 @@ export function PrintBinder({ units, cfg, resources, slotOf, onPrintStart, onCon
       setExporting(null);
     }
   };
-  const toggleBad = (k) => setBad((prev) => { const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  const toggle = (u, pages) => setBad((prev) => {
+    const k = unitKey(u);
+    const cur = prev[k] || [];
+    const all = pages.every((p) => cur.includes(p));
+    return { ...prev, [k]: all ? cur.filter((p) => !pages.includes(p)) : [...new Set([...cur, ...pages])] };
+  });
+  const confirm = () => onConfirm(units.map((u) => ({ ...u, bad: badOf(u) })));
 
   return createPortal(
-    <div className="print-root">
+    <div className={`print-root ${exporting ? "is-exporting" : ""}`}>
       <div className="print-toolbar">
         {phase === "preview" ? (
           <>
             <div className="print-toolbar-row">
-              <b className="bd-bar-title">{units.length} tờ A4 dọc</b>
-              {counts.map(([b, n]) => {
-                const i = binderInfo(b, cfg);
-                return <span key={b} className="bd-chip" style={{ "--bd": i.color }}>{b} · {i.name} {n}</span>;
-              })}
+              <b className="bd-bar-title">{units.length} lệnh · {count} tờ A4 ngang</b>
+              <FilingChips units={units} cfg={cfg} />
               <span style={{ flex: 1 }} />
               <button type="button" className="btn" disabled={loading > 0 || !!exporting} onClick={download}>
                 <Download size={14} /> {exporting ? `Đang tạo trang ${exporting.done}/${exporting.total}…` : "Tải PDF"}
               </button>
-              <button type="button" className="btn btn-primary" disabled={loading > 0 || !!exporting} onClick={print}>
-                <Printer size={14} /> {loading ? `Đang tải ảnh (còn ${loading})…` : `In ${units.length} tờ`}
+              <button type="button" className="btn btn-primary" disabled={loading > 0 || !!exporting || !count} onClick={print}>
+                <Printer size={14} /> {loading ? `Đang tải ảnh (còn ${loading})…` : `In ${count} tờ`}
               </button>
               <button type="button" className="btn btn-ghost" onClick={onClose}><X size={14} /> Đóng</button>
             </div>
-            {broken.length ? <p className="print-warn"><AlertTriangle size={13} /> {broken.length} tờ thiếu ảnh: {broken.map((u) => u.t.code || u.t.symbol).join(", ")}</p> : null}
+            {failed.length && !loading ? (
+              <p className="print-warn"><AlertTriangle size={13} /> Không tải được ảnh nên bỏ ra khỏi lượt này: {lone(failed)}.
+                <button type="button" className="link-btn" onClick={() => { setStates({}); setRound(round + 1); }}><RotateCw size={12} /> Tải lại ảnh</button></p>
+            ) : null}
             {msg ? <p className="field-hint bd-bar-msg">{msg}</p> : null}
-            <p className="field-hint bd-bar-msg">Trong hộp thoại in: khổ A4, in một mặt, tỷ lệ 100% (Mặc định). Hướng giấy và lề đã đặt sẵn. In xong web sẽ hỏi lại rồi mới ghi nhớ.</p>
+            <p className="field-hint bd-bar-msg">Trong hộp thoại in: khổ A4, in một mặt, tỷ lệ 100% (Mặc định). In xong web sẽ hỏi lại rồi mới ghi nhớ. Đục lỗ ở cạnh dài phía trên, canh giữa máy đục vào vạch nhỏ.</p>
           </>
         ) : null}
         {phase === "ask" ? (
           <div className="print-toolbar-row bd-ask" role="alert">
-            <b className="bd-bar-title">Giấy đã ra đủ {units.length} tờ chưa?</b>
-            <button type="button" className="btn btn-primary" onClick={() => onConfirm(units)}><Check size={14} /> Đủ cả {units.length} tờ</button>
+            <b className="bd-bar-title">Giấy đã ra đủ {count} tờ chưa?</b>
+            <button type="button" className="btn btn-primary" onClick={confirm}><Check size={14} /> Đủ cả {count} tờ</button>
             <button type="button" className="btn" onClick={() => setPhase("pick")}>Có tờ hỏng / thiếu</button>
             <button type="button" className="btn btn-ghost" onClick={() => onConfirm([])}>Chưa in tờ nào</button>
             <button type="button" className="btn btn-ghost" onClick={print}><Printer size={14} /> Mở lại hộp thoại in</button>
@@ -252,20 +306,25 @@ export function PrintBinder({ units, cfg, resources, slotOf, onPrintStart, onCon
           <>
             <div className="print-toolbar-row bd-ask">
               <b className="bd-bar-title">Bấm vào các tờ bị hỏng hoặc thiếu</b>
+              <span className="field-hint" style={{ margin: 0 }}>Bấm mã lệnh để chọn cả bộ.</span>
               <span style={{ flex: 1 }} />
-              <button type="button" className="btn btn-primary" disabled={!bad.size} onClick={() => onConfirm(good)}>
-                <Check size={14} /> Ghi nhớ {good.length} tờ, {bad.size} tờ về lại hàng chờ
+              <button type="button" className="btn btn-primary" disabled={!badCount} onClick={confirm}>
+                <Check size={14} /> Ghi nhớ {sheets.length - badCount} tờ, {badCount} tờ về lại hàng chờ
               </button>
-              <button type="button" className="btn btn-ghost" onClick={() => setPhase("ask")}>Quay lại</button>
+              <button type="button" className="btn btn-ghost" onClick={() => (start === "pick" ? onClose() : setPhase("ask"))}>Quay lại</button>
             </div>
             <div className="print-picks bd-picks">
               {units.map((u) => {
-                const k = unitKey(u);
+                const off = badOf(u);
+                const i = binderInfo(u.b, cfg);
                 return (
-                  <button type="button" key={k} className={`bd-pick ${bad.has(k) ? "is-bad" : ""}`} aria-pressed={bad.has(k)} onClick={() => toggleBad(k)}
-                    style={{ "--bd": binderInfo(u.b, cfg).color }}>
-                    <i>{u.b}</i> {u.t.code || u.t.symbol}{bad.has(k) ? " · hỏng" : ""}
-                  </button>
+                  <span key={unitKey(u)} className="bd-pick" style={{ "--bd": i.color }}>
+                    <button type="button" className="bd-pick-code" onClick={() => toggle(u, u.pages)} title={`${u.acc} · ${i.label}`}>{u.t.code || u.t.symbol}</button>
+                    {u.pages.map((p) => (
+                      <button type="button" key={p} className={off.includes(p) ? "is-bad" : ""} aria-pressed={off.includes(p)} aria-label={`${u.t.code} trang ${p}: hỏng hoặc thiếu`}
+                        title={`Trang ${p}: ${pageName(u.t, p)}`} onClick={() => toggle(u, [p])}>{p}</button>
+                    ))}
+                  </span>
                 );
               })}
             </div>
@@ -273,8 +332,9 @@ export function PrintBinder({ units, cfg, resources, slotOf, onPrintStart, onCon
         ) : null}
       </div>
       <div className="print-pages bd-pages" ref={pagesRef}>
-        {units.map((u) => (
-          <BinderSheet key={unitKey(u)} unit={u} cfg={cfg} resources={resources} slot={slotOf(u.t)} images={images} onImage={onImage} />
+        {sheets.filter((s) => phase === "preview" || !failed.includes(s)).map(({ u, p, key, src }) => (p === 1
+          ? <InfoPage key={key} unit={u} cfg={cfg} resources={resources} setupErrors={setupErrors} skills={skills} />
+          : <ChartPage key={`${key}:${round}`} unit={u} page={p} resources={resources} image={images[src]} state={states[key]} onState={(s) => onState(key, s)} />
         ))}
       </div>
     </div>,
@@ -282,59 +342,66 @@ export function PrintBinder({ units, cfg, resources, slotOf, onPrintStart, onCon
   );
 }
 
-// Mục lục để kẹp đầu bìa A: mỗi mã lệnh nằm ở bìa nào, tờ nào chưa in. Cầm tờ này soát giấy là biết thiếu tờ nào.
-export function PrintIndex({ report, cfg, onClose }) {
+// Mục lục kẹp đầu mỗi bộ bìa: mỗi tài khoản một tờ, mã nào nằm bìa nào, mã nào chưa in. Cầm tờ này soát giấy trong bìa
+// là biết thiếu lệnh nào.
+export function PrintIndex({ report, cfg, acc, onClose }) {
   usePrintPage(PAGE_INDEX, onClose);
+  const groups = report.groups.filter((g) => !acc || g.acc === acc);
+  const accs = [...new Set(groups.map((g) => g.acc))];
   return createPortal(
     <div className="print-root">
       <div className="print-toolbar">
         <div className="print-toolbar-row">
-          <b className="bd-bar-title">Mục lục bìa còng</b>
-          <span className="field-hint" style={{ margin: 0 }}>Kẹp đầu bìa A. Cầm tờ này soát từng mã với giấy trong bìa.</span>
+          <b className="bd-bar-title">Mục lục bìa còng · {acc || `${accs.length} tài khoản`}</b>
+          <span className="field-hint" style={{ margin: 0 }}>Kẹp đầu bìa 1 của từng tài khoản. Cầm tờ này soát từng mã với giấy trong bìa.</span>
           <span style={{ flex: 1 }} />
           <button type="button" className="btn btn-primary" onClick={() => window.print()}><Printer size={14} /> In</button>
           <button type="button" className="btn btn-ghost" onClick={onClose}><X size={14} /> Đóng</button>
         </div>
       </div>
       <div className="print-pages bd-pages">
-        <section className="bd-index">
-          <header className="print-cover-head">
-            <div className="print-cover-title">MỤC LỤC BÌA CÒNG</div>
-            <div className="print-cover-range">{fmtDateVN(todayStr())}</div>
-          </header>
-          <p className="bd-index-legend">
-            {report.binders.map((b) => <span key={b.id} style={{ "--bd": b.color }}><i>{b.id}</i> {b.name} ({b.printed} tờ)</span>)}
-            <span><i className="is-none">○</i> chưa in</span><span><i className="is-none">–</i> không in</span><span><i className="is-none">×</i> số bỏ trống</span><span><i className="is-none">để trắng</i> đang mở</span>
-          </p>
-          {report.groups.map((g) => (
-            <div key={g.key} className="bd-index-group">
-              <h3>{g.key} <span>{g.accounts.join(" + ")} · {g.printed} / {g.closed} lệnh đã in{g.open ? ` · ${g.open} đang mở` : ""}</span></h3>
-              <div className="bd-index-grid">
-                {gridCells(g).map((c) => {
-                  const on = c.units.filter((u) => u.log);
-                  return (
-                    <span key={c.key} style={on.length ? { "--bd": binderInfo(on[on.length - 1].from || on[on.length - 1].b, cfg).color } : undefined}>
-                      {c.label} {on.length ? on.map((u) => <i key={u.b}>{u.from || u.b}</i>) : <i className="is-none">{c.status === "gap" ? "×" : c.status === "skip" ? "–" : c.status === "open" ? "" : "○"}</i>}
-                    </span>
-                  );
-                })}
+        {accs.map((name) => (
+          <section key={name} className="bd-index">
+            <header className="print-cover-head">
+              <div className="print-cover-title">MỤC LỤC · {name.toUpperCase()}</div>
+              <div className="print-cover-range">{fmtDateVN(todayStr())}</div>
+            </header>
+            <p className="bd-index-legend">
+              {tally(report.units.filter((u) => u.acc === name), cfg).map((b) => <span key={b.id} style={{ "--bd": b.color }}><i>{b.no}</i> Bìa {b.no} {b.name}: đã in {b.have} / {b.need} lệnh</span>)}
+              <span><i className="is-none">◐</i> thiếu trang</span><span><i className="is-none">○</i> chưa in</span><span><i className="is-none">–</i> không in</span><span><i className="is-none">×</i> số bỏ trống</span><span><i className="is-none">để trắng</i> đang mở</span>
+            </p>
+            {groups.filter((g) => g.acc === name).map((g) => (
+              <div key={g.key} className="bd-index-group">
+                <h3>{g.series} <span>đã in {g.printed} / {g.closed} lệnh{g.open ? ` · ${g.open} đang mở` : ""}{g.shared.length ? ` · dãy số dùng chung với ${g.shared.join(", ")} nên không liền nhau` : ""}</span></h3>
+                <div className="bd-index-grid">
+                  {gridCells(g).map((c) => {
+                    const on = c.units.filter((u) => u.log);
+                    const mark = { gap: "×", skip: "–", open: "", part: "◐" }[c.status];
+                    return (
+                      <span key={c.key}>
+                        {c.label} {on.length && c.status !== "part" ? on.map((u) => { const i = binderInfo(u.from || u.b, cfg); return <i key={u.b} style={{ "--bd": i.color }}>{i.no}</i>; }) : <i className="is-none">{mark === undefined ? "○" : mark}</i>}
+                      </span>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          ))}
-        </section>
+            ))}
+          </section>
+        ))}
       </div>
     </div>,
     document.body
   );
 }
 
-// Trải một nhóm mã (H4-26) thành dãy ô 001…N, kể cả số không có lệnh nào — chỗ trống phải thấy được.
+// Trải một dãy mã (H4-26 của một tài khoản) thành các ô 001…N, kể cả số không có lệnh nào — chỗ trống phải thấy được.
+// Dãy số dùng chung cho hai tài khoản thì chỉ hiện số của tài khoản này, số còn lại nằm ở tài khoản kia.
 export function gridCells(group) {
   const out = [];
   for (let n = 1; n <= group.max; n += 1) {
     const list = group.by.get(n);
     const no = String(n).padStart(3, "0");
-    if (!list) { out.push({ key: `${group.key}-${no}`, label: no, status: "gap", binder: "", t: null, units: [] }); continue; }
+    if (!list) { if (!group.shared.length) out.push({ key: `${group.key}-${no}`, label: no, status: "gap", binder: "", t: null, units: [] }); continue; }
     [...list].sort((a, b) => a.sub - b.sub).forEach((c) => out.push({ key: c.t.id, label: c.sub ? `${no}.${c.sub}` : no, status: c.status, binder: c.binder, t: c.t, units: c.units }));
   }
   (group.by.get(1e9) || []).forEach((c) => out.push({ key: c.t.id, label: c.t.symbol || "?", status: c.status, binder: c.binder, t: c.t, units: c.units }));

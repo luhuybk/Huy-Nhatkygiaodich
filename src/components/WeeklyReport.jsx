@@ -133,7 +133,7 @@ export function WeeklyReportPage({ trades: allTrades, resources, ledger, journey
           <Printer size={14} /> In lệnh {meta.noun} này
         </button>
         {onOpenBinder ? (
-          <button type="button" className="btn btn-ghost" title="Mỗi lệnh một tờ A4 dọc để cất vào bìa còng — web nhớ tờ nào đã in" onClick={onOpenBinder}>Bìa còng</button>
+          <button type="button" className="btn btn-ghost" title="Mỗi lệnh một bộ 3 trang để cất vào bìa còng, web nhớ trang nào đã in" onClick={onOpenBinder}>Bìa còng</button>
         ) : null}
         <AssetFilter asset={asset} style={{ marginLeft: 10 }} />
       </div>

@@ -1307,7 +1307,7 @@ function AppShell({ onSignOut, userEmail }) {
                   onChangeSymbolLists={symbolListSavers}
                   onGoToJournal={(f) => { persistUiSettings({ ...uiSettings, journalFilters: f }); setView("journal"); }} />
               ) :
-              view === "binder" ? <BinderPage trades={trades} resources={resources} setupErrors={setupErrors} binder={printBinder} onChange={persistPrintBinder} onOpenTrade={setViewingTrade} /> :
+              view === "binder" ? <BinderPage trades={trades} resources={resources} setupErrors={setupErrors} skills={skills} binder={printBinder} onChange={persistPrintBinder} onOpenTrade={setViewingTrade} /> :
               view === "principles" ? <PrinciplesSection principles={principles} onChange={persistPrinciples} /> :
               view === "resources" ? (
                 <ResourceManager resources={resources} onChange={handleResourcesChange} />

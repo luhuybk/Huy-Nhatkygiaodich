@@ -109,19 +109,17 @@ function Sheet({ trade, kind, shot, index, total, resources, onImage, book, erro
   );
 }
 
-const stars = (n) => {
+export const stars = (n) => {
   const v = Math.max(0, Math.min(5, Math.round(Number(n) || 0)));
   return v ? `${"★".repeat(v)}${"☆".repeat(5 - v)}` : "—";
 };
 const filled = (v) => String(v === null || v === undefined ? "" : v).trim();
 
-// Tờ chi tiết, in TRƯỚC hai tờ ảnh của mỗi lệnh: bên trái là số liệu (vào/ra, vốn, kết quả,
-// setup, thị trường chung, chấm điểm), bên phải là những gì đã ghi chú. Chỗ trống còn lại kẻ
-// dòng để ghi tay lúc lật lại xem. Ghi chú dài thì tờ tự cao ra, sang trang sau chứ không cắt.
-function DetailSheet({ trade: t, index, total, resources, book, errors, skills }) {
+// Mọi thứ đáng in của một lệnh: số liệu (rows), ghi chú (notes), checklist đã tick, các lần chốt bớt.
+// Tờ chi tiết ở đây và trang 1 của Bìa còng (PrintBinder.jsx) cùng lấy từ hàm này.
+export function tradeSheetData(t, { resources, errors, skills }) {
   const r = computeResult(t);
   const cur = tradeCurrency(t, resources);
-  const dir = t.direction === "sell" ? "SELL" : "BUY";
   const partial = partialExitStats(t);
   const partialRows = partialExitsOf(t);
   const grade = GRADE_OPTIONS.find((g) => g.id === t.tradeGrade);
@@ -173,6 +171,15 @@ function DetailSheet({ trade: t, index, total, resources, book, errors, skills }
     ["📌 Vì sao cần nhìn lại", t.needsReview ? t.reviewReason : ""],
   ].filter(([, v]) => filled(v));
   const checked = Object.entries(t.checklist || {}).filter(([, v]) => v).map(([k]) => k);
+  return { r, cur, outcome, score, rows, notes, checked, partialRows };
+}
+
+// Tờ chi tiết, in TRƯỚC hai tờ ảnh của mỗi lệnh: bên trái là số liệu (vào/ra, vốn, kết quả,
+// setup, thị trường chung, chấm điểm), bên phải là những gì đã ghi chú. Chỗ trống còn lại kẻ
+// dòng để ghi tay lúc lật lại xem. Ghi chú dài thì tờ tự cao ra, sang trang sau chứ không cắt.
+function DetailSheet({ trade: t, index, total, resources, book, errors, skills }) {
+  const dir = t.direction === "sell" ? "SELL" : "BUY";
+  const { r, cur, outcome, score, rows, notes, checked, partialRows } = tradeSheetData(t, { resources, errors, skills });
 
   return (
     <section className="print-sheet print-detail">

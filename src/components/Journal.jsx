@@ -274,14 +274,13 @@ function FilteredSummary({ list, total, resources, selected }) {
 }
 
 
-// "Bìa D · Lỗi — đã in 22/12/2026": đang xem lệnh trên web mà muốn lấy tờ giấy thì biết mở bìa nào.
-function binderText(t, binder, setupErrors) {
-  const units = tradeUnits(t, binder, setupErrors);
-  return units.map((u) => {
-    const at = u.from || u.b;
-    const where = `Bìa ${at} · ${binderInfo(at, binder.cfg).name}`;
-    if (u.log) return `${where} — đã in ${fmtDateVN(u.log.at)}${u.status === "move" ? `, cần chuyển sang bìa ${u.b}` : ""}`;
-    return `${where} — ${u.status === "skip" ? "không in" : "chưa in"}`;
+// "Trading - Ngắn, Bìa 4 · Lỗi — đã in 22/12/2026": đang xem lệnh trên web mà muốn lấy tờ giấy thì biết mở bìa nào.
+function binderText(t, binder, setupErrors, accounts) {
+  return tradeUnits(t, binder, setupErrors, accounts).map((u) => {
+    const where = `${u.fromAcc || t.account || "—"}, ${binderInfo(u.from || u.b, binder.cfg).label}`;
+    if (!u.log) return `${where} — ${u.status === "skip" ? "không in" : "chưa in"}`;
+    const more = { part: `, còn thiếu trang ${u.pages.join(", ")}`, move: `, cần chuyển sang ${u.fromAcc ? `${t.account}, ` : ""}bìa ${binderInfo(u.b, binder.cfg).no}`, extra: ", giấy dư" }[u.status] || "";
+    return `${where} — đã in ${fmtDateVN(u.log.at)}${more}`;
   }).join(" · ");
 }
 
@@ -327,7 +326,7 @@ export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setu
           <div className="chart-row">
             <DetailGroup title="Thông tin">
               {t.code ? <DetailRow label="Mã lệnh" value={<span className="mono trade-code">{t.code}{t.reentryOf ? " · vào lại" : ""}</span>} /> : null}
-              {binder && status === "closed" ? <DetailRow label="Bìa còng" value={binderText(t, binder, setupErrors)} /> : null}
+              {binder && status === "closed" ? <DetailRow label="Bìa còng" value={binderText(t, binder, setupErrors, resources.accounts)} /> : null}
               <DetailRow label="Ngày entry" value={t.entryDate} />
               <DetailRow label="Giờ entry" value={t.entryTime} />
               <DetailRow label="Tài khoản" value={t.account ? <AccountTag name={t.account} accounts={resources && resources.accounts} /> : ""} />
