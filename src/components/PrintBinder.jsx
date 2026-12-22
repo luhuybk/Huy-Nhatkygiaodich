@@ -126,7 +126,7 @@ function InfoPage({ unit, cfg, resources, setupErrors, skills }) {
     ["Spread / SL", fmtSpreadPct(spreadPctOf(t))],
     ["Trượt giá", slip ? fmtSlip(slip.pctR) : ""],
   ].filter(([, v]) => filled(v));
-  const more = [[(t.inTradeImages || []).filter((x) => x && (x.link || x.image)).length, "ảnh trong lệnh"], [mistakeImages(t).length, "ảnh lỗi"]].filter(([n]) => n).map(([n, what]) => `${n} ${what}`);
+  const more = [[(t.inTradeImages || []).filter((x) => x && (x.link || x.image)).length, "ảnh trong lệnh"], [mistakeImages(t).length, "ảnh minh họa lỗi"]].filter(([n]) => n).map(([n, what]) => `${n} ${what}`);
   const notes = [
     ...NOTE_FIELDS.map(([f, label]) => [label, f === "setupNote" && setupMark ? "" : filled(t[f])]),
     ["Sức mạnh đồng tiền", fxDetailText(t)],
