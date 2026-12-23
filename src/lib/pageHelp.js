@@ -201,14 +201,14 @@ export const PAGE_HELP = {
   },
   structureperf: {
     title: "Phân tích ĐCT",
-    what: "ĐCT = Điểm cấu trúc của biểu đồ lúc vào lệnh, ghi ở mục 3: bạn tự chấm, riêng lệnh FX từ MT5 thì máy điền sẵn theo chỉ báo và bạn sửa được. Trang này cho biết lệnh chấm điểm cao có thật sự ăn nhiều hơn không.",
+    what: "ĐCT = Điểm cấu trúc lúc vào lệnh, ghi ở mục 3. Với FX đó là điểm \"Cặp\" (0 đến 6) trên bảng của chỉ báo Xu Hướng Tự Động: lệnh từ MT5 thì máy điền sẵn, bạn sửa được. Trang này cho biết lệnh chấm điểm cao có thật sự ăn nhiều hơn không.",
     steps: [
       FILTER_STEP,
       "Thẻ thứ ba trả lời thẳng câu đó. Điểm cao mà không ăn hơn → cách chấm điểm cần xem lại.",
       "Bấm một dòng để xem riêng các lệnh ở mức điểm đó.",
     ],
-    tabs: [["Gộp 3 bậc", "Thấp, vừa, cao — mỗi bậc đủ nhiều lệnh để so."], ["Từng mức điểm", "Tách tới từng nửa điểm."]],
-    tips: ["Lệnh chưa chấm nằm riêng ở dòng \"Chưa chấm\" — chọn điểm ở mục 3 của form lệnh."],
+    tabs: [["Gộp 3 bậc", "Thấp, vừa, cao — mỗi bậc đủ nhiều lệnh để so."], ["Từng mức điểm", "Mỗi số điểm một dòng."]],
+    tips: ["Lệnh chưa chấm nằm riêng ở dòng \"Chưa chấm\" — chọn điểm ở mục 3 của form lệnh.", "Lệnh trước 10/10/2026 từng chấm theo cách khác, nay đã tính lại theo cách đang dùng để so được với nhau. Điểm cũ vẫn ghi trong chi tiết từng lệnh."],
   },
   kinkperf: {
     title: "Gấp khúc (FX)",

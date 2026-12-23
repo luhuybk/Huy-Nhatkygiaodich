@@ -467,7 +467,7 @@ export function GroupPerfPage({ trades, resources, dimension, onViewTrade }) {
         <div className="empty-state">
           <BarChart3 size={28} color="var(--text-dim)" />
           <p>
-            {view.kink && closed.length ? "Trong phạm vi đang lọc chưa có lệnh nào mang số gấp khúc. Máy chỉ ghi cho lệnh FX vào bằng MT5 từ 29/10/2026."
+            {view.kink && closed.length ? "Trong phạm vi đang lọc chưa có lệnh nào mang số gấp khúc. Máy chỉ tự ghi cho lệnh FX vào bằng MT5."
               : view.overlap && closed.length ? "Trong phạm vi đang lọc không có lệnh Forex nào." : "Chưa có lệnh đã đóng trong phạm vi đang lọc."}
           </p>
         </div>
@@ -492,7 +492,7 @@ export function GroupPerfPage({ trades, resources, dimension, onViewTrade }) {
             {flips.length ? ` So các ${view.noun} với nhau thì nhìn R, vì tiền còn tùy lệnh đó đi vốn to hay nhỏ.` : ""}
             {view.id === "hour" && noHour ? ` ${noHour} lệnh chưa ghi giờ vào nên không có ở đây.` : ""}
             {view.overlap ? " Mỗi lệnh Forex tính cho cả hai đồng của cặp, nên cộng các dòng lại sẽ lớn hơn tổng thật." : ""}
-            {noKink ? ` ${noKink} lệnh FX không có số gấp khúc (khớp trước 29/10/2026 hoặc không vào bằng MT5) nên không có ở đây.` : ""}
+            {noKink ? ` ${noKink} lệnh FX không có số gấp khúc (không vào bằng MT5 hoặc chưa ghi giờ vào) nên không có ở đây.` : ""}
             {unused.length ? ` Chưa đánh lần nào: ${unused.join(", ")}.` : ""}
           </p>
           {view.noLines ? null : <PerfLines rows={rows.filter((r) => r.key !== UNSCORED)} noun={view.noun} />}

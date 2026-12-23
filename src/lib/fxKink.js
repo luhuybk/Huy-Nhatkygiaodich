@@ -2,7 +2,7 @@
 //   🟡 Gấp ngược       đường sức mạnh của đồng đang đi theo Cấu trúc thì quay ngược lại
 //   🎯 Tiếp xu hướng   đang hồi ngược Cấu trúc thì quay lại đi tiếp
 // Máy Mac tính đúng phút khớp, theo khung của lệnh; số nằm trong trade.fxAuto (lib/fxAuto.js), không có ô điền tay. Lệnh không
-// vào bằng MT5, hoặc khớp trước 29/10/2026 (lúc EA chưa gửi giờ khớp) thì không có số: mọi hàm ở đây trả null / "".
+// vào bằng MT5 thì không có số, trừ lệnh ghi tay trước 29/10/2026 đã được tính bù theo giờ vào: mọi hàm ở đây trả null / "".
 import { autoOf, tfKey } from "./fxAuto.js";
 
 const NAME = { "🟡": "gấp ngược", "🎯": "tiếp xu hướng" };

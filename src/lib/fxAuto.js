@@ -9,6 +9,11 @@
 //   · ĐCT = điểm "Cặp" như bảng của chỉ báo, lấy số dương, tính từ 4 ô ĐANG CHỌN; đồng mang ⚠️ thì Cấu trúc ×1 thay vì ×2.
 //     Đúng cách ghi tay: khớp 70/77 lệnh từ 10/10 (bỏ luật ⚠️ chỉ còn 62). KHÔNG cộng điểm gấp khúc — điểm đó chỉ nằm ở chữ chìm.
 //   · Sửa ô xu hướng thì ĐCT máy điền đổi theo; ĐCT bạn tự chọn thì để yên.
+//
+// Lệnh ghi tay trước 29/10/2026 không có ticket: số được tính bù một lần theo giờ vào đã ghi, dòng trong sổ mang id "0-…" và
+// ghép theo cặp + đúng phút vào. Riêng lệnh trước 10/10/2026 chấm ĐCT theo cách khác hẳn (dòng 🏆 ĐCT của bảng Currency
+// Strength: có nửa điểm, lên tới 8) nên không so được với bây giờ → thay bằng số tính theo cách đang dùng, số cũ giữ ở
+// structureScoreOld. Đây là chỗ DUY NHẤT máy thay số bạn đã ghi.
 import { fxCondOf, fxFilled, fxPairOf } from "./fxStrength.js";
 
 export const FX_LOG_KEY = "fxCondLog";
@@ -21,6 +26,9 @@ export const tfKey = (v) => { const s = String(v || "").trim().toUpperCase(); re
 const warned = (c, m) => !!m[2] && c.ct === m[0];
 const coin = (c, m) => c.ct * (warned(c, m) ? 1 : 2) + c.nh;
 const full = (c) => !!c && isTrend(c.ct) && isTrend(c.nh);
+// ĐCT chấm theo cách cũ và chưa được thay
+const OLD_SCORE_BEFORE = "2026-10-10";
+const isOldScore = (t) => blank(t.ticket) && !blank(t.structureScore) && blank(t.structureScoreOld) && !!t.entryDate && t.entryDate < OLD_SCORE_BEFORE;
 const scoreOf = (fc, a) => (fc && full(fc.b) && full(fc.q) ? String(Math.abs(coin(fc.b, a.b) - coin(fc.q, a.q))) : "");
 
 const sameBoxes = (fc, a) => !!fc && [["b", a.b], ["q", a.q]].every(([k, m]) => fc[k] && fc[k].ct === m[0] && fc[k].nh === m[1]);
@@ -35,25 +43,40 @@ function fillOne(t, row) {
   if (old && old.tf === tf) return old.b.length < m.b.length ? { ...t, fxAuto: { ...t.fxAuto, b: m.b, q: m.q } } : null;
   // old còn đó = lệnh vừa đổi khung: chỉ phần còn y số máy mới điền lại, phần bạn đã sửa hay xoá thì để yên
   const boxesDone = old ? !(old.boxes && sameBoxes(t.fxCond, old)) : fxFilled(t) === 4;
-  const scoreDone = old ? !scoreIsAuto(t, old) : !blank(t.structureScore);
+  const redo = !old && isOldScore(t);
+  const scoreDone = old ? !scoreIsAuto(t, old) : !blank(t.structureScore) && !redo;
   const cur = (!old && fxCondOf(t)) || {};
   const side = (c, [ct, nh]) => ({ ct: c && isTrend(c.ct) ? c.ct : ct, nh: c && isTrend(c.nh) ? c.nh : nh });
   const fxCond = boxesDone ? t.fxCond : { base: pair.base, quote: pair.quote, b: side(cur.b, m.b), q: side(cur.q, m.q) };
   const dct = scoreDone ? "" : scoreOf(fxCond, m);
   return {
-    ...t, fxCond, structureScore: dct || t.structureScore,
+    ...t, fxCond, structureScore: dct || t.structureScore, ...(redo && dct ? { structureScoreOld: String(t.structureScore) } : null),
     fxAuto: { sym: row.sym, at: row.at, tf, b: m.b, q: m.q, boxes: !boxesDone, dct }, // dct = số ĐCT máy ghi lần cuối
   };
+}
+
+// Lệnh không ticket → "EURUSD 1787045460" (giờ Việt Nam; quên ghi giờ thì lấy 12:00)
+function minuteKey(t) {
+  const pair = fxPairOf(t.symbol);
+  const at = pair && Date.parse(`${t.entryDate}T${t.entryTime || "12:00"}:00+07:00`) / 1000;
+  return at ? `${pair.base}${pair.quote} ${at}` : "";
 }
 
 // Trả danh sách mới (cùng mảng nếu không đổi gì)
 export function attachFxCond(log, trades) {
   if (!Array.isArray(trades) || !Array.isArray(log) || !log.length) return trades;
-  const byTicket = new Map(log.filter((r) => r && r.id && r.tf).map((r) => [String(r.id).split("-")[1], r]));
+  const byTicket = new Map();
+  const byMinute = new Map();
+  log.forEach((r) => {
+    if (!r || !r.id || !r.tf) return;
+    const [login, ticket] = String(r.id).split("-");
+    if (login === "0") byMinute.set(`${r.sym} ${r.at}`, r);
+    else byTicket.set(ticket, r);
+  });
   let out = trades;
   trades.forEach((t, i) => {
-    if (!t || blank(t.ticket)) return;
-    const row = byTicket.get(String(t.ticket).trim());
+    if (!t) return;
+    const row = !blank(t.ticket) ? byTicket.get(String(t.ticket).trim()) : byMinute.size ? byMinute.get(minuteKey(t)) : null;
     const next = row ? fillOne(t, row) : null;
     if (!next) return;
     if (out === trades) out = trades.slice();
@@ -67,7 +90,10 @@ export function fxAutoPatch(t, saved) {
   const a = saved && saved.fxAuto;
   if (!a || t.fxAuto) return null;
   const next = fillOne(t, { sym: a.sym, at: a.at, tf: { [a.tf]: { b: a.b, q: a.q } } });
-  return next && { fxCond: next.fxCond, structureScore: next.structureScore, fxAuto: next.fxAuto };
+  return next && {
+    fxCond: next.fxCond, structureScore: next.structureScore, fxAuto: next.fxAuto,
+    ...(next.structureScoreOld ? { structureScoreOld: next.structureScoreOld } : null),
+  };
 }
 
 // Số máy tính của lệnh — chỉ khi còn khớp symbol hiện tại
@@ -92,7 +118,9 @@ export function fxAutoNote(t) {
   if (!a || !a.boxes) return "";
   const d = new Date(a.at * 1000);
   const when = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  return `Máy điền theo chỉ báo lúc khớp ${when}, khung ${a.tf}. ${sameBoxes(fxCondOf(t), a) ? "Thấy sai thì bấm chọn lại." : "Bạn đã sửa khác máy nên máy để yên."}`;
+  const how = !blank(t.ticket) ? `Máy điền theo chỉ báo lúc khớp ${when}`
+    : `Máy tính lại theo chỉ báo ${blank(t.entryTime) ? "trong ngày vào lệnh" : `lúc vào lệnh ${when}`}`;
+  return `${how}, khung ${a.tf}. ${sameBoxes(fxCondOf(t), a) ? "Thấy sai thì bấm chọn lại." : "Bạn đã sửa khác máy nên máy để yên."}`;
 }
 
 // Gợi ý dưới ô ĐCT khi số đang có là số máy điền
@@ -101,8 +129,11 @@ export function fxScoreNote(t) {
   const fc = a && fxCondOf(t);
   if (!fc || !scoreIsAuto(t, a)) return "";
   const warn = [["b", a.pair.base], ["q", a.pair.quote]].filter(([k]) => fc[k] && warned(fc[k], a[k])).map(([, code]) => code);
-  return `Máy điền: điểm Cặp tính từ 4 ô xu hướng ở mục 1, lấy số dương.${warn.length ? ` ${warn.join(" và ")} lúc đó có ⚠️ nên Cấu trúc chỉ tính ×1.` : ""}`;
+  return `Máy điền: điểm Cặp tính từ 4 ô xu hướng ở mục 1, lấy số dương.${warn.length ? ` ${warn.join(" và ")} lúc đó có ⚠️ nên Cấu trúc chỉ tính ×1.` : ""}${blank(t.structureScoreOld) ? "" : ` Trước đây bạn ghi ${t.structureScoreOld}, theo cách tính cũ.`}`;
 }
+
+// Dòng ĐCT ở chi tiết lệnh
+export const scoreText = (t) => (blank(t.structureScore) ? "—" : `${t.structureScore}${blank(t.structureScoreOld) ? "" : ` (cách cũ: ${t.structureScoreOld})`}`);
 
 // Lệnh MT5 mới khớp mà máy chưa điền tới: để trống cũng được. Máy Mac chỉ tự lo lệnh trong 14 ngày gần nhất.
 export function fxAutoWaiting(t) {

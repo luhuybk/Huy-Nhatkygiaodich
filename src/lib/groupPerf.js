@@ -158,7 +158,8 @@ export function dayPartOf(t) {
 
 const scoreOf = (t) => structureScoreNumber(t.structureScore);
 export const UNSCORED = "Chưa chấm";
-export const SCORE_BANDS = ["Thấp (0–3)", "Vừa (3.5–4.5)", "Cao (5 trở lên)"];
+// Thang của chỉ báo Xu Hướng Tự Động · CS: số nguyên 0 → 6 (lệnh chấm theo thang cũ đã được tính lại, xem lib/fxAuto.js)
+export const SCORE_BANDS = ["Thấp (0–3)", "Vừa (4)", "Cao (5–6)"];
 export function scoreBandOf(t) {
   const v = scoreOf(t);
   return v === null ? UNSCORED : v < 3.5 ? SCORE_BANDS[0] : v < 5 ? SCORE_BANDS[1] : SCORE_BANDS[2];
