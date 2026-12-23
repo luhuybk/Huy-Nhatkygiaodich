@@ -1,4 +1,4 @@
-// Bốn trang Hiệu suất (mã, setup, ĐCT, thứ): kết luận trước, bảng có thanh R sau, bấm vào một dòng thì mở riêng nhóm đó.
+// Năm trang Hiệu suất (mã, setup, ĐCT, gấp khúc, thứ): kết luận trước, bảng có thanh R sau, bấm vào một dòng thì mở riêng nhóm đó.
 // Bảng PerfTable và thẻ kết luận còn dùng ở trang Phân tích (Top / Cuối bảng) và Phân tích lệnh. Tính toán ở lib/groupPerf.js.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BarChart3, ChevronDown, ChevronLeft } from "lucide-react";
@@ -10,6 +10,8 @@ import { NowPanel, RiskCharts } from "./Streaks.jsx";
 import { StatCard } from "./ui.jsx";
 import { GRID, LOSS, MUTED, structureScoreNumber, WEEKDAY_LABEL, WEEKDAY_ORDER, WIN, tooltipStyle } from "../lib/constants.js";
 import { useAssetFilter } from "../lib/assetGroups.js";
+import { fxPairOf } from "../lib/fxStrength.js";
+import { KINK_KINDS, kinkKindOf, KINK_SIDES, kinkSideOf } from "../lib/fxKink.js";
 import { openNavTab, useNavTab } from "../lib/useBackNav.js";
 import { buildRiskCurve, buildStreakCurve, closedOf, closedOfUSD, dateKey, expandAccountFilter, fmtMoney, fmtR, inRange, keyForDim, sortTrades, symbolStatKey, toFilterList } from "../lib/helpers.js";
 import { addLuck, chanceText, currenciesOf, DAY_PARTS, dayPartOf, hasR, MIN_SURE, monthTickLabel, monthTicks, perfLines, perfRows, RECENT, SCORE_BANDS, scoreBandOf, scoreTrend, symbolNames, UNSCORED, verdictOf, VERDICTS } from "../lib/groupPerf.js";
@@ -161,8 +163,8 @@ function GroupCard({ row, tone, label, total, noun, onPick }) {
 
 const names = (rows, max = 3) => rows.slice(0, max).map((r) => r.label || r.key).join(", ") + (rows.length > max ? ` và ${rows.length - max} ${rows[0].noun || "nhóm"} nữa` : "");
 
-function TrustCard({ rows, noun, closed, children }) {
-  const days = closed.map((x) => dateKey(x.t)).filter(Boolean).sort();
+function TrustCard({ rows, noun, children }) {
+  const days = rows.flatMap((r) => r.items).map((x) => dateKey(x.t)).filter(Boolean).sort();
   const pick = (id) => rows.filter((r) => r.verdict === id);
   const sure = [...pick("sureGood"), ...pick("sureBad")];
   const good = [...pick("sureGood"), ...pick("leanGood")];
@@ -331,6 +333,7 @@ function useDetailScroll(ref, picked) {
 
 const sideOf = (t) => (t.direction === "sell" ? "Sell" : "Buy");
 const shortSetup = (s) => { const m = String(s).match(/-\s*([A-Z]{2,5})$/); return m ? m[1] : s; };
+const shortKink = (s) => s.replace("Gấp ngược, ", "").replace("Tiếp xu hướng, ", "").replace(" mỗi đồng một kiểu", "");
 // Chiều có thứ tự sẵn (Thứ 2 → Thứ 6, điểm thấp → cao) thì giữ thứ tự đó thay vì xếp theo R.
 const inList = (list) => (k) => { const i = list.indexOf(k); return i < 0 ? list.length : i; };
 const VIEWS = {
@@ -339,7 +342,7 @@ const VIEWS = {
     { id: "currency", label: "Đồng tiền (chỉ Forex)", noun: "đồng tiền", key: currenciesOf, overlap: true },
   ],
   setup: [
-    { id: "setup", label: "Từng setup", noun: "setup", key: (t) => keyForDim(t, "setup") },
+    { id: "setup", label: "Từng setup", noun: "setup", key: (t) => keyForDim(t, "setup"), short: shortSetup },
     { id: "side", label: "Mua hay bán", noun: "hướng", key: sideOf },
     { id: "setupSide", label: "Setup kèm hướng", noun: "kiểu", key: (t) => `${shortSetup(keyForDim(t, "setup"))} · ${sideOf(t)}` },
   ],
@@ -347,12 +350,16 @@ const VIEWS = {
     { id: "band", label: "Gộp 3 bậc", noun: "bậc điểm", key: scoreBandOf, order: inList([...SCORE_BANDS, UNSCORED]) },
     { id: "score", label: "Từng mức điểm", noun: "mức điểm", key: (t) => keyForDim(t, "structure"), order: (k) => structureScoreNumber(k.replace("ĐCT ", "")) ?? 999, noLines: true },
   ],
+  kink: [
+    { id: "kink", label: "Theo nhãn", noun: "nhóm", key: kinkKindOf, order: inList(KINK_KINDS), short: shortKink, kink: true },
+    { id: "kinkSide", label: "Theo chiều lệnh", noun: "nhóm", key: kinkSideOf, order: inList(KINK_SIDES), kink: true },
+  ],
   weekday: [
     { id: "weekday", label: "Thứ trong tuần", noun: "thứ", key: (t) => keyForDim(t, "weekday"), order: inList(WEEKDAY_ORDER.map((wd) => WEEKDAY_LABEL[wd])) },
     { id: "hour", label: "Giờ vào lệnh", noun: "buổi", key: dayPartOf, order: inList(DAY_PARTS) },
   ],
 };
-const BACK = { symbol: "Tất cả mã", currency: "Tất cả đồng tiền", setup: "Tất cả setup", side: "Mua hay bán", setupSide: "Setup kèm hướng", band: "Tất cả bậc điểm", score: "Tất cả mức điểm", weekday: "Tất cả các thứ", hour: "Tất cả các buổi" };
+const BACK = { symbol: "Tất cả mã", currency: "Tất cả đồng tiền", setup: "Tất cả setup", side: "Mua hay bán", setupSide: "Setup kèm hướng", band: "Tất cả bậc điểm", score: "Tất cả mức điểm", kink: "Tất cả nhóm", kinkSide: "Tất cả nhóm", weekday: "Tất cả các thứ", hour: "Tất cả các buổi" };
 const EMPTY_LIST = [];
 
 // R âm mà tiền dương (hoặc ngược lại) nhìn như tính sai. Lý do luôn là một: vốn mỗi lệnh to nhỏ khác nhau.
@@ -398,7 +405,7 @@ export function GroupPerfPage({ trades, resources, dimension, onViewTrade }) {
   const build = useMemo(() => (list, v) => {
     const rows = addLuck(perfRows(list, v.key)).map((r) => {
       const s = v.id === "symbol" ? symbols.get(r.key) : null;
-      return { ...r, noun: v.noun, verdict: verdictOf(r), label: s ? s.label : r.key, short: v.id === "setup" ? shortSetup(r.key) : undefined,
+      return { ...r, noun: v.noun, verdict: verdictOf(r), label: s ? s.label : r.key, short: v.short ? v.short(r.key) : undefined,
         note: s && s.aka.length ? `gồm cả ${s.aka.join(", ")}` : "" };
     });
     return v.order ? rows.sort((a, b) => v.order(a.key) - v.order(b.key)) : rows;
@@ -443,6 +450,7 @@ export function GroupPerfPage({ trades, resources, dimension, onViewTrade }) {
   const best = ranked[0];
   const worst = ranked[ranked.length - 1];
   const noHour = view.id === "hour" ? closed.filter((x) => !dayPartOf(x.t)).length : 0;
+  const noKink = view.kink ? closed.filter((x) => fxPairOf(x.t.symbol) && !view.key(x.t)).length : 0;
   const flips = signFlips(rows);
   const unused = view.id === "setup" ? (resources.setups || []).filter((s) => !rows.some((r) => r.key === s)) : EMPTY_LIST;
 
@@ -458,7 +466,10 @@ export function GroupPerfPage({ trades, resources, dimension, onViewTrade }) {
       {!rows.length ? (
         <div className="empty-state">
           <BarChart3 size={28} color="var(--text-dim)" />
-          <p>{view.overlap && closed.length ? "Trong phạm vi đang lọc không có lệnh Forex nào." : "Chưa có lệnh đã đóng trong phạm vi đang lọc."}</p>
+          <p>
+            {view.kink && closed.length ? "Trong phạm vi đang lọc chưa có lệnh nào mang số gấp khúc. Máy chỉ ghi cho lệnh FX vào bằng MT5 từ 29/10/2026."
+              : view.overlap && closed.length ? "Trong phạm vi đang lọc không có lệnh Forex nào." : "Chưa có lệnh đã đóng trong phạm vi đang lọc."}
+          </p>
         </div>
       ) : (
         <>
@@ -466,7 +477,7 @@ export function GroupPerfPage({ trades, resources, dimension, onViewTrade }) {
             {best && best.totalR > 0 ? <GroupCard row={best} tone="win" label="Mang về nhiều nhất" total={total} noun={view.noun} onPick={pick} /> : null}
             {worst && worst.totalR < 0 ? <GroupCard row={worst} tone="loss" label="Làm mất nhiều nhất" total={total} noun={view.noun} onPick={pick} /> : null}
             {dimension === "structure" ? <ScoreCard closed={closed} bands={bands} /> : (
-              <TrustCard rows={rows} noun={view.noun} closed={closed}>
+              <TrustCard rows={rows} noun={view.noun}>
                 {view.id === "symbol" && rows.some((r) => currenciesOf({ symbol: r.key }).length)
                   ? <button type="button" className="btn btn-ghost perf-card-btn" onClick={() => setViewId("currency")}>Gộp theo đồng tiền cho đủ lệnh</button> : null}
               </TrustCard>
@@ -481,6 +492,7 @@ export function GroupPerfPage({ trades, resources, dimension, onViewTrade }) {
             {flips.length ? ` So các ${view.noun} với nhau thì nhìn R, vì tiền còn tùy lệnh đó đi vốn to hay nhỏ.` : ""}
             {view.id === "hour" && noHour ? ` ${noHour} lệnh chưa ghi giờ vào nên không có ở đây.` : ""}
             {view.overlap ? " Mỗi lệnh Forex tính cho cả hai đồng của cặp, nên cộng các dòng lại sẽ lớn hơn tổng thật." : ""}
+            {noKink ? ` ${noKink} lệnh FX không có số gấp khúc (khớp trước 29/10/2026 hoặc không vào bằng MT5) nên không có ở đây.` : ""}
             {unused.length ? ` Chưa đánh lần nào: ${unused.join(", ")}.` : ""}
           </p>
           {view.noLines ? null : <PerfLines rows={rows.filter((r) => r.key !== UNSCORED)} noun={view.noun} />}

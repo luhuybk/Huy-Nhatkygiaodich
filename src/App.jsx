@@ -10,7 +10,7 @@ import {
   BookOpen, PlusCircle, Database, LayoutDashboard, Star, StickyNote, Settings, Layers,
   Wallet, Hash, Grid3x3, Grid2x2, Target, TrendingUp, AlertTriangle, Ruler, PiggyBank,
   Shapes, GraduationCap, CalendarDays, LineChart as LineChartIcon, Bell, Menu, X, Gauge, ListChecks, Bug, Activity, CalendarRange, Stethoscope, TrendingDown, Scale,
-  NotebookPen, Globe2, Search, Shield, Pin, PinOff, ChevronRight, LogOut, Coins, Printer } from "lucide-react";
+  NotebookPen, Globe2, Search, Shield, Pin, PinOff, ChevronRight, LogOut, Coins, Printer, Megaphone } from "lucide-react";
 import "./styles.css";
 import { DEFAULT_RESOURCES, DEFAULT_UI_SETTINGS, DEFAULT_PRINCIPLES, THEME_PRESETS, ACCENT_PRESETS, SYMBOL_CATALOG_VERSION } from "./lib/constants.js";
 import { migrateNoGo,
@@ -26,6 +26,7 @@ import { countInlineImages, replaceInlineImages, uploadInlineImage } from "./lib
 import { normalizeJourneyLog } from "./lib/journeyLog.js";
 import { normalizeBinder } from "./lib/binder.js";
 import { applyMt5Inbox, healMt5Accounts, MT5_INBOX_KEY, MT5_SEEN_KEY } from "./lib/mt5Inbox.js";
+import { attachFxCond, FX_LOG_KEY } from "./lib/fxAuto.js";
 import { applyEntryTypes, applyMt5Spreads, attachClicks, attachFills, attachSpreads, SPREAD_LOG_KEY } from "./lib/spreadLog.js";
 import { applyDnseInbox, DNSE_INBOX_KEY, DNSE_SEEN_KEY } from "./lib/dnseInbox.js";
 import { createTradeSync, mergeTrade } from "./lib/tradeSync.js";
@@ -87,6 +88,7 @@ const NAV_GROUPS = [
       { key: "symbolperf", label: "Hiệu suất Symbol", icon: Hash },
       { key: "setupperf", label: "Hiệu suất Setup", icon: Star },
       { key: "structureperf", label: "Phân tích ĐCT", icon: Ruler },
+      { key: "kinkperf", label: "Gấp khúc (FX)", icon: Megaphone },
       { key: "marketregime", label: "Thị trường chung", icon: Globe2 },
       { key: "weekdayperf", label: "Hiệu suất Thứ & giờ", icon: CalendarDays },
       { key: "heatmap", label: "Bản đồ nhiệt", icon: Grid3x3 },
@@ -444,6 +446,7 @@ function AppShell({ onSignOut, userEmail }) {
   // sửa phân bổ vốn trên điện thoại thì sáng sửa tiếp ở máy tính là đè mất phần của điện thoại. Nên mỗi lượt kéo (mở app,
   // quay lại tab, mỗi phút) hỏi máy chủ key nào vừa bị NƠI KHÁC ghi (máy khác, bot) rồi tải bản đó về trước.
   const arr = (v) => (Array.isArray(v) ? v : []);
+  const fxLogRef = useRef(null); // sổ xu hướng FX máy tính (lib/fxAuto.js); null = chưa đọc được lần nào
   const otherKeysRef = useRef({});
   otherKeysRef.current = {
     resources: (v) => { const n = normalizeResources(v); setResources(n); return n; },
@@ -476,6 +479,7 @@ function AppShell({ onSignOut, userEmail }) {
     capitalPlan: (v) => { const n = normalizeCapitalPlan(v); setCapitalPlan(n); return n; },
     journeyLog: (v) => setJourneyLog(normalizeJourneyLog(v)),
     printBinder: (v) => setPrintBinder(normalizeBinder(v)),
+    [FX_LOG_KEY]: (v) => { fxLogRef.current = arr(v); return arr(v); }, // chỉ đọc: máy Mac ghi thêm thì kéo về
   };
   const pendingKeysRef = useRef([]);
   pendingKeysRef.current = pendingSaves.map((x) => x.key);
@@ -577,6 +581,19 @@ function AppShell({ onSignOut, userEmail }) {
         if (withFill !== cur) {
           await persistTrades(withFill);
           mt5StateRef.current.trades = withFill;
+        }
+      }
+      // Xu hướng Base / Quote + ĐCT máy tính đúng phút khớp → điền ô còn trống của lệnh FX — xem lib/fxAuto.js
+      if (!fxLogRef.current) {
+        const v = await safeGet(FX_LOG_KEY, []);
+        if (!failedLoads.has(FX_LOG_KEY)) fxLogRef.current = arr(v);
+      }
+      {
+        const cur = mt5StateRef.current.trades;
+        const withFx = attachFxCond(fxLogRef.current, cur);
+        if (withFx !== cur) {
+          await persistTrades(withFx);
+          mt5StateRef.current.trades = withFx;
         }
       }
       if (toast.added.length || toast.linked.length || toast.closed.length || toast.partial.length) setMt5Toast(toast);
@@ -1269,6 +1286,7 @@ function AppShell({ onSignOut, userEmail }) {
               view === "symbolperf" ? <GroupPerfPage key="symbol" trades={trades} resources={resources} dimension="symbol" onViewTrade={startEdit} /> :
               view === "setupperf" ? <GroupPerfPage key="setup" trades={trades} resources={resources} dimension="setup" onViewTrade={startEdit} /> :
               view === "structureperf" ? <GroupPerfPage key="structure" trades={trades} resources={resources} dimension="structure" onViewTrade={startEdit} /> :
+              view === "kinkperf" ? <GroupPerfPage key="kink" trades={trades} resources={resources} dimension="kink" onViewTrade={startEdit} /> :
               view === "weekdayperf" ? <GroupPerfPage key="weekday" trades={trades} resources={resources} dimension="weekday" onViewTrade={startEdit} /> :
               view === "heatmap" ? <HeatmapPage trades={trades} resources={resources} onViewTrade={startEdit} /> :
               view === "weeklyreport" ? <WeeklyReportPage trades={trades} resources={resources} ledger={ledger} journeyLog={journeyLog} setupErrors={setupErrors} skills={skills} onOpenBinder={() => goTo("binder")} /> :

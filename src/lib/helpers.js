@@ -2,8 +2,9 @@ import { supabase } from "../supabaseClient.js";
 import { isCodeQuery, isNumberQuery, codeMatches, parseTradeCode } from "./tradeCode.js";
 import { entryTypeLabel, slipOf, spreadPctOf } from "./spreadLog.js";
 import { DEFAULT_RESOURCES, GRADE_OPTIONS, LEGACY_DEFAULT_SYMBOLS, LEGACY_SYMBOL_ALIASES, NOTE_TYPES, structureScoreNumber, SYMBOL_CATALOG, SYMBOL_CATALOG_VERSION, WEEKDAY_LABEL } from "./constants.js";
-// Vòng import với assetGroups.js là cố ý: hai bên chỉ gọi nhau bên trong hàm, không dùng lúc nạp module.
+// Vòng import với assetGroups.js và fxKink.js là cố ý: hai bên chỉ gọi nhau bên trong hàm, không dùng lúc nạp module.
 import { assetGroupInfo, assetGroupOf } from "./assetGroups.js";
+import { fxKinkText } from "./fxKink.js";
 import { autoScheduleHours, DEFAULT_AUTO_QUIET, DEFAULT_AUTO_SLOTS, tfHours, tradeAutoHours } from "./candles.js";
 
 // Đang ở trang/tab nào là trạng thái riêng của thiết bị, không phải dữ liệu người dùng —
@@ -3795,6 +3796,7 @@ const CSV_COLUMNS = [
   ["Bonus", (t) => t.setupBonus],
   ["Nhận xét setup", (t) => t.setupNote],
   ["Điểm cấu trúc", (t) => t.structureScore],
+  ["Gấp khúc lúc khớp", (t) => fxKinkText(t)],
   ["Risk %", (t) => t.riskPercent],
   ["Risk tiền", (t) => t.riskAmount],
   ["Quản trị vốn", (t) => t.riskAction],

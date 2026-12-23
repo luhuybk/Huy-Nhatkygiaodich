@@ -1,0 +1,112 @@
+// Xu hướng Base / Quote + Điểm cấu trúc (ĐCT) tự điền cho lệnh FX từ MT5 (23/12/2026).
+//
+// Máy Mac (tradingview/_cdp/fx_xu_huong.mjs) tính lại chỉ báo "Xu Hướng Tự Động · CS" theo giá OANDA đúng phút khớp →
+// function mt5-journal → app_data "fxCondLog". App ghép vào lệnh theo ticket, lấy đúng khung của lệnh.
+//   · Chỉ điền ô CÒN TRỐNG; ô bạn đã chọn thì giữ nguyên.
+//   · Điền một lần: lệnh có dấu fxAuto rồi thì thôi — xoá / sửa tay sau đó không bị điền lại. Lệnh đổi khung thì phần nào còn
+//     y số máy được điền lại theo khung mới.
+//   · Lệnh đã điền tay đủ cũng mang dấu fxAuto, vì số gấp khúc chỉ có ở đó — xem lib/fxKink.js.
+//   · ĐCT = điểm "Cặp" như bảng của chỉ báo, lấy số dương, tính từ 4 ô ĐANG CHỌN; đồng mang ⚠️ thì Cấu trúc ×1 thay vì ×2.
+//     Đúng cách ghi tay: khớp 70/77 lệnh từ 10/10 (bỏ luật ⚠️ chỉ còn 62). KHÔNG cộng điểm gấp khúc — điểm đó chỉ nằm ở chữ chìm.
+//   · Sửa ô xu hướng thì ĐCT máy điền đổi theo; ĐCT bạn tự chọn thì để yên.
+import { fxCondOf, fxFilled, fxPairOf } from "./fxStrength.js";
+
+export const FX_LOG_KEY = "fxCondLog";
+const isTrend = (v) => v === 1 || v === 0 || v === -1;
+const blank = (v) => v === undefined || v === null || String(v).trim() === "";
+export const tfKey = (v) => { const s = String(v || "").trim().toUpperCase(); return s === "D1" || s === "1D" ? "D" : s; };
+
+// m = số máy tính của một đồng: [Cấu trúc, Ngắn hạn, ⚠️, hướng gấp khúc, số nến từ đỉnh / đáy]. ⚠️ chỉ có nghĩa khi Cấu trúc
+// đang chọn trùng với máy. Dòng ghi trong ngày đầu chỉ có 3 số, máy Mac gửi lại đủ 5 sau.
+const warned = (c, m) => !!m[2] && c.ct === m[0];
+const coin = (c, m) => c.ct * (warned(c, m) ? 1 : 2) + c.nh;
+const full = (c) => !!c && isTrend(c.ct) && isTrend(c.nh);
+const scoreOf = (fc, a) => (fc && full(fc.b) && full(fc.q) ? String(Math.abs(coin(fc.b, a.b) - coin(fc.q, a.q))) : "");
+
+const sameBoxes = (fc, a) => !!fc && [["b", a.b], ["q", a.q]].every(([k, m]) => fc[k] && fc[k].ct === m[0] && fc[k].nh === m[1]);
+
+// Gắn số máy vào một lệnh; null = không có gì để làm
+function fillOne(t, row) {
+  const pair = fxPairOf(t.symbol);
+  const tf = tfKey(t.timeframe);
+  const m = row.tf[tf];
+  if (!pair || pair.base + pair.quote !== row.sym || !m) return null;
+  const old = autoOf(t);
+  if (old && old.tf === tf) return old.b.length < m.b.length ? { ...t, fxAuto: { ...t.fxAuto, b: m.b, q: m.q } } : null;
+  // old còn đó = lệnh vừa đổi khung: chỉ phần còn y số máy mới điền lại, phần bạn đã sửa hay xoá thì để yên
+  const boxesDone = old ? !(old.boxes && sameBoxes(t.fxCond, old)) : fxFilled(t) === 4;
+  const scoreDone = old ? !scoreIsAuto(t, old) : !blank(t.structureScore);
+  const cur = (!old && fxCondOf(t)) || {};
+  const side = (c, [ct, nh]) => ({ ct: c && isTrend(c.ct) ? c.ct : ct, nh: c && isTrend(c.nh) ? c.nh : nh });
+  const fxCond = boxesDone ? t.fxCond : { base: pair.base, quote: pair.quote, b: side(cur.b, m.b), q: side(cur.q, m.q) };
+  const dct = scoreDone ? "" : scoreOf(fxCond, m);
+  return {
+    ...t, fxCond, structureScore: dct || t.structureScore,
+    fxAuto: { sym: row.sym, at: row.at, tf, b: m.b, q: m.q, boxes: !boxesDone, dct }, // dct = số ĐCT máy ghi lần cuối
+  };
+}
+
+// Trả danh sách mới (cùng mảng nếu không đổi gì)
+export function attachFxCond(log, trades) {
+  if (!Array.isArray(trades) || !Array.isArray(log) || !log.length) return trades;
+  const byTicket = new Map(log.filter((r) => r && r.id && r.tf).map((r) => [String(r.id).split("-")[1], r]));
+  let out = trades;
+  trades.forEach((t, i) => {
+    if (!t || blank(t.ticket)) return;
+    const row = byTicket.get(String(t.ticket).trim());
+    const next = row ? fillOne(t, row) : null;
+    if (!next) return;
+    if (out === trades) out = trades.slice();
+    out[i] = next;
+  });
+  return out;
+}
+
+// Form đang mở mà máy vừa điền vào lệnh này trong danh sách → các ô cần đắp vào form (chỉ ô form còn trống), hoặc null
+export function fxAutoPatch(t, saved) {
+  const a = saved && saved.fxAuto;
+  if (!a || t.fxAuto) return null;
+  const next = fillOne(t, { sym: a.sym, at: a.at, tf: { [a.tf]: { b: a.b, q: a.q } } });
+  return next && { fxCond: next.fxCond, structureScore: next.structureScore, fxAuto: next.fxAuto };
+}
+
+// Số máy tính của lệnh — chỉ khi còn khớp symbol hiện tại
+export function autoOf(t) {
+  const a = t && t.fxAuto;
+  const pair = fxPairOf(t && t.symbol);
+  return a && pair && a.sym === pair.base + pair.quote && Array.isArray(a.b) && Array.isArray(a.q) ? { ...a, pair } : null;
+}
+const scoreIsAuto = (t, a) => !!a.dct && String(t.structureScore) === a.dct;
+
+// Gọi sau khi sửa ô xu hướng trong form
+export function fxFollowScore(t) {
+  const a = autoOf(t);
+  if (!a || !scoreIsAuto(t, a)) return t;
+  const dct = scoreOf(fxCondOf(t), a);
+  return dct && dct !== a.dct ? { ...t, structureScore: dct, fxAuto: { ...t.fxAuto, dct } } : t;
+}
+
+// Dòng chú dưới bảng Sức mạnh đồng tiền
+export function fxAutoNote(t) {
+  const a = autoOf(t);
+  if (!a || !a.boxes) return "";
+  const d = new Date(a.at * 1000);
+  const when = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  return `Máy điền theo chỉ báo lúc khớp ${when}, khung ${a.tf}. ${sameBoxes(fxCondOf(t), a) ? "Thấy sai thì bấm chọn lại." : "Bạn đã sửa khác máy nên máy để yên."}`;
+}
+
+// Gợi ý dưới ô ĐCT khi số đang có là số máy điền
+export function fxScoreNote(t) {
+  const a = autoOf(t);
+  const fc = a && fxCondOf(t);
+  if (!fc || !scoreIsAuto(t, a)) return "";
+  const warn = [["b", a.pair.base], ["q", a.pair.quote]].filter(([k]) => fc[k] && warned(fc[k], a[k])).map(([, code]) => code);
+  return `Máy điền: điểm Cặp tính từ 4 ô xu hướng ở mục 1, lấy số dương.${warn.length ? ` ${warn.join(" và ")} lúc đó có ⚠️ nên Cấu trúc chỉ tính ×1.` : ""}`;
+}
+
+// Lệnh MT5 mới khớp mà máy chưa điền tới: để trống cũng được. Máy Mac chỉ tự lo lệnh trong 14 ngày gần nhất.
+export function fxAutoWaiting(t) {
+  if (!t || t.fxAuto || blank(t.ticket) || !fxPairOf(t.symbol) || fxFilled(t) === 4) return false;
+  const at = Date.parse(`${t.entryDate}T00:00:00`);
+  return Number.isFinite(at) && Date.now() - at < 14 * 86400000;
+}

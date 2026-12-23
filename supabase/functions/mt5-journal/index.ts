@@ -48,10 +48,14 @@
 // Hẹn lệnh thứ 2 (EA v2.99, 21/12) — xem _shared/mt5Plan.ts: "plan_add" (nút Fib lúc chợ đóng) → app_data "mt5Plans";
 // "plans" {login} → EA nhận {ea: "<dòng>;<dòng>"}; "plan_status" {login, id, state, ticket, lot, price, msg, late, n} → tin Telegram.
 //
+// Xu hướng Base / Quote + ĐCT + gấp khúc tự ghi (23/12) — xem _shared/fxCond.ts: "fx_need" {since} → lệnh FX chưa có số;
+// "fx_cond" {rows: [{id: "<login>-<ticket>", sym, at, v, tf: {H4: {b: [ct, nh, ⚠️, gấp, nến], q: […]}, …}}]} → app_data "fxCondLog".
+//
 // Deploy: supabase functions deploy mt5-journal --no-verify-jwt
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { normTf, reentryPlan, vnTime } from "../_shared/alertRecheck.ts";
+import { FX_LOG_KEY, fxNeed, mergeFx, parseFxRows } from "../_shared/fxCond.ts";
 import { fillChat, shortSymbol } from "../_shared/mt5Fill.ts";
 import { addedText, applyStatus, eaRows, parsePlanAdd, type Plan, PLAN_KEY, planTelegram, prunePlans } from "../_shared/mt5Plan.ts";
 import { parseSlRow, SL_MOVE_PREFIX, slReplaces, slRowKey, type SlRow } from "../_shared/slBoard.ts";
@@ -105,6 +109,7 @@ Deno.serve(async (req) => {
   if (body.event === "spread") return await spreadEvent(body);
   if (body.event === "pending") return await pendingEvent(body);
   if (body.event === "plan_add" || body.event === "plans" || body.event === "plan_status") return await planEvent(body);
+  if (body.event === "fx_need" || body.event === "fx_cond") return await fxEvent(body);
   const login = clean(body.login).replace(/\D/g, "");
   const ticket = clean(body.ticket).replace(/\D/g, "");
   const symbol = clean(body.symbol, 32);
@@ -421,6 +426,25 @@ async function pendingEvent(body: Record<string, unknown>) {
   );
   if (error) return json({ ok: false, error: error.message }, 500);
   return json({ ok: true, orders: orders.length });
+}
+
+// Xu hướng Base / Quote + ĐCT: máy Mac hỏi lệnh nào còn thiếu ("fx_need") và gửi kết quả về ("fx_cond")
+async function fxEvent(body: Record<string, unknown>) {
+  const rows = body.event === "fx_cond" ? parseFxRows(body.rows) : [];
+  if (body.event === "fx_cond" && !rows.length) return json({ ok: false, error: "bad fx rows" }, 400);
+  if (body.test === true) return json({ ok: true, test: true, rows: rows.length });
+  const supabase = createClient(SUPABASE_URL, SERVICE_ROLE_KEY);
+  const userId = await ownerId(supabase);
+  if (!userId) return json({ ok: false, error: "no owner" }, 500);
+  // Đọc lỗi thì báo lỗi, đừng coi là sổ rỗng rồi ghi đè mất dòng cũ
+  const { data, error } = await supabase.from("app_data").select("value").eq("user_id", userId).eq("key", FX_LOG_KEY).maybeSingle();
+  if (error) return json({ ok: false, error: error.message }, 500);
+  if (body.event === "fx_need") return json({ ok: true, need: fxNeed(await readInbox(supabase, userId), data?.value, Number(body.since) || 0) });
+  const value = mergeFx(data?.value, rows);
+  const { error: e2 } = await supabase.from("app_data").upsert(
+    { user_id: userId, key: FX_LOG_KEY, value, updated_at: new Date().toISOString() }, { onConflict: "user_id,key" });
+  if (e2) return json({ ok: false, error: e2.message }, 500);
+  return json({ ok: true, n: value.length });
 }
 
 // ───────────── Hẹn lệnh thứ 2 ─────────────

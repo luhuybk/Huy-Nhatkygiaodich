@@ -18,6 +18,7 @@ const KEYWORDS = {
   setupperf: "hieu qua",
   assetmatrix: "ma tran hang hoa vang crypto forex fx nhom tai san khung ngan trung dai",
   structureperf: "diem cau truc",
+  kinkperf: "gap nguoc gap thuan tiep xu huong base quote dong tien canh bao",
   heatmap: "heatmap",
   weeklyreport: "in pdf tong ket",
   binder: "in giay bia cong ho so luu tru a4 print muc luc",

@@ -1,7 +1,9 @@
 import { Fragment, useMemo, useState } from "react";
-import { Globe2 } from "lucide-react";
+import { Bot, Globe2, Megaphone } from "lucide-react";
 import { dateKey, fmtR } from "../lib/helpers.js";
 import { REGIME_MIN_SAMPLE } from "../lib/marketRegime.js";
+import { fxAutoNote, fxAutoWaiting, fxFollowScore } from "../lib/fxAuto.js";
+import { fxKinkText } from "../lib/fxKink.js";
 import {
   coinScore, FX_TRENDS, fxBaseQuoteStats, fxCondOf, fxPairOf, fxPhase, fxRecentCoin, fxScore, fxStats, signed, trendLabel,
 } from "../lib/fxStrength.js";
@@ -37,7 +39,7 @@ export function FxCondPicker({ t, setT, trades }) {
     const p = fxPairOf(prev.symbol);
     if (!p) return prev;
     const cur = fxCondOf(prev) || { base: p.base, quote: p.quote, b: {}, q: {} };
-    return { ...prev, fxCond: patchFn({ ...cur, b: { ...(cur.b || {}) }, q: { ...(cur.q || {}) } }) };
+    return fxFollowScore({ ...prev, fxCond: patchFn({ ...cur, b: { ...(cur.b || {}) }, q: { ...(cur.q || {}) } }) });
   });
   const setVal = (k, field) => (v) => write((c) => {
     if (v === undefined) delete c[k][field]; else c[k][field] = v;
@@ -53,6 +55,8 @@ export function FxCondPicker({ t, setT, trades }) {
   const canFill = recent && (recent.b || recent.q) && empty;
   const rows = [["b", pair.base, "◆ Base"], ["q", pair.quote, "◇ Quote"]];
   const ph = sc ? fxPhase(sc.aligned.ct, sc.aligned.nh) : null;
+  const kink = fxKinkText(t);
+  const auto = fxAutoNote(t) || (fxAutoWaiting(t) ? "Để trống cũng được: máy tự điền sau vài phút, khi TradingView trên máy Mac đang mở." : "");
 
   return (
     <div className="regime-picker fx-picker">
@@ -93,17 +97,21 @@ export function FxCondPicker({ t, setT, trades }) {
       ) : (
         <p className="field-hint" style={{ marginTop: 8 }}>Điểm đồng = Cấu trúc × 2 + Ngắn hạn · điểm cặp = Base − Quote (giống chỉ báo Xu Hướng Tuần).</p>
       )}
+      {kink ? <p className="field-hint fx-auto"><Megaphone size={13} /> Gấp khúc lúc khớp: {kink}.</p> : null}
+      {auto ? <p className="field-hint fx-auto"><Bot size={13} /> {auto}</p> : null}
     </div>
   );
 }
 
 export function fxDetailText(t) {
   const fc = fxCondOf(t);
-  if (!fc) return "";
+  const kink = fxKinkText(t);
+  const last = kink ? `Gấp khúc lúc khớp: ${kink}` : "";
+  if (!fc) return last;
   const coin = (code, c) => `${code}: CT ${trendLabel(c && c.ct)} · NH ${trendLabel(c && c.nh)}${coinScore(c) === null ? "" : ` (${signed(coinScore(c))})`}`;
   const sc = fxScore(t);
   const tail = sc ? `\nCặp ${signed(sc.pair)} · CT ${signed(sc.ct)} · NH ${signed(sc.nh)} — ${fxPhase(sc.aligned.ct, sc.aligned.nh).icon} ${fxPhase(sc.aligned.ct, sc.aligned.nh).label}` : "";
-  return `${coin(fc.base, fc.b)}\n${coin(fc.quote, fc.q)}${tail}`;
+  return `${coin(fc.base, fc.b)}\n${coin(fc.quote, fc.q)}${tail}${last ? `\n${last}` : ""}`;
 }
 
 function StatCells({ s }) {

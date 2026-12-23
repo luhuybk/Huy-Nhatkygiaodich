@@ -201,7 +201,7 @@ export const PAGE_HELP = {
   },
   structureperf: {
     title: "Phân tích ĐCT",
-    what: "ĐCT = Điểm cấu trúc bạn tự chấm cho biểu đồ lúc vào lệnh ở mục 3. Trang này cho biết lệnh chấm điểm cao có thật sự ăn nhiều hơn không.",
+    what: "ĐCT = Điểm cấu trúc của biểu đồ lúc vào lệnh, ghi ở mục 3: bạn tự chấm, riêng lệnh FX từ MT5 thì máy điền sẵn theo chỉ báo và bạn sửa được. Trang này cho biết lệnh chấm điểm cao có thật sự ăn nhiều hơn không.",
     steps: [
       FILTER_STEP,
       "Thẻ thứ ba trả lời thẳng câu đó. Điểm cao mà không ăn hơn → cách chấm điểm cần xem lại.",
@@ -209,6 +209,22 @@ export const PAGE_HELP = {
     ],
     tabs: [["Gộp 3 bậc", "Thấp, vừa, cao — mỗi bậc đủ nhiều lệnh để so."], ["Từng mức điểm", "Tách tới từng nửa điểm."]],
     tips: ["Lệnh chưa chấm nằm riêng ở dòng \"Chưa chấm\" — chọn điểm ở mục 3 của form lệnh."],
+  },
+  kinkperf: {
+    title: "Gấp khúc (FX)",
+    what: "Vào lệnh lúc Base hay Quote đang có nhãn 🟡 Gấp ngược / 🎯 Tiếp xu hướng thì kết quả khác gì lúc không có nhãn. Nhãn lấy đúng bảng Cảnh báo gấp khúc của chỉ báo, theo khung của lệnh, vào phút lệnh khớp. Máy tự ghi, bạn không phải điền gì.",
+    steps: [
+      FILTER_STEP,
+      "So từng dòng với dòng \"Không gấp khúc\": nhìn cột \"R mỗi lệnh\" và cột \"Thắng\".",
+      "Cột \"Đáng tin chưa?\" cho biết con số đó có khó xảy ra do may rủi không. Ghi \"Chưa nói lên gì\" thì đừng đổi cách đánh vì nó.",
+      "Bấm một dòng để mở riêng các lệnh của nhóm đó.",
+    ],
+    tabs: [
+      ["Theo nhãn", "Đếm đúng nhãn trên bảng của chỉ báo: một đồng hay cả hai đồng, 🟡 hay 🎯."],
+      ["Theo chiều lệnh", "Cú gấp đó đẩy cặp tiền theo lệnh hay ngược lệnh. Ví dụ đang Bán AUD/JPY mà AUD gấp lên là chống lệnh, dù nhãn là 🟡 hay 🎯."],
+    ],
+    terms: ["R"],
+    tips: ["Đo trên giá cũ 2012–2026 thì lệnh có nhãn và không nhãn thắng ngang nhau. Trang này để xem lệnh thật của bạn có khác không, nên đợi mỗi dòng đủ 20 lệnh rồi hãy tin.", "Nhãn hiện ra sau khi lệnh đã khớp thì không tính."],
   },
   marketregime: {
     title: "Thị trường chung",

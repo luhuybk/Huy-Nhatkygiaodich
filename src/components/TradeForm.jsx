@@ -8,6 +8,7 @@ import { MarketCondPicker, RegimeRiskChip, RegimeRiskNote } from "./MarketRegime
 import { FxCondPicker } from "./FxStrength.jsx";
 import { accountCodePrefix, parseTradeCode, previewTradeCode } from "../lib/tradeCode.js";
 import { fxPairOf, fxScore } from "../lib/fxStrength.js";
+import { fxAutoPatch, fxScoreNote } from "../lib/fxAuto.js";
 import { marketDrawdown, riskTierOptions } from "../lib/capital.js";
 import { ASSET_GROUPS, assetGroupInfo, assetGroupOf } from "../lib/assetGroups.js";
 import { ENTRY_TYPES, fmtSlip, fmtSpreadPct, slipOf, slipText, spreadPctOf, spreadTone, spreadToneClass } from "../lib/spreadLog.js";
@@ -796,6 +797,17 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
   const isDirty = (x) => { const a = startRef.current; return Object.keys({ ...a, ...x }).some((k) => a[k] !== x[k]); };
   const latestT = useRef(t);
   latestT.current = t;
+  // Máy điền xu hướng Base / Quote + ĐCT trong lúc form đang mở → hiện luôn ở các ô còn trống — xem lib/fxAuto.js.
+  // Ô chưa ai sửa thì ghi cả vào mốc ban đầu: máy điền không phải là "đã sửa", thoát ra không bị hỏi lại.
+  const savedNow = (trades || []).find((x) => x && x.id === t.id);
+  useEffect(() => {
+    const patch = fxAutoPatch(latestT.current, savedNow);
+    if (!patch) return;
+    const start = startRef.current;
+    const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => start[k] === latestT.current[k]));
+    startRef.current = { ...start, ...clean };
+    setT((prev) => ({ ...prev, ...patch }));
+  }, [savedNow && savedNow.fxAuto]); // eslint-disable-line react-hooks/exhaustive-deps
   // Mở form: có nháp khác với lệnh đang mở thì hỏi. Đọc trong effect (không phải lúc render) để
   // form cũ vừa đóng kịp ghi nháp của nó trước.
   useEffect(() => {
@@ -1290,7 +1302,7 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
           <Field label="Nhận xét Setup" incomplete={missing("setupNote")} flow="setupNote">
             <ResourceSelect value={t.setupNote} onChange={set("setupNote")} options={resources.setupNotes} placeholder="Chọn nhận xét" />
           </Field>
-          <Field label="Điểm cấu trúc (ĐCT)" hint={`Cho cặp forex — thang ${structureScale.label}. Thêm/bớt mức ở Tài nguyên → Kiến thức → Điểm cấu trúc.`}>
+          <Field label="Điểm cấu trúc (ĐCT)" hint={fxScoreNote(t) || `Cho cặp forex — thang ${structureScale.label}. Thêm/bớt mức ở Tài nguyên → Kiến thức → Điểm cấu trúc.`}>
             <ResourceSelect value={t.structureScore} onChange={set("structureScore")} options={structureScale.options} placeholder={`Chọn điểm (${structureScale.label.replace(" đến ", "-")})`} />
           </Field>
         </div>

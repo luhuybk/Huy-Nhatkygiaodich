@@ -2362,6 +2362,8 @@ button.nt-check:hover { filter: brightness(1.25); }
 .fx-seg { width: 100%; }
 .fx-seg .seg-btn { flex: 1; padding: 4px 6px; }
 .fx-summary { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border); font-size: 12.5px; }
+.fx-auto { display: flex; align-items: flex-start; gap: 6px; margin: 8px 0 0; }
+.fx-auto svg { flex: none; margin-top: 2px; }
 .fx-heat td, .fx-heat th { text-align: center; }
 .fx-heat td { font-size: 12px; white-space: nowrap; }
 .fx-heat td b { margin-right: 4px; }
