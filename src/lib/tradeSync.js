@@ -61,6 +61,15 @@ export function mergeTrades(base, ours, theirs, gone) {
   return out;
 }
 
+// Máy vừa tính xong `ours` từ `base`; trong lúc chờ mạng danh sách đang có đã thành `now` → đắp phần máy điền lên bản mới nhất.
+// Lệnh vừa bị xoá trong lúc đó thì thôi, không sống lại chỉ vì máy có điền thêm vào nó.
+export function rebaseTrades(base, ours, now) {
+  if (now === base) return ours;
+  const left = byId(now);
+  const had = byId(base);
+  return mergeTrades(base, ours, now).filter((t) => !t || !t.id || left.has(t.id) || !had.has(t.id));
+}
+
 // Bộ lưu có hàng đợi (một lần ghi một lúc). io = { getStamp, get, set } — xem App.jsx.
 //   base      = bản mình biết đang nằm trên máy chủ
 //   inputBase = bản mà danh sách đang hiện trên màn hình được sửa ra từ đó

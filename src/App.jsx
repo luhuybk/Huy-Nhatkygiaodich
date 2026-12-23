@@ -29,7 +29,7 @@ import { applyMt5Inbox, healMt5Accounts, MT5_INBOX_KEY, MT5_SEEN_KEY } from "./l
 import { attachFxCond, FX_LOG_KEY } from "./lib/fxAuto.js";
 import { applyEntryTypes, applyMt5Spreads, attachClicks, attachFills, attachSpreads, SPREAD_LOG_KEY } from "./lib/spreadLog.js";
 import { applyDnseInbox, DNSE_INBOX_KEY, DNSE_SEEN_KEY } from "./lib/dnseInbox.js";
-import { createTradeSync, mergeTrade } from "./lib/tradeSync.js";
+import { createTradeSync, mergeTrade, rebaseTrades } from "./lib/tradeSync.js";
 import { ensureTradeCodes, recodeAccount } from "./lib/tradeCode.js";
 import { defaultCapitalPlan, normalizeCapitalPlan, splitMultiAccountMarkets, syncLadderBases } from "./lib/capital.js";
 
@@ -432,12 +432,19 @@ function AppShell({ onSignOut, userEmail }) {
   // cả khối (lib/tradeSync.js). Đã gộp thì cập nhật lại danh sách đang hiện.
   const accountsRef = useRef(resources.accounts);
   accountsRef.current = resources.accounts;
+  // Bản mới nhất mà lượt tự kéo lệnh sàn (pullMt5) đọc. persistTrades đặt danh sách mới vào đây NGAY lúc bấm lưu, trước khi
+  // chờ mạng: lượt kéo ghi nhiều lần liền nhau, lần sau mà tính từ danh sách cũ là xoá ngược việc vừa làm.
+  const mt5StateRef = useRef({ trades, resources, loading, busy: false });
+  mt5StateRef.current = { ...mt5StateRef.current, trades, resources, loading, capitalPlan, ledger };
+  // Trả true khi máy chủ đã nhận.
   const persistTrades = useCallback(async (input) => {
     const next = ensureTradeCodes(input, accountsRef.current);
+    mt5StateRef.current.trades = next;
     setTrades(next);
     const { ok, value } = await tradeSync.save(next);
     if (value !== next) setTrades((cur) => (cur === next ? value : tradeSync.merge(next, cur, value)));
     noteSave("trades", value, ok);
+    return ok;
   }, [tradeSync]);
   // Lệnh mới khớp trên MT5 (EA trên VPS gửi về) thành lệnh trong nhật ký — xem lib/mt5Inbox.js.
   // Đọc lúc mở app, lúc quay lại tab và mỗi phút khi tab đang mở, để vào lệnh trên điện thoại thì
@@ -496,8 +503,6 @@ function AppShell({ onSignOut, userEmail }) {
     }));
     return got;
   }, []);
-  const mt5StateRef = useRef({ trades, resources, loading, busy: false });
-  mt5StateRef.current = { ...mt5StateRef.current, trades, resources, loading, capitalPlan, ledger };
   const pullMt5 = useCallback(async () => {
     const st = mt5StateRef.current;
     if (st.loading || st.busy || document.hidden) return;
@@ -529,16 +534,15 @@ function AppShell({ onSignOut, userEmail }) {
       }
       const inbox = accountsOk ? await safeGet(MT5_INBOX_KEY, []) : [];
       if (Array.isArray(inbox) && inbox.length) {
+        // Sổ "đã xử lý" đọc hỏng thì safeGet trả danh sách rỗng — tưởng chưa nhận gói nào là mọi lệnh đã xoá sống lại. Chờ lượt sau.
         const seen = await safeGet(MT5_SEEN_KEY, []);
         const cur = mt5StateRef.current;
-        const r = applyMt5Inbox(inbox, Array.isArray(seen) ? seen : [], cur.trades, cur.resources, { capitalPlan: cur.capitalPlan, ledger: cur.ledger });
+        const r = failedLoads.has(MT5_SEEN_KEY) ? null : applyMt5Inbox(inbox, Array.isArray(seen) ? seen : [], cur.trades, cur.resources, { capitalPlan: cur.capitalPlan, ledger: cur.ledger });
         if (r) {
-          const changed = r.added.length || r.linked.length || r.closed.length;
-          if (changed || r.filled.length) {
-            await persistTrades(r.trades);
-            mt5StateRef.current.trades = r.trades;
-          }
-          await safeSet(MT5_SEEN_KEY, r.seen);
+          // Lệnh chưa lên được máy chủ thì chưa đánh dấu "đã xử lý": lỡ đóng tab, lần mở sau vẫn nhận lại được.
+          const saved = r.added.length || r.linked.length || r.closed.length || r.filled.length
+            ? await persistTrades(r.trades) : !pendingKeysRef.current.includes("trades");
+          if (saved) await safeSet(MT5_SEEN_KEY, r.seen);
           toast.added.push(...r.added.filter((t) => !r.closed.includes(t)));
           toast.linked.push(...r.linked);
           toast.closed.push(...r.closed);
@@ -548,7 +552,6 @@ function AppShell({ onSignOut, userEmail }) {
         const healed = healMt5Accounts(inbox, before, mt5StateRef.current.resources, { capitalPlan: mt5StateRef.current.capitalPlan, ledger: mt5StateRef.current.ledger });
         if (healed !== before) {
           await persistTrades(healed);
-          mt5StateRef.current.trades = healed;
         }
       }
       // Lệnh khớp trên DNSE (function dnse-sync hỏi DNSE Open API) — xem lib/dnseInbox.js
@@ -556,11 +559,9 @@ function AppShell({ onSignOut, userEmail }) {
       if (Array.isArray(dInbox) && dInbox.length) {
         const dSeen = await safeGet(DNSE_SEEN_KEY, []);
         const cur = mt5StateRef.current;
-        const d = applyDnseInbox(dInbox, Array.isArray(dSeen) ? dSeen : [], cur.trades, cur.resources);
+        const d = failedLoads.has(DNSE_SEEN_KEY) ? null : applyDnseInbox(dInbox, Array.isArray(dSeen) ? dSeen : [], cur.trades, cur.resources);
         if (d) {
-          await persistTrades(d.trades);
-          mt5StateRef.current.trades = d.trades;
-          await safeSet(DNSE_SEEN_KEY, d.seen);
+          if (await persistTrades(d.trades)) await safeSet(DNSE_SEEN_KEY, d.seen);
           toast.added.push(...d.added.filter((t) => !d.closed.includes(t)));
           toast.linked.push(...d.linked);
           toast.closed.push(...d.closed);
@@ -578,10 +579,8 @@ function AppShell({ onSignOut, userEmail }) {
         const withSpread = applyEntryTypes(applyMt5Spreads(attachClicks(sLog, attachSpreads(sLog, cur))));
         // Giá khớp thật của lệnh Exness (lịch sử SL của EA) → đo trượt giá so với lúc bấm nút
         const withFill = await attachFills(withSpread, mt5StateRef.current.resources.accounts, (k) => safeGet(k, null));
-        if (withFill !== cur) {
-          await persistTrades(withFill);
-          mt5StateRef.current.trades = withFill;
-        }
+        // attachFills đọc mạng — trong lúc đó người dùng có thể vừa lưu / thêm / xoá lệnh
+        if (withFill !== cur) await persistTrades(rebaseTrades(cur, withFill, mt5StateRef.current.trades));
       }
       // Xu hướng Base / Quote + ĐCT máy tính đúng phút khớp → điền ô còn trống của lệnh FX — xem lib/fxAuto.js
       if (!fxLogRef.current) {
@@ -591,10 +590,7 @@ function AppShell({ onSignOut, userEmail }) {
       {
         const cur = mt5StateRef.current.trades;
         const withFx = attachFxCond(fxLogRef.current, cur);
-        if (withFx !== cur) {
-          await persistTrades(withFx);
-          mt5StateRef.current.trades = withFx;
-        }
+        if (withFx !== cur) await persistTrades(withFx);
       }
       if (toast.added.length || toast.linked.length || toast.closed.length || toast.partial.length) setMt5Toast(toast);
     } finally {
@@ -623,10 +619,10 @@ function AppShell({ onSignOut, userEmail }) {
   const persistCapitalPlan = useCallback(async (next) => { setCapitalPlan(next); noteSave("capitalPlan", next, await safeSet("capitalPlan", next)); }, []);
   // Bậc vốn tự tăng (Phân bổ vốn): lệnh đóng / nạp thêm / sang tuần mới làm vốn chạm mốc thì đặt lại
   // "Vốn phân chia" của mảng — form vào lệnh, tin MT5 và bot Telegram đều đọc ô đó. Chỉ chạy khi đã
-  // tải xong lệnh, không thì đường vốn rỗng và bậc tụt về vốn gốc.
+  // tải ĐƯỢC lệnh, không thì đường vốn rỗng và bậc tụt về vốn gốc.
   const ladderDay = todayStr();
   useEffect(() => {
-    if (loading || !capitalPlanSaved) return;
+    if (loading || !capitalPlanSaved || failedLoads.has("trades") || failedLoads.has("resources")) return;
     const next = syncLadderBases(capitalPlanSaved, trades, resources, ladderDay);
     if (next) persistCapitalPlan(next);
   }, [loading, capitalPlanSaved, trades, resources, ladderDay, persistCapitalPlan]);
