@@ -4,8 +4,8 @@
 //   · 30 phút đầu giá (Bid, như chart) đã chạm SL                → huỷ hẹn, không đặt gì        (state cancel_sl)
 //   · giá còn ở phía entry (Buy: Ask > entry, Sell: Bid < entry) → đặt LIMIT đúng entry         (state limit)
 //   · giá đã qua entry về phía SL mà chưa chạm SL                 → vào NGAY giá thị trường     (state market)
-//     (lệnh Limit đáng lẽ đã khớp; lot tính lại theo giá vào thật để thua vẫn đúng số tiền rủi ro)
-//   · Limit chưa khớp: KHÔNG tự huỷ — mỗi nến (khung của lệnh) đóng EA nhắc một lần (tối đa vài lần), bấm "❌ Huỷ" trên Telegram
+//     (lệnh Limit đáng lẽ đã khớp; lot tính lại theo giá vào thật để thua không quá số tiền rủi ro; từ EA v3.01 tối đa 5 lần lot gốc, chạm trần thì msg ghi rõ)
+//   · Limit chưa khớp (từ EA v3.00, 24/12): dời SL theo nến và tự huỷ khi SL đó qua entry (_shared/mt5Pend.ts); vẫn nhắc — mỗi nến (khung của lệnh) đóng EA nhắc một lần (tối đa vài lần), bấm "❌ Huỷ" trên Telegram
 //     → cancelReq → lượt hỏi kế tiếp EA xoá lệnh chờ (state cancelled). Người dùng chốt 21/12.
 // Lưu ở app_data "mt5Plans" (mảng). EA báo kết quả bằng "plan_status"; tin Telegram vào nhóm vào lệnh (fillChat).
 import { fillChat } from "./mt5Fill.ts";
@@ -92,10 +92,10 @@ export function applyStatus(p: Plan, body: Record<string, unknown>, nowMs = Date
   const late = Number(body.late) > 0 ? ` (trễ ${Math.round(Number(body.late))} phút)` : "";
   const lotTxt = plan.lot ? ` · ${plan.lot} lot` : "";
   if (st === "limit") {
-    text = `⏳ ĐÃ ĐẶT LIMIT hẹn · ${head}\nChờ ${p.entry} · SL ${p.sl}${lotTxt} (${money(p.risk)}) · giá lúc đặt ${price || "?"}${late}\nChưa khớp thì không tự huỷ — mỗi nến nhắc, bấm Huỷ khi không còn hợp lệ`;
+    text = `⏳ ĐÃ ĐẶT LIMIT hẹn · ${head}\nChờ ${p.entry} · SL ${p.sl}${lotTxt} (${money(p.risk)}) · giá lúc đặt ${price || "?"}${late}\nMỗi nến đóng SL dời theo 2 nến; SL qua entry thì EA tự huỷ. Muốn bỏ sớm thì bấm Huỷ`;
     cancelBtn = true;
   } else if (st === "market") {
-    text = `⚡ VÀO NGAY (giá đã qua entry) · ${head}\nKhớp ${price || "?"} (entry hẹn ${p.entry}) · SL ${p.sl}${lotTxt} (${money(p.risk)})${late}`;
+    text = `⚡ VÀO NGAY (giá đã qua entry) · ${head}\nKhớp ${price || "?"} (entry hẹn ${p.entry}) · SL ${p.sl}${lotTxt} (${msg ? "hẹn " : ""}${money(p.risk)})${late}${msg ? "\n" + msg : ""}`;
   } else if (st === "cancel_sl") {
     text = `❌ HUỶ HẸN · ${head}\n${msg || `Giá đã chạm SL ${p.sl} sau khi mở cửa`} — không đặt lệnh`;
   } else if (st === "cancelled") {

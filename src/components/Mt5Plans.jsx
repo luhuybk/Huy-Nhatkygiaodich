@@ -18,7 +18,7 @@ function stateText(p) {
     case "wait": return <>chờ mở cửa — EA xét lúc <b>mở cửa + 30 phút</b></>;
     case "limit": return p.cancelReq ? <b>⏳ đang huỷ — EA xoá trong 1–2 phút</b>
       : <>Limit đang chờ khớp{p.ticket ? ` #${p.ticket}` : ""}{lot}{p.price ? ` · giá lúc đặt ${p.price}` : ""}</>;
-    case "market": return <>đã vào ngay giá {p.price || "?"}{lot} (giá qua entry)</>;
+    case "market": return <>đã vào ngay giá {p.price || "?"}{lot} (giá qua entry){p.msg ? ` · ${p.msg}` : ""}</>;
     case "filled": return <>Limit đã khớp{p.ticket ? ` #${p.ticket}` : ""}{lot}</>;
     case "cancel_sl": return <>huỷ — giá chạm SL sau mở cửa{p.msg ? ` · ${p.msg}` : ""}</>;
     case "cancelled": return <>đã huỷ{p.msg ? ` · ${p.msg}` : ""}</>;
