@@ -11,10 +11,11 @@
 //     Đúng cách ghi tay: khớp 70/77 lệnh từ 10/10 (bỏ luật ⚠️ chỉ còn 62). KHÔNG cộng điểm gấp khúc — điểm đó chỉ nằm ở chữ chìm.
 //   · Sửa ô xu hướng thì ĐCT máy điền đổi theo; ĐCT bạn tự chọn thì để yên.
 //
-// Lệnh ghi tay trước 29/10/2026 không có ticket: số được tính bù một lần theo giờ vào đã ghi, dòng trong sổ mang id "0-…" và
-// ghép theo cặp + đúng phút vào. Riêng lệnh trước 10/10/2026 chấm ĐCT theo cách khác hẳn (dòng 🏆 ĐCT của bảng Currency
-// Strength: có nửa điểm, lên tới 8) nên không so được với bây giờ → thay bằng số tính theo cách đang dùng, số cũ giữ ở
-// structureScoreOld. Đây là chỗ DUY NHẤT máy thay số bạn đã ghi.
+// Lệnh ghi tay trước 29/10/2026 không có ticket: số được tính bù một lần theo giờ vào đã ghi, dòng trong sổ mang id
+// "0-<giây><2 số cặp>" và ghép theo cặp + đúng phút vào. Lệnh quên ghi giờ thì giờ đọc từ ảnh chart lúc vào, <giây> là lúc lệnh
+// được ghi vào web. Riêng lệnh trước 10/10/2026 chấm ĐCT theo cách khác hẳn (dòng 🏆 ĐCT của bảng Currency Strength: có nửa điểm,
+// lên tới 8) nên không so được với bây giờ → thay bằng số tính theo cách đang dùng, số cũ giữ ở structureScoreOld. Đây là chỗ
+// DUY NHẤT máy thay số bạn đã ghi.
 import { fxCondOf, fxFilled, fxPairOf } from "./fxStrength.js";
 
 export const FX_LOG_KEY = "fxCondLog";
@@ -59,28 +60,31 @@ function fillOne(t, row) {
   };
 }
 
-// Lệnh không ticket → "EURUSD 1787045460" (giờ Việt Nam; quên ghi giờ thì lấy 12:00)
-function minuteKey(t) {
+// Lệnh không ticket → "EURUSD 1787045460", giờ Việt Nam. Quên ghi giờ thì tìm theo giây lệnh được ghi vào web trước (hôm đó có
+// hai lệnh cùng cặp cũng không lẫn), rồi mới tới 12:00 ngày vào.
+function timeKeys(t) {
   const pair = fxPairOf(t.symbol);
-  const at = pair && Date.parse(`${t.entryDate}T${t.entryTime || "12:00"}:00+07:00`) / 1000;
-  return at ? `${pair.base}${pair.quote} ${at}` : "";
+  if (!pair) return [];
+  const entry = Date.parse(`${t.entryDate}T${t.entryTime || "12:00"}:00+07:00`) / 1000;
+  return [blank(t.entryTime) ? Math.floor(t.createdAt / 1000) : 0, entry].filter(Boolean).map((at) => `${pair.base}${pair.quote} ${at}`);
 }
 
 // Trả danh sách mới (cùng mảng nếu không đổi gì)
 export function attachFxCond(log, trades) {
   if (!Array.isArray(trades) || !Array.isArray(log) || !log.length) return trades;
   const byTicket = new Map();
-  const byMinute = new Map();
+  const byTime = new Map();
   log.forEach((r) => {
     if (!r || !r.id || !r.tf) return;
-    const [login, ticket] = String(r.id).split("-");
-    if (login === "0") byMinute.set(`${r.sym} ${r.at}`, r);
+    const [login, ticket = ""] = String(r.id).split("-");
+    if (login === "0") byTime.set(`${r.sym} ${ticket.slice(0, -2)}`, r);
     else byTicket.set(ticket, r);
   });
   let out = trades;
   trades.forEach((t, i) => {
     if (!t) return;
-    const row = !blank(t.ticket) ? byTicket.get(String(t.ticket).trim()) : byMinute.size ? byMinute.get(minuteKey(t)) : null;
+    const row = !blank(t.ticket) ? byTicket.get(String(t.ticket).trim())
+      : byTime.size ? timeKeys(t).map((k) => byTime.get(k)).find(Boolean) : null;
     const next = row ? fillOne(t, row) : null;
     if (!next) return;
     if (out === trades) out = trades.slice();
@@ -116,13 +120,13 @@ export function fxFollowScore(t) {
   return dct && dct !== a.dct ? { ...t, structureScore: dct, fxAuto: { ...t.fxAuto, dct } } : t;
 }
 
-// "lúc khớp 17:59, khung H3" — lệnh ghi tay thì là lúc vào lệnh
+// "lúc khớp 17:59, khung H3" — lệnh ghi tay thì là lúc vào lệnh; nhật ký chưa ghi giờ vào thì không nêu giờ
 export function fxAutoWhen(t) {
   const a = autoOf(t);
   if (!a) return "";
   const d = new Date(a.at * 1000);
   const when = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  return `${!blank(t.ticket) ? `lúc khớp ${when}` : blank(t.entryTime) ? "trong ngày vào lệnh" : `lúc vào lệnh ${when}`}, khung ${a.tf}`;
+  return `${blank(t.entryTime) ? "trong ngày vào lệnh" : `${blank(t.ticket) ? "lúc vào lệnh" : "lúc khớp"} ${when}`}, khung ${a.tf}`;
 }
 
 // Dòng chú dưới bảng Sức mạnh đồng tiền
