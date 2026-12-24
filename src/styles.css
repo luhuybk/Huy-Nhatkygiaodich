@@ -2297,6 +2297,31 @@ button.nt-check:hover { filter: brightness(1.25); }
   .fx-seg::before { content: attr(data-label); align-self: center; width: 26px; flex: none; font-size: 10.5px; color: var(--text-dim); padding-left: 4px; }
 }
 .fx-seg .seg-active { background: rgba(141,145,152,0.24); color: var(--text); }
+/* Gấp khúc: rộng thì một hàng mỗi đồng, thẳng cột với bảng trên; hẹp thì tên + điểm ở trên, ô bấm và lời giải thích ở dưới.
+   Theo bề ngang của chính bảng (không theo màn hình) vì form hẹp lại khi có menu bên trái. */
+.fx-kink { container-type: inline-size; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
+.fx-kink-head { display: flex; justify-content: space-between; gap: 10px; }
+.fx-kink-head .fx-col-head { display: inline-flex; align-items: center; gap: 5px; }
+.fx-kink-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 10px; align-items: center; margin-top: 8px; }
+.fx-kink-grid .fx-seg, .fx-kink-grid .fx-kink-why { grid-column: 1 / -1; }
+.fx-kink-grid .fx-seg { flex-wrap: nowrap; }
+.fx-kink-grid .fx-seg::before { content: none; }
+.fx-kink-grid .seg-btn { flex: 1 1 auto; white-space: nowrap; }
+@container (max-width: 250px) { .fx-kink-grid .seg-btn { padding-inline: 2px; } }
+.fx-kink-why { font-size: 12px; color: var(--text-dim); margin-bottom: 6px; }
+.fx-kink-why:empty { display: none; }
+@container (min-width: 620px) {
+  .fx-kink-grid { grid-template-columns: auto 1fr 1fr 44px; grid-auto-flow: dense; gap: 6px 10px; }
+  .fx-kink-grid .fx-coin { grid-column: 1; }
+  .fx-kink-grid .fx-seg { grid-column: 2; }
+  .fx-kink-grid .fx-kink-why, .fx-kink-grid .fx-kink-why:empty { display: block; grid-column: 3; margin: 0; }
+  .fx-kink-grid .fx-col-score { grid-column: 4; }
+}
+.fx-kink-lines { display: grid; gap: 6px; }
+.fx-kink-lines > span { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; }
+.fx-kink-lines > span > .mono { grid-column: 2; grid-row: 1; }
+.fx-kink-lines small { font-size: 12px; color: var(--text-dim); }
+.detail-row span.fx-kink-lines, .detail-row .fx-kink-lines span { color: var(--text); text-align: left; }
 
 .fx-pick-row { cursor: pointer; }
 .fx-pick-row:hover td { background: rgba(var(--accent-rgb), 0.05); }

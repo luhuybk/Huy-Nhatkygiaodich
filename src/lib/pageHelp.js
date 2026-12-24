@@ -225,7 +225,7 @@ export const PAGE_HELP = {
   },
   kinkperf: {
     title: "Gấp khúc (FX)",
-    what: "Vào lệnh lúc Base hay Quote đang có nhãn 🟡 Gấp ngược / 🎯 Tiếp xu hướng thì kết quả khác gì lúc không có nhãn. Nhãn lấy đúng bảng Cảnh báo gấp khúc của chỉ báo, theo khung của lệnh, vào phút lệnh khớp. Máy tự ghi, bạn không phải điền gì.",
+    what: "Vào lệnh lúc Base hay Quote đang có nhãn 🟡 Gấp ngược / 🎯 Gấp thuận (chỉ báo ghi là Tiếp xu hướng) thì kết quả khác gì lúc không có nhãn. Lệnh từ MT5 thì máy tự ghi theo bảng Cảnh báo gấp khúc của chỉ báo, đúng khung của lệnh, đúng phút khớp. Thấy sai, hoặc lệnh máy không có số, thì bấm ở ô Gấp khúc trong mục 1 của form lệnh.",
     steps: [
       FILTER_STEP,
       "So từng dòng với dòng \"Không gấp khúc\": nhìn cột \"R mỗi lệnh\" và cột \"Thắng\".",
@@ -234,7 +234,7 @@ export const PAGE_HELP = {
     ],
     tabs: [
       ["Theo nhãn", "Đếm đúng nhãn trên bảng của chỉ báo: một đồng hay cả hai đồng, 🟡 hay 🎯."],
-      ["Theo chiều lệnh", "Cú gấp đó đẩy cặp tiền theo lệnh hay ngược lệnh. Ví dụ đang Bán AUD/JPY mà AUD gấp lên là chống lệnh, dù nhãn là 🟡 hay 🎯."],
+      ["Điểm cộng hay trừ", "Mỗi đồng đang gấp được +2 nếu đẩy cặp theo lệnh, −2 nếu đẩy ngược lệnh, tính theo chiều nó quay chứ không theo tên nhãn. Ví dụ đang Buy mà Base và Quote cùng Tăng, Quote 🟡 gấp ngược tức là Quote yếu đi: có lợi cho lệnh Buy nên +2."],
     ],
     terms: ["R"],
     tips: ["Đo trên giá cũ 2012–2026 thì lệnh có nhãn và không nhãn thắng ngang nhau. Trang này để xem lệnh thật của bạn có khác không, nên đợi mỗi dòng đủ 20 lệnh rồi hãy tin.", "Nhãn hiện ra sau khi lệnh đã khớp thì không tính."],

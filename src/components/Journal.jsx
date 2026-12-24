@@ -7,7 +7,7 @@ import { JOURNAL_COLUMN_IDS, JOURNAL_COLUMNS, JournalTable, normalizeJournalColu
 import { TypeTags, useTradeTags } from "./TypeTags.jsx";
 import { logRangeLabel, logsForTrade, moodMeta } from "../lib/journeyLog.js";
 import { gateRule, groupOf, marketRegimesOf, regimeGroupsOf, riskBandText, riskFit, stateName, stateRiskBand, tradeMacro, tradeRegime, tradeRiskBand, tradeState } from "../lib/marketRegime.js";
-import { fxDetailText } from "./FxStrength.jsx";
+import { fxDetailText, KinkDetailRow } from "./FxStrength.jsx";
 import { scoreText } from "../lib/fxAuto.js";
 import { BrokerReconcile } from "./BrokerReconcile.jsx";
 import { DnseImport } from "./DnseImport.jsx";
@@ -373,7 +373,8 @@ export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setu
                   value={`${gateRule(t) ? (tradeRiskBand(t, regimeState).max === 0 ? "Đứng ngoài" : `Mở · mốc tuần ${riskBandText(tradeRiskBand(t, regimeState))}`) : riskBandText(tradeRiskBand(t, regimeState))}${!gateRule(t) && tradeMacro(t) && riskBandText(tradeRiskBand(t, regimeState)) !== riskBandText(stateRiskBand(regimeState)) ? ` (Ghost ${riskBandText(stateRiskBand(regimeState))})` : ""}${riskFit(t, regimeState) ? ` — đi ${t.riskPercent}%, ${({ in: "đúng khung", over: "vượt khung", under: "dưới khung" })[riskFit(t, regimeState)]}` : ""}`}
                   tone={riskFit(t, regimeState) === "over" ? "text-loss" : riskFit(t, regimeState) === "in" ? "text-win" : ""} />
               ) : null}
-              {fxDetailText(t) ? <DetailRow prose label="Sức mạnh đồng tiền" value={fxDetailText(t)} /> : null}
+              {fxDetailText(t, { kink: false }) ? <DetailRow prose label="Sức mạnh đồng tiền" value={fxDetailText(t, { kink: false })} /> : null}
+              <KinkDetailRow t={t} />
               <DetailRow label="Setup" value={t.setup} />
               {t.setupVariant ? <DetailRow prose label="Biến thể setup" value={t.setupVariantNote || "Có — chưa ghi điểm khác"} /> : null}
               <DetailRow label="Bonus" value={t.setupBonus} />

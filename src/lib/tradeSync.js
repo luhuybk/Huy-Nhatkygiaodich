@@ -36,10 +36,14 @@ export function mergeTrade(base, ours, theirs) {
   new Set([...Object.keys(ours), ...Object.keys(base)]).forEach((k) => {
     if (same(ours[k], base[k]) || untyped(base[k], ours[k], theirs[k])) return;
     if (ours[k] === undefined) delete out[k];
-    else out[k] = ours[k];
+    else out[k] = k === "fxCond" ? joinCond(base[k], ours[k], theirs[k]) : ours[k];
   });
   return out;
 }
+
+// Bảng Sức mạnh đồng tiền là sáu ô nhỏ trong một khối: bên này mới bấm ô gấp khúc, bên kia máy vừa điền xu hướng thì giữ cả hai.
+const samePair = (a, b) => plain(a) && plain(b) && a.base === b.base && a.quote === b.quote;
+const joinCond = (base, ours, theirs) => (samePair(ours, theirs) ? mergeValue(samePair(base, ours) ? base : undefined, ours, theirs) : ours);
 
 // Hai máy cùng TẠO một thứ mang cùng mã (điện thoại và máy tính cùng nhận một lệnh sàn): giữ một, ô nào bên này trống thì lấy
 // bên kia. Một bên đã mở ra ghi (hết cờ mt5Draft) mà bên kia còn nguyên bản máy tạo thì lấy bản đã ghi làm chính.
@@ -51,6 +55,7 @@ function joinNew(ours, theirs) {
   const [main, side] = ours.mt5Draft && !theirs.mt5Draft ? [theirs, ours] : [ours, theirs];
   const out = { ...side, ...main };
   Object.keys(side).forEach((k) => { if (blank(main[k]) && !blank(side[k])) out[k] = side[k]; });
+  if (main.fxCond && side.fxCond) out.fxCond = joinCond(undefined, main.fxCond, side.fxCond);
   if (!main.mt5Draft) delete out.mt5Draft;
   return out;
 }

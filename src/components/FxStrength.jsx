@@ -2,8 +2,9 @@ import { Fragment, useMemo, useState } from "react";
 import { Bot, Globe2, Megaphone } from "lucide-react";
 import { dateKey, fmtR } from "../lib/helpers.js";
 import { REGIME_MIN_CELL, REGIME_MIN_SAMPLE } from "../lib/marketRegime.js";
-import { fxAutoNote, fxAutoWaiting, fxFollowScore } from "../lib/fxAuto.js";
-import { fxKinkText } from "../lib/fxKink.js";
+import { fxAutoComing, fxAutoNote, fxAutoWaiting, fxAutoWhen, fxFollowScore } from "../lib/fxAuto.js";
+import { fxKink, fxKinkText, KINK_MARKS, kinkName, kinkSum, kinkWhy } from "../lib/fxKink.js";
+import { DetailRow } from "./ui.jsx";
 import {
   coinScore, FX_TRENDS, fxBaseQuoteStats, fxCondOf, fxPairOf, fxPhase, fxRecentCoin, fxScore, fxStats, signed, trendLabel,
 } from "../lib/fxStrength.js";
@@ -19,6 +20,55 @@ function TrendSeg({ value, onChange, label }) {
           className={`seg-btn ${value === x.v ? (x.v > 0 ? "seg-active-win" : x.v < 0 ? "seg-active-loss" : "seg-active") : ""}`}
           onClick={() => onChange(value === x.v ? undefined : x.v)}>{x.label}</button>
       ))}
+    </div>
+  );
+}
+
+// Hai hàng gấp khúc Base / Quote: máy đọc được thì sáng sẵn, bấm để đánh dấu tay hoặc sửa. Điểm và luật ở lib/fxKink.js.
+function KinkPicker({ t, pair, write }) {
+  const k = fxKink(t);
+  const rows = k || [["b", pair.base], ["q", pair.quote]].map(([key, code]) => ({ key, code, kind: null, auto: null }));
+  const sum = kinkSum(t);
+  // Bấm lại ô mình đã chọn, hoặc chọn đúng số của máy, thì thôi ghi tay: ô về theo máy (không có số máy thì về trống)
+  const mark = (c, v) => {
+    const undo = (c.hand && c.kind === v) || c.auto === v;
+    if (undo && !c.hand) return;
+    write((fc) => { if (undo) delete fc[c.key].gk; else fc[c.key].gk = v; return fc; });
+  };
+  const edited = rows.filter((c) => c.hand && c.auto !== null && c.auto !== c.kind);
+  const note = edited.length ? `Bạn đã sửa khác máy. Máy đọc ${edited.map((c) => `${c.code} ${kinkName({ ...c, kind: c.auto, tag: "" }).trim()}`).join(", ")}. Bấm lại ô đang sáng thì về theo máy.`
+    : rows.some((c) => c.auto !== null) ? (fxAutoNote(t) ? "" : `Gấp khúc máy đọc theo chỉ báo ${fxAutoWhen(t)}. Thấy sai thì bấm chọn lại.`)
+    : fxAutoWaiting(t) ? ""
+    : fxAutoComing(t) ? "Để trống cũng được: máy tự đọc gấp khúc sau vài phút, khi TradingView trên máy Mac đang mở."
+    : k ? "" : "Lệnh này máy không có số. Nhìn bảng 📣 Cảnh báo gấp khúc trên chart rồi bấm.";
+  return (
+    <div className="fx-kink">
+      <div className="fx-kink-head">
+        <span className="fx-col-head"><Megaphone size={12} /> Gấp khúc lúc vào lệnh</span>
+        <span className="fx-col-head">Điểm theo lệnh</span>
+      </div>
+      <div className="fx-kink-grid">
+        {rows.map((c, i) => (
+          <Fragment key={c.key}>
+            <span className="fx-coin"><b>{c.code}</b> <small>{i ? "◇ Quote" : "◆ Base"}</small></span>
+            <span className={`mono fx-col-score ${toneN(c.points) || "text-dim"}`}>{c.kind === null || (c.kind && !c.dir) ? "—" : signed(c.points)}</span>
+            <div className="seg seg-sm fx-seg" role="group" aria-label={`Gấp khúc ${c.code}`}>
+              {KINK_MARKS.map((x) => (
+                <button key={x.v} type="button" aria-pressed={c.kind === x.v} className={`seg-btn ${c.kind === x.v ? "seg-active" : ""}`} onClick={() => mark(c, x.v)}>{x.label}</button>
+              ))}
+            </div>
+            <span className="fx-kink-why">{kinkWhy(c, t)}</span>
+          </Fragment>
+        ))}
+      </div>
+      {sum ? (
+        <div className="fx-summary">
+          <span>Gấp khúc <b className={`mono ${toneN(sum.points)}`}>{signed(sum.points)}</b></span>
+          <span className={toneN(sum.points)}>{sum.text.charAt(0).toUpperCase() + sum.text.slice(1)}</span>
+          {sum.total === null ? null : <span>Điểm cấu trúc {sum.dct}, tính cả gấp khúc là <b className="mono">{sum.total}</b></span>}
+        </div>
+      ) : null}
+      {note ? <p className="field-hint fx-auto"><Bot size={13} /> {note}</p> : null}
     </div>
   );
 }
@@ -45,8 +95,8 @@ export function FxCondPicker({ t, setT, trades }) {
     return c;
   });
   const fillRecent = () => write((c) => {
-    if (recent.b) c.b = { ct: recent.b.ct, nh: recent.b.nh };
-    if (recent.q) c.q = { ct: recent.q.ct, nh: recent.q.nh };
+    if (recent.b) c.b = { ...c.b, ct: recent.b.ct, nh: recent.b.nh };
+    if (recent.q) c.q = { ...c.q, ct: recent.q.ct, nh: recent.q.nh };
     return c;
   });
   const sc = fxScore(t);
@@ -54,7 +104,6 @@ export function FxCondPicker({ t, setT, trades }) {
   const canFill = recent && (recent.b || recent.q) && empty;
   const rows = [["b", pair.base, "◆ Base"], ["q", pair.quote, "◇ Quote"]];
   const ph = sc ? fxPhase(sc.aligned.ct, sc.aligned.nh) : null;
-  const kink = fxKinkText(t);
   const auto = fxAutoNote(t) || (fxAutoWaiting(t) ? "Để trống cũng được: máy tự điền sau vài phút, khi TradingView trên máy Mac đang mở." : "");
 
   return (
@@ -96,16 +145,43 @@ export function FxCondPicker({ t, setT, trades }) {
       ) : (
         <p className="field-hint" style={{ marginTop: 8 }}>Điểm đồng = Cấu trúc × 2 + Ngắn hạn · điểm cặp = Base − Quote (giống chỉ báo Xu Hướng Tuần).</p>
       )}
-      {kink ? <p className="field-hint fx-auto"><Megaphone size={13} /> Gấp khúc lúc khớp: {kink}.</p> : null}
+      <KinkPicker t={t} pair={pair} write={write} />
       {auto ? <p className="field-hint fx-auto"><Bot size={13} /> {auto}</p> : null}
     </div>
   );
 }
 
-export function fxDetailText(t) {
+// Dòng "Gấp khúc" trong hộp chi tiết lệnh: mỗi đồng một dòng kèm điểm, dòng cuối cộng lại
+export function KinkDetailRow({ t }) {
+  const k = fxKink(t);
+  if (!k) return null;
+  const on = k.filter((c) => c.kind);
+  if (!on.length) return <DetailRow label="Gấp khúc lúc vào lệnh" value="Không đồng nào" />;
+  const sum = kinkSum(t);
+  return <DetailRow prose label="Gấp khúc lúc vào lệnh" value={(
+    <span className="fx-kink-lines">
+      {on.map((c) => (
+        <span key={c.key}>
+          <span><b>{c.code}</b> {kinkName(c)}</span>
+          <small>{kinkWhy(c, t)}</small>
+          <b className={`mono ${toneN(c.points)}`}>{c.dir ? signed(c.points) : "—"}</b>
+        </span>
+      ))}
+      {sum && (on.length > 1 || sum.total !== null) ? (
+        <small>
+          {on.length > 1 ? <>Cộng lại <b className={`mono ${toneN(sum.points)}`}>{signed(sum.points)}</b>, {sum.text}. </> : null}
+          {sum.total === null ? null : <>Điểm cấu trúc {sum.dct}, tính cả gấp khúc là <b className="mono">{sum.total}</b>.</>}
+        </small>
+      ) : null}
+    </span>
+  )} />;
+}
+
+// Chữ cho hộp chi tiết và tờ in; hộp chi tiết đã có dòng gấp khúc riêng nên bỏ phần đó ra (kink = false)
+export function fxDetailText(t, { kink: withKink = true } = {}) {
   const fc = fxCondOf(t);
-  const kink = fxKinkText(t);
-  const last = kink ? `Gấp khúc lúc khớp: ${kink}` : "";
+  const kink = withKink ? fxKinkText(t) : "";
+  const last = kink ? `Gấp khúc lúc vào: ${kink}` : "";
   if (!fc) return last;
   const coin = (code, c) => `${code}: CT ${trendLabel(c && c.ct)} · NH ${trendLabel(c && c.nh)}${coinScore(c) === null ? "" : ` (${signed(coinScore(c))})`}`;
   const sc = fxScore(t);

@@ -315,7 +315,7 @@ export function useDetailScroll(ref, picked) {
 
 const sideOf = (t) => (t.direction === "sell" ? "Sell" : "Buy");
 const shortSetup = (s) => { const m = String(s).match(/-\s*([A-Z]{2,5})$/); return m ? m[1] : s; };
-const shortKink = (s) => s.replace("Gấp ngược, ", "").replace("Tiếp xu hướng, ", "").replace(" mỗi đồng một kiểu", "");
+const shortKink = (s) => s.replace("Gấp ngược, ", "").replace("Gấp thuận, ", "").replace(" mỗi đồng một kiểu", "");
 // Chiều có thứ tự sẵn (Thứ 2 → Thứ 6, điểm thấp → cao) thì giữ thứ tự đó thay vì xếp theo R.
 const inList = (list) => (k) => { const i = list.indexOf(k); return i < 0 ? list.length : i; };
 export const VIEWS = {
@@ -334,7 +334,7 @@ export const VIEWS = {
   ],
   kink: [
     { id: "kink", label: "Theo nhãn", noun: "nhóm", key: kinkKindOf, order: inList(KINK_KINDS), short: shortKink, kink: true },
-    { id: "kinkSide", label: "Theo chiều lệnh", noun: "nhóm", key: kinkSideOf, order: inList(KINK_SIDES), kink: true },
+    { id: "kinkSide", label: "Điểm cộng hay trừ", noun: "nhóm", key: kinkSideOf, order: inList(KINK_SIDES), kink: true },
   ],
   weekday: [
     { id: "weekday", label: "Thứ trong tuần", noun: "thứ", key: (t) => keyForDim(t, "weekday"), order: inList(WEEKDAY_ORDER.map((wd) => WEEKDAY_LABEL[wd])) },
@@ -453,7 +453,7 @@ export function GroupPerfPage({ trades, resources, dimension, onViewTrade }) {
         <div className="empty-state">
           <BarChart3 size={28} color="var(--text-dim)" />
           <p>
-            {view.kink && closed.length ? "Trong phạm vi đang lọc chưa có lệnh nào mang số gấp khúc. Máy chỉ tự ghi cho lệnh FX vào bằng MT5."
+            {view.kink && closed.length ? "Trong phạm vi đang lọc chưa có lệnh nào ghi gấp khúc. Máy tự ghi cho lệnh FX vào bằng MT5, lệnh khác thì bấm ô Gấp khúc ở mục 1 của form."
               : view.overlap && closed.length ? "Trong phạm vi đang lọc không có lệnh Forex nào." : "Chưa có lệnh đã đóng trong phạm vi đang lọc."}
           </p>
         </div>
@@ -479,7 +479,7 @@ export function GroupPerfPage({ trades, resources, dimension, onViewTrade }) {
             {noHour ? ` ${noHour} lệnh chưa ghi giờ vào nên không có ở đây.` : ""}
             {noSession ? ` ${noSession} lệnh chưa ghi giờ vào hoặc không phải Forex nên không có ở đây.` : ""}
             {view.overlap ? " Mỗi lệnh Forex tính cho cả hai đồng của cặp, nên cộng các dòng lại sẽ lớn hơn tổng thật." : ""}
-            {noKink ? ` ${noKink} lệnh FX không có số gấp khúc (không vào bằng MT5 hoặc chưa ghi giờ vào) nên không có ở đây.` : ""}
+            {noKink ? ` ${noKink} lệnh FX chưa ghi gấp khúc nên không có ở đây. Mở lệnh, bấm ô Gấp khúc ở mục 1 là có.` : ""}
             {unused.length ? ` Chưa đánh lần nào: ${unused.join(", ")}.` : ""}
           </p>
           {view.noLines ? null : <PerfLines rows={rows.filter((r) => r.key !== UNSCORED)} noun={view.noun} />}

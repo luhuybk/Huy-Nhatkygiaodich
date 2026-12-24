@@ -5,7 +5,7 @@ import { entryTypeLabel, slipOf, spreadPctOf } from "./spreadLog.js";
 import { DEFAULT_RESOURCES, GRADE_OPTIONS, LEGACY_DEFAULT_SYMBOLS, LEGACY_SYMBOL_ALIASES, NOTE_TYPES, structureScoreNumber, SYMBOL_CATALOG, SYMBOL_CATALOG_VERSION, WEEKDAY_LABEL } from "./constants.js";
 // Vòng import với assetGroups.js và fxKink.js là cố ý: hai bên chỉ gọi nhau bên trong hàm, không dùng lúc nạp module.
 import { assetGroupInfo, assetGroupOf } from "./assetGroups.js";
-import { fxKinkText } from "./fxKink.js";
+import { fxKinkPoints, fxKinkText } from "./fxKink.js";
 import { autoScheduleHours, DEFAULT_AUTO_QUIET, DEFAULT_AUTO_SLOTS, tfHours, tradeAutoHours, winterHours } from "./candles.js";
 import { isVnd } from "../../supabase/functions/_shared/currency.ts";
 
@@ -3853,6 +3853,7 @@ const CSV_COLUMNS = [
   ["Nhận xét setup", (t) => t.setupNote],
   ["Điểm cấu trúc", (t) => t.structureScore],
   ["Gấp khúc lúc khớp", (t) => fxKinkText(t)],
+  ["Điểm gấp khúc (+ ủng hộ lệnh)", (t) => fxKinkPoints(t)],
   ["Risk %", (t) => t.riskPercent],
   ["Risk tiền", (t) => t.riskAmount],
   ["Quản trị vốn", (t) => t.riskAction],
