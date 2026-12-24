@@ -241,7 +241,7 @@ export const PAGE_HELP = {
   },
   marketregime: {
     title: "Thị trường chung",
-    what: "Xem lệnh vào lúc cổng thị trường mở có ăn hơn lúc cổng đóng không. Cổng mở = chỉ số (S&P 500 / VN-Index) trên EMA21 và vĩ mô đủ. Lúc vào lệnh, ở mục 1 của form bạn bấm Trên EMA21 hoặc Dưới EMA21 rồi tick 2 món vĩ mô.",
+    what: "Xem lệnh vào lúc cổng thị trường mở có ăn hơn lúc cổng đóng không. Cổng mở = chỉ số (S&P 500 / VN-Index) trên EMA21 và vĩ mô đủ. Ở mục 1 của form, máy tự điền Trên / Dưới EMA21 và 2 món vĩ mô theo giá đóng cửa phiên liền trước lúc vào lệnh; thấy khác với Ghost Mode lúc vào thì bấm chọn lại, máy không điền đè.",
     steps: [
       "Chọn chỉ số ở tab trên: S&P 500, VN-Index hoặc Cặp tiền FX.",
       "Ba thẻ đầu: lệnh vào khi chỉ số trên EMA21, khi dưới EMA21 (đáng lẽ đứng ngoài), và bao nhiêu lệnh vào đúng lúc cổng mở.",
@@ -250,6 +250,7 @@ export const PAGE_HELP = {
       "Lọc Buy + Sell / Chỉ Buy / Chỉ Sell — luật cổng là cho lệnh Buy, lệnh Sell nên xem riêng.",
       "Nhìn R mỗi lệnh, đừng nhìn tỷ lệ thắng: thắng 30% mà lệnh thắng to gấp mấy lần lệnh thua thì vẫn lãi. Xanh là lãi, đỏ là lỗ, xám là chưa đủ 5 lệnh.",
       "Bảng trạng thái cũ (lệnh ghi trước 24/12/2026) gấp lại ở cuối trang, số giữ nguyên — bấm để mở.",
+      "Máy đọc phiên LIỀN TRƯỚC (giá đã chốt), không đọc nến của chính hôm vào lệnh — để số ở đây không bị đẹp giả. Hôm chỉ số cắt qua EMA21 ngay trong phiên, máy và Ghost Mode có thể khác nhau.",
     ],
     tabs: [["Cài đặt", "Gắn tài khoản nào dùng chỉ số nào."], ["Xem thử với dữ liệu mẫu", "Xem trang trông như thế nào khi có đủ dữ liệu."]],
   },

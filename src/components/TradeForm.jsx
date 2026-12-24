@@ -10,6 +10,8 @@ import { accountCodePrefix, parseTradeCode, previewTradeCode } from "../lib/trad
 import { fxPairOf, fxScore } from "../lib/fxStrength.js";
 import { fxAutoPatch, fxAutoWaiting, fxScoreNote } from "../lib/fxAuto.js";
 import { marketDrawdown, riskTierOptions } from "../lib/capital.js";
+import { fillGate } from "../lib/gateAuto.js";
+import { gateRule, marketRegimesOf, REGIME_NONE, regimeForAccount, tradeGate, tradeRegime } from "../lib/marketRegime.js";
 import { ASSET_GROUPS, assetGroupInfo, assetGroupOf } from "../lib/assetGroups.js";
 import { ENTRY_TYPES, fmtSlip, fmtSpreadPct, slipOf, slipText, spreadPctOf, spreadTone, spreadToneClass } from "../lib/spreadLog.js";
 import { GRADE_OPTIONS, sortStructureScores, STRUCTURE_SCORES, structureScoreNumber } from "../lib/constants.js";
@@ -174,7 +176,7 @@ function jumpToNextMissing(lastRef) {
 const quickShots = (trade) => tradeImageShots(trade).map((s) => ({ ...s, key: `${s.key}|${s.link || ""}|${s.image || ""}` }));
 const rrText = (rr) => (rr === null ? "—" : `${rr > 0 ? "+" : ""}${rr.toFixed(2)}R`);
 
-function FormToc({ trade, sections, resources, onSlLog }) {
+function FormToc({ trade, sections, resources, onSlLog, weekPct }) {
   const progress = tradeSectionProgress(trade);
   const [active, setActive] = useState(sections[0].id);
   const clicked = useRef(0);
@@ -231,7 +233,7 @@ function FormToc({ trade, sections, resources, onSlLog }) {
           <b className="mono">{rrText(rr)}</b>
           <span className="form-toc-rr-hint">{rr === null ? "Chưa có Lãi/Lỗ" : outcome === "win" ? "Lệnh thắng" : outcome === "loss" ? "Lệnh thua" : "Hoà vốn"} · mục 2 →</span>
         </button>
-        <RegimeRiskChip t={trade} resources={resources} onJump={go} className="risk-chip-block" />
+        <RegimeRiskChip t={trade} resources={resources} onJump={go} weekPct={weekPct} className="risk-chip-block" />
       </div>
       <span className="form-toc-title">Các mục</span>
       <ul className="form-toc-list">
@@ -268,7 +270,7 @@ function FormToc({ trade, sections, resources, onSlLog }) {
 // Màn hẹp (laptop nhỏ, điện thoại) không đủ chỗ cho cột mục lục bên phải — thay bằng thanh dính
 // đáy: mã + hướng, RR thực, số mục còn thiếu (bấm mở mục lục), ảnh chụp và nút Lưu. Màn rộng thì
 // CSS ẩn thanh này đi vì cột mục lục đã có đủ.
-function FormBottomBar({ trade, sections, onSave, saveLabel, resources, onSlLog }) {
+function FormBottomBar({ trade, sections, onSave, saveLabel, resources, onSlLog, weekPct }) {
   const [panel, setPanel] = useState(null); // "toc" | "shots" | "sl" | null
   const ref = useRef(null);
   useEffect(() => {
@@ -338,7 +340,7 @@ function FormBottomBar({ trade, sections, onSave, saveLabel, resources, onSlLog 
           onClick={() => jump("sec-2")} title="RR thực — bấm để tới mục Quản trị vốn">
           <small>RR</small><b className="mono">{rrText(rr)}</b>
         </button>
-        <RegimeRiskChip t={trade} resources={resources} onJump={jump} />
+        <RegimeRiskChip t={trade} resources={resources} onJump={jump} weekPct={weekPct} />
         <button type="button" className={`form-bbar-btn ${panel === "toc" ? "is-on" : ""} ${left ? "has-missing" : ""}`} onClick={() => toggle("toc")}
           title="Mở mục lục — bấm một mục để nhảy tới">
           <ListChecks size={14} /> {left ? <><span className="form-bbar-xs-hide">Còn </span>{left}</> : "Đủ"}
@@ -767,7 +769,7 @@ function HabitButton({ trade, habits, setT }) {
   );
 }
 
-export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills, trades, ledger, slLeft, onSave, onCancel, onDirtyChange, waitingLeft = 0, inQueue = false }) {
+export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills, trades, ledger, slLeft, gateLog, onSave, onCancel, onDirtyChange, waitingLeft = 0, inQueue = false }) {
   const [t, setT] = useState(() => migrateReviewFields(initial || emptyTrade()));
   // Báo cho App biết form đã sửa gì chưa — để nút Back của chuột / trình duyệt hỏi lại trước khi
   // bỏ thay đổi. So từng trường theo tham chiếu: setT chỉ thay trường vừa sửa, khỏi stringify cả lệnh.
@@ -796,8 +798,20 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
   // khung đổi theo; bạn tự chọn khung rồi thì giữ nguyên, trừ khi tài khoản mới không đánh khung đó.
   const autoTfRef = useRef(false);
   const tfOf = (name) => accountTimeframes(resources.accounts.find((a) => a.name === name), trades);
+  const regimes = useMemo(() => marketRegimesOf(resources), [resources]);
   const pickAccount = (name) => setT((prev) => {
     const next = { ...prev, account: name };
+    // Thị trường chung đang ghi theo chỉ số của tài khoản CŨ (VD S&P 500) mà tài khoản mới thuộc chỉ số khác (VN-Index,
+    // hay không có chỉ số): phần đã ghi không còn đúng → bỏ, để máy điền lại theo chỉ số mới. Chỉ số bạn tự chọn ở ô
+    // "Thị trường chung" (khác với chỉ số của tài khoản) thì giữ nguyên.
+    const from = regimeForAccount(regimes, prev.account, resources.accounts);
+    const to = regimeForAccount(regimes, name, resources.accounts);
+    const mc = prev.marketCond;
+    if (mc && mc.regimeId && mc.regimeId !== REGIME_NONE && from && mc.regimeId === from.id && (!to || to.id !== from.id)) {
+      next.marketCond = null;
+      next.macroCond = null;
+      delete next.gateAuto;
+    }
     const tf = tfOf(name);
     if (tf.list.length && (!prev.timeframe || autoTfRef.current || (tf.configured && !tf.list.includes(prev.timeframe)))) {
       next.timeframe = tf.list[0];
@@ -841,6 +855,18 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
     startRef.current = { ...start, ...clean };
     setT((prev) => ({ ...prev, ...patch }));
   }, [savedNow && savedNow.fxAuto]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Máy điền Trên / Dưới EMA21 + 2 món vĩ mô (cổ phiếu) ngay trong form: lệnh mới gõ tay, lệnh sàn vừa tạo, lệnh vừa đổi
+  // ngày vào hay đổi tài khoản — xem lib/gateAuto.js. Cũng ghi vào mốc ban đầu như trên: máy điền không phải là "đã sửa".
+  const gateRegime = tradeRegime(t, regimes, resources.accounts);
+  useEffect(() => {
+    const cur = latestT.current;
+    const next = fillGate(cur, gateLog, regimes, resources.accounts);
+    if (!next) return;
+    const patch = { marketCond: next.marketCond, macroCond: next.macroCond, gateAuto: next.gateAuto };
+    const start = startRef.current;
+    startRef.current = { ...start, ...Object.fromEntries(Object.entries(patch).filter(([k]) => start[k] === cur[k])) };
+    setT((prev) => ({ ...prev, ...patch }));
+  }, [gateLog && gateLog.at, t.entryDate, t.entryTime, gateRegime && gateRegime.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // Mở form: có nháp khác với lệnh đang mở thì hỏi. Đọc trong effect (không phải lúc render) để
   // form cũ vừa đóng kịp ghi nháp của nó trước.
   useEffect(() => {
@@ -955,6 +981,7 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
   const flowPrevRef = useRef(t);
   const wrongShot = useWrongShot();
   const keptShotRef = useRef(""); // ảnh của mã khác đã hỏi một lần, bấm Lưu lần nữa là giữ
+  const gateAskedRef = useRef(false); // cổng đóng mà vẫn ghi lệnh Buy: đã hỏi một lần, bấm Lưu lần nữa là ghi
   const flowAtRef = useRef(""); // ô vừa nhảy tới. Ô chấm sao không giữ con trỏ, thiếu dấu này thì bấm "Ô tiếp" cứ quay về ô đầu.
   // Bước kế tiếp còn trống sau `fromKey` (không có thì từ đầu luồng); hết bước thì tới nút Lưu.
   const advanceFrom = (fromKey, cur) => {
@@ -1073,6 +1100,13 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
   const entryRisk = entryRiskNote(existingOpenRisk, true);
   const riskAlerts = computeRiskAlerts(resources, (trades || []).filter((x) => x.id !== t.id), ledger || []);
 
+  // Lý do cổng đóng của một lệnh CẦN hỏi lại lúc lưu, hoặc "" khi không cần hỏi.
+  const closedGateOf = (x) => {
+    if (x.gateAck || x.direction !== "buy" || x.exitDate || !gateRule(x)) return "";
+    const g = gateRegime ? tradeGate(x, gateRegime) : null;
+    if (!g || g.open !== false) return "";
+    return g.why === "below" ? `${gateRegime.name} dưới EMA21` : `vĩ mô ${g.n}/2${g.n === 1 ? " — VN cần đủ 2/2" : ""}`;
+  };
   // next = lưu xong mở luôn lệnh chờ ghi kế tiếp (App lo việc chọn lệnh).
   const openedAt = useRef(Date.now());
   const submit = (next) => {
@@ -1092,6 +1126,15 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
       setTimeout(() => { const el = document.querySelector(".trade-form .form-error"); if (el) scrollGently(el); }, 60);
       return;
     }
+    // Cổng đang đóng mà vẫn ghi lệnh Buy (lệnh theo luật cổng, chưa thoát): hỏi lại MỘT lần cho mỗi lệnh. Đã trả lời rồi
+    // (gateAck) thì các lần lưu sau không hỏi nữa.
+    const closedGate = closedGateOf(t);
+    if (closedGate && !gateAskedRef.current) {
+      gateAskedRef.current = true;
+      setFormError(`Cổng đang đóng (${closedGate}) — theo luật là đứng ngoài. Vẫn ghi lệnh này thì bấm Lưu lần nữa.`);
+      setTimeout(() => { const el = document.querySelector(".trade-form .form-error"); if (el) scrollGently(el); }, 60);
+      return;
+    }
     setFormError("");
     draftRef.current.done = true;
     clearDraft(draftRef.current.key);
@@ -1099,7 +1142,7 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
     // Lưu một lần là coi như đã tự soát: gỡ dấu "kết quả lấy từ file sàn". Symbol dịch ngược
     // Chuẩn hoá thêm một lần ở đây, phòng khi lưu bằng phím tắt mà ô symbol chưa kịp rời focus.
     const { mt5Draft, ...saved } = t; // eslint-disable-line no-unused-vars
-    const out = clearBrokerFilled({ ...saved, tradeGrade: gradeOf(t), symbol: canonicalSymbol(t.symbol, knownSymbols), issues: tradeIssues(t) });
+    const out = clearBrokerFilled({ ...saved, ...(closedGate ? { gateAck: true } : null), tradeGrade: gradeOf(t), symbol: canonicalSymbol(t.symbol, knownSymbols), issues: tradeIssues(t) });
     if (dirty) markSent(out, startRef.current, draftRef.current.isNew);
     onSave(out, next === true);
   };
@@ -1692,10 +1735,10 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
           <Save size={15} /> {goOn ? `Lưu, lệnh kế (còn ${waitingLeft})` : "Lưu giao dịch"} <kbd className="kbd-hint">{SAVE_KEY}</kbd>
         </button>
       </div>
-      <FormBottomBar trade={t} sections={sections} onSave={() => submit(goOn)} saveLabel={goOn ? `Lưu, còn ${waitingLeft}` : "Lưu"} resources={resources} onSlLog={set("slLog")} />
+      <FormBottomBar trade={t} sections={sections} onSave={() => submit(goOn)} saveLabel={goOn ? `Lưu, còn ${waitingLeft}` : "Lưu"} resources={resources} onSlLog={set("slLog")} weekPct={weekTierPct} />
       </div>
       </LinkScope>
-      <FormToc trade={t} sections={sections} resources={resources} onSlLog={set("slLog")} />
+      <FormToc trade={t} sections={sections} resources={resources} onSlLog={set("slLog")} weekPct={weekTierPct} />
     </div>
   );
 }

@@ -8,6 +8,7 @@ import { buildDemoTrades } from "../lib/demoTrades.js";
 import { ConfirmButton, Field, NoteText } from "./ui.jsx";
 import { dateKey, expandAccountFilter, fmtR, inRange } from "../lib/helpers.js";
 import { riskTierOptions } from "../lib/capital.js";
+import { gateAutoNote } from "../lib/gateAuto.js";
 import { useAssetFilter } from "../lib/assetGroups.js";
 import {
   activeStates, cloneStates, emptyRegime, emptyState, GROUP_COLORS, groupOf, marketRegimesOf, REGIME_MIN_CELL, REGIME_NONE, REGIME_TONES,
@@ -49,8 +50,9 @@ export function MarketCondPicker({ t, setT, resources, trades, weekPct }) {
     const keep = prev.marketCond && prev.marketCond.regimeId === id ? prev.marketCond.stateId : "";
     return { ...prev, marketCond: { regimeId: id, stateId: keep || "" } };
   });
+  // Bấm lại đúng phía đang sáng là bỏ chọn — kể cả khi phía đó đang sáng nhờ một dòng ghi theo kiểu cũ.
   const pickState = (stateId) => setT((prev) => {
-    const same = prev.marketCond && prev.marketCond.regimeId === regime.id && prev.marketCond.stateId === stateId;
+    const same = stateSide(tradeState(prev, regime)) === EMA_STATES.find((s) => s.id === stateId).ema;
     return { ...prev, marketCond: { regimeId: regime.id, stateId: same ? "" : stateId } };
   });
   const setMacro = (id, val) => setT((prev) => {
@@ -64,17 +66,19 @@ export function MarketCondPicker({ t, setT, resources, trades, weekPct }) {
     marketCond: src.state ? { regimeId: regime.id, stateId: emaIdOf(src.state) || src.state.id } : prev.marketCond,
     macroCond: src.macro ? { ...src.macro } : prev.macroCond,
   }));
-  const states = regime ? activeStates(regime) : [];
   // Chép từ lệnh cùng ngày: lệnh kia tick dòng cũ thì lệnh này vẫn ghi kiểu mới (Trên / Dưới) theo phía của dòng đó.
   const emaIdOf = (state) => { const sd = stateSide(state); const hit = sd ? EMA_STATES.find((x) => x.ema === sd) : null; return hit ? hit.id : ""; };
-  const oldUi = !!current && !isEmaState(current.id) && !gateRule(t);
+  // Lệnh cũ tick một trong 8 dòng trước đây: nút Trên / Dưới sáng theo phía của dòng đó, tên dòng cũ ghi ở khung kết luận.
+  // Lệnh vào trước 21/12 ghi kiểu cũ thì khung vốn vẫn chấm theo bảng cũ (thống kê quá khứ không đổi).
+  const oldRule = !!current && !gateFor(t, current);
   const side = stateSide(current);
+  const autoNote = regime ? gateAutoNote(t, regime, side) : "";
   const gate = regime ? tradeGate(t, regime) : null;
   // Cặp FX đã có bảng sức mạnh đồng tiền riêng — khỏi hiện thêm khung "không có chỉ số".
   if (!regime && !picked && fxPairOf(t.symbol)) return null;
   // Khung kết luận tô theo CỔNG (mở xanh, đóng đỏ, chưa rõ thì trung tính); danh sách cũ thì theo nhóm của trạng thái.
   const curGroup = !current ? null
-    : oldUi || !gate ? groupOf(groups, current.tone || "neutral")
+    : oldRule || !gate ? groupOf(groups, current.tone || "neutral")
     : groupOf(groups, gate.open === true ? "good" : gate.open === false ? "bad" : "neutral");
 
   return (
@@ -93,62 +97,32 @@ export function MarketCondPicker({ t, setT, resources, trades, weekPct }) {
         </p>
       ) : (
         <>
-          {!oldUi ? (
-            <div className="ema-pick">
-              <div className="ema-pick-q">
-                <span>{regime.name} đang <b>trên</b> hay <b>dưới</b> EMA21 khung ngày?</span>
-                <span className="field-hint">đã tính đệm 0,5% — như Ghost Mode báo</span>
-              </div>
-              <div className="ema-pick-btns">
-                {EMA_STATES.map((s) => (
-                  <button key={s.id} type="button" className={`ema-btn ${side === s.ema ? "ema-btn-on" : ""}`} style={toneVars(groupOf(groups, s.tone))}
-                    aria-pressed={side === s.ema} onClick={() => pickState(s.id)}>
-                    <i>{s.ema === "above" ? "▲" : "▼"}</i>
-                    <span>{s.label}</span>
-                    <small>{s.ema === "above" ? "xét tiếp vĩ mô" : "đứng ngoài"}</small>
-                  </button>
-                ))}
-              </div>
+          <div className="ema-pick">
+            <div className="ema-pick-q">
+              <span>{regime.name} đang <b>trên</b> hay <b>dưới</b> EMA21 khung ngày?</span>
+              <span className="field-hint">đã tính đệm 0,5% — như Ghost Mode báo</span>
             </div>
-          ) : (
-          <div className="regime-groups">
-            {groups.map((g) => {
-              const list = states.filter((s) => (s.tone || "neutral") === g.id);
-              if (!list.length) return null;
-              return (
-                <div key={g.id} className="regime-group" style={toneVars(g)}>
-                  <div className="regime-group-head"><i>{g.icon}</i>{g.label}</div>
-                  {list.map((s) => {
-                    const band = stateRiskBand(s);
-                    const on = current && current.id === s.id;
-                    return (
-                      <div key={s.id} className="regime-state-wrap">
-                        <button type="button" className={`regime-state ${on ? "regime-state-on" : ""}`} onClick={() => pickState(s.id)}>
-                          <span className="regime-radio" />
-                          <span className="regime-state-label">{s.label}</span>
-                          {s.note && !on ? <Info size={13} className="regime-note-icon" /> : null}
-                          {band ? <span className={`regime-band-tag mono ${band.max === 0 ? "regime-band-out" : ""}`}>{riskBandText(band)}</span> : null}
-                        </button>
-                        {s.note && !on ? <div className="regime-note-pop"><NoteText text={s.note} /></div> : null}
-                      </div>
-                    );
-                  })}
-                </div>
-              );
-            })}
+            <div className="ema-pick-btns">
+              {EMA_STATES.map((s) => (
+                <button key={s.id} type="button" className={`ema-btn ${side === s.ema ? "ema-btn-on" : ""}`} style={toneVars(groupOf(groups, s.tone))}
+                  aria-pressed={side === s.ema} onClick={() => pickState(s.id)}>
+                  <i>{s.ema === "above" ? "▲" : "▼"}</i>
+                  <span>{s.label}</span>
+                  <small>{s.ema === "above" ? "xét tiếp vĩ mô" : "đứng ngoài"}</small>
+                </button>
+              ))}
+            </div>
           </div>
-          )}
-          {kind ? <MacroPicker t={t} regime={regime} kind={kind} onSet={setMacro} gate={!oldUi} /> : null}
+          {kind ? <MacroPicker t={t} regime={regime} kind={kind} onSet={setMacro} gate={!oldRule} /> : null}
+          {autoNote ? <p className="field-hint gate-auto-note">{autoNote}</p> : null}
           {current ? (
-            <div className={`regime-current ${oldUi ? "" : "regime-current-gate"}`} style={toneVars(curGroup)}>
+            <div className={`regime-current ${oldRule ? "" : "regime-current-gate"}`} style={toneVars(curGroup)}>
               {isEmaState(current.id) ? null : (
-                <div className="regime-current-head">
-                  <RegimeMark state={current} groups={groups} />
+                <div className="regime-current-head regime-current-old">
+                  <small className="field-hint">Lúc đó ghi theo kiểu cũ:</small>
                   <span>{current.label}</span>
-                  {oldUi ? null : <small className="field-hint">ghi theo kiểu cũ</small>}
                 </div>
               )}
-              {current.note ? <div className="regime-current-note"><NoteText text={current.note} /></div> : null}
               <RegimeRiskHint t={t} state={current} kind={kind} weekPct={weekPct} />
             </div>
           ) : null}
@@ -242,7 +216,7 @@ function MacroMissingHint({ t, kind, gate }) {
 
 // Chip gọn cho thanh dính của form (mục lục bên phải / thanh đáy): khung vốn CUỐI và % đang đi — cuộn tới
 // đâu cũng thấy, khỏi kéo lên mục 1/2. Bấm là tới mục cần làm tiếp.
-export function RegimeRiskChip({ t, resources, onJump, className = "" }) {
+export function RegimeRiskChip({ t, resources, onJump, weekPct, className = "" }) {
   const regimes = useMemo(() => marketRegimesOf(resources), [resources]);
   const regime = tradeRegime(t, regimes, resources.accounts);
   if (!regime) return null;
@@ -255,14 +229,17 @@ export function RegimeRiskChip({ t, resources, onJump, className = "" }) {
   if (!ghost) return null;
   const band = tradeRiskBand(t, state);
   const macroOk = !kind || tradeMacro(t);
-  const fit = riskFit(t, state);
+  const gate = gateFor(t, state);
+  // Cổng mở mà biết mốc tuần này: ghi thẳng mốc đó và so với nó, khỏi ghi cả dải 0,6–1,8%.
+  const wk = gate && band.max !== 0 && macroOk && weekPct > 0 ? weekPct : null;
+  const fit = wk ? weekFit(t, wk) : riskFit(t, state);
   const pct = String(t.riskPercent || "").trim();
   const tone = !macroOk ? "todo" : fit || "none";
   const sub = !macroOk ? "tick vĩ mô" : pct ? `đi ${pct}%` : "chưa ghi %";
   return (
     <button type="button" className={`risk-chip risk-chip-${tone} ${className}`} onClick={() => onJump(!macroOk ? "sec-1" : "sec-2")}
-      title={`${gateFor(t, state) ? (band.max === 0 ? "Cổng đóng" : "Cổng mở — mốc tuần") : `Khung vốn ${macroOk && kind ? "cuối (Ghost + vĩ mô)" : "theo Ghost"}`}: ${riskBandText(band)}${fit ? ` — ${FIT_TEXT[fit]}` : ""}`}>
-      <Scale size={13} /> {band.max === 0 ? "Đứng ngoài" : riskBandText(band)} <small>{sub}</small>
+      title={`${gate ? (band.max === 0 ? "Cổng đóng" : wk ? "Cổng mở — mốc tuần này" : "Cổng mở — mốc tuần") : `Khung vốn ${macroOk && kind ? "cuối (Ghost + vĩ mô)" : "theo Ghost"}`}: ${wk ? pctText(wk) : riskBandText(band)}${fit ? ` — ${(wk ? WEEK_TEXT : FIT_TEXT)[fit]}` : ""}`}>
+      <Scale size={13} /> {band.max === 0 ? "Đứng ngoài" : wk ? `Mốc tuần ${pctText(wk)}` : riskBandText(band)} <small>{sub}</small>
     </button>
   );
 }

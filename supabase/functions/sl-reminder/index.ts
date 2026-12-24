@@ -22,6 +22,7 @@ import { NEWS_KEY, newsEvents, type NewsStore } from "../_shared/newsCalendar.ts
 import { openPositions, SL_MOVE_PREFIX, type SlPos, type SlRow } from "../_shared/slBoard.ts";
 import { notifyBuffer, notifyFlush } from "../_shared/notifyFeed.ts";
 import { patchRow } from "../_shared/patchRow.ts";
+import { refreshMarketGate } from "../_shared/marketGate.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -844,6 +845,14 @@ Deno.serve(async () => {
   }
 
   let sent = 0;
+
+  // Sổ cổng thị trường chung (S&P 500 / VN-Index trên hay dưới EMA21 + 2 món vĩ mô theo từng phiên) cho web tự điền vào lệnh
+  // cổ phiếu. Mỗi giờ tính lại một lần; lỗi mạng thì giữ sổ cũ, không được làm hỏng phần nhắc việc bên dưới.
+  try {
+    await refreshMarketGate(supabase, (settingsRows || []).map((r) => r.user_id));
+  } catch (e) {
+    console.error("marketGate:", e instanceof Error ? e.message : e);
+  }
 
   for (const row of settingsRows || []) {
     const settings = row.value as {

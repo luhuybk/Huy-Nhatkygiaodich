@@ -29,6 +29,7 @@ import { normalizeJourneyLog } from "./lib/journeyLog.js";
 import { normalizeBinder } from "./lib/binder.js";
 import { applyMt5Inbox, healMt5Accounts, MT5_INBOX_KEY, MT5_SEEN_KEY } from "./lib/mt5Inbox.js";
 import { attachFxCond, FX_LOG_KEY } from "./lib/fxAuto.js";
+import { attachGate, GATE_LOG_KEY, normGateLog } from "./lib/gateAuto.js";
 import { applyEntryTypes, applyMt5Spreads, attachClicks, attachFills, attachSpreads, SPREAD_LOG_KEY } from "./lib/spreadLog.js";
 import { applyDnseInbox, DNSE_INBOX_KEY, DNSE_SEEN_KEY } from "./lib/dnseInbox.js";
 import { mergeTrade, mergeTrades, mergeValue, rebaseTrades } from "./lib/tradeSync.js";
@@ -259,6 +260,8 @@ const DATA_KEYS = {
 // Hộp lệnh sàn và mấy sổ đi kèm: chỉ lượt tự kéo lệnh sàn dùng nên tải sau.
 const SEEN_KEYS = [MT5_SEEN_KEY, DNSE_SEEN_KEY]; // sổ gói đã xử lý
 const BROKER_KEYS = [MT5_INBOX_KEY, MT5_SEEN_KEY, DNSE_INBOX_KEY, DNSE_SEEN_KEY, SPREAD_LOG_KEY, FX_LOG_KEY];
+// Sổ cổng thị trường chung từng phiên do máy chủ tính — App chỉ đọc (lib/gateAuto.js); tải cùng lượt với hộp lệnh sàn.
+const GATE_SPEC = { empty: null, norm: normGateLog };
 // Những mục nằm trong bản sao lưu.
 const BACKUP_KEYS = ["trades", "resources", "ledger", "notes", "lessons", "processImprovements", "problemLogs", "newsLogs", "skills", "journalFilterPresets",
   "tradingPlans", "capitalPlan", "journeyLog", "principles", "setupLibrary", "setupErrors", "missedSetups", "skippedSetups", "setupVariants", "reminders",
@@ -320,6 +323,7 @@ function AppShell({ onSignOut, userEmail }) {
   const [loadFails, setLoadFails] = useState([]);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [backups, setBackups] = useState(null); // null = chưa tải (chỉ tải khi vào Cài đặt hoặc sắp chụp bản mới)
+  const [gateLog, setGateLog] = useState(null); // sổ cổng thị trường chung do máy chủ tính (lib/gateAuto.js); null = chưa có
   const [undo, setUndo] = useState(null);
   const [lostSaves, setLostSaves] = useState([]); // lần lưu lệnh bị cắt giữa chừng ở phiên trước (đóng tab, tắt app)
   const [mt5Toast, setMt5Toast] = useState(null);
@@ -333,7 +337,7 @@ function AppShell({ onSignOut, userEmail }) {
     capitalAccounts: setCapitalAccounts, capitalEntries: setCapitalEntries, capitalFlows: setCapitalFlows, slReminderSettings: setSlReminderSettings,
     symbolWatches: setSymbolWatches, setupCheckLog: setSetupCheckLog, slMutedTrades: setSlMutedTrades, timelineDone: setTaskDoneMap, setupErrors: setSetupErrors,
     skills: setSkills, journalFilterPresets: setFilterPresets, tradingPlans: setTradingPlans, capitalPlan: setCapitalPlan, journeyLog: setJourneyLog,
-    printBinder: setPrintBinder, backups: setBackups,
+    printBinder: setPrintBinder, backups: setBackups, [GATE_LOG_KEY]: setGateLog,
   }).current;
   const watchSaves = useRef(() => {});
   const sync = useMemo(() => {
@@ -353,7 +357,7 @@ function AppShell({ onSignOut, userEmail }) {
       },
       changed: () => watchSaves.current(),
     }, {
-      ...DATA_KEYS, backups: LIST, ...Object.fromEntries(BROKER_KEYS.map((k) => [k, LIST])),
+      ...DATA_KEYS, backups: LIST, ...Object.fromEntries(BROKER_KEYS.map((k) => [k, LIST])), [GATE_LOG_KEY]: GATE_SPEC,
       // Mã lệnh (H4-26-001…): lệnh nào chưa có mã, hoặc trùng mã với lệnh máy khác vừa thêm, thì cấp lại trước khi gửi. Chưa đọc
       // được danh sách tài khoản thì khoan: cấp lúc đó là ra mã "TK-26-…" và giữ luôn.
       trades: { ...DATA_KEYS.trades, tidy: (list) => (s.known("resources") ? ensureTradeCodes(list, s.local("resources").accounts) : list) },
@@ -506,7 +510,8 @@ function AppShell({ onSignOut, userEmail }) {
       setLoadFails((prev) => (prev.some((k) => !failedLoads.has(k)) ? prev.filter((k) => failedLoads.has(k)) : prev));
       if (!heard) return;
       fitLadder(); // lúc từng phần đang về thì chưa tính, giờ mới đủ
-      await Promise.all(BROKER_KEYS.map((k) => sync.load(k))); // lần đầu mới tải, sau đó đã có trong lượt kéo ở trên
+      await Promise.all([...BROKER_KEYS, GATE_LOG_KEY].map((k) => sync.load(k))); // lần đầu mới tải, sau đó đã có trong lượt kéo ở trên
+      setGateLog(sync.local(GATE_LOG_KEY)); // lần tải đầu không tự lên màn hình; form lệnh cần sổ này để điền Thị trường chung
       // Từ đây tới lúc ghi không chờ mạng: tính hết mọi phần rồi ghi MỘT lần.
       const trades0 = sync.local("trades"), resources0 = sync.local("resources");
       // Chưa có danh sách lệnh / tài khoản / phân bổ vốn mới nhất thì chưa nhận lệnh sàn: gắn nhầm tài khoản, tính nhầm % rủi ro.
@@ -566,6 +571,8 @@ function AppShell({ onSignOut, userEmail }) {
       list = applyEntryTypes(applyMt5Spreads(attachClicks(sLog, attachSpreads(sLog, list))));
       // Xu hướng Base / Quote + ĐCT máy tính đúng phút khớp → điền ô còn trống của lệnh FX — xem lib/fxAuto.js
       list = attachFxCond(sync.known(FX_LOG_KEY) ? sync.local(FX_LOG_KEY) : null, list);
+      // Chỉ số Trên / Dưới EMA21 + 2 món vĩ mô máy tính theo phiên liền trước lúc vào → điền ô còn trống của lệnh cổ phiếu — xem lib/gateAuto.js
+      list = attachGate(sync.known(GATE_LOG_KEY) ? sync.local(GATE_LOG_KEY) : null, list, resources0);
       Object.entries(seenNext).forEach(([k, [next]]) => { held[k] = next; });
       const ok = list !== trades0 ? await saveKey("trades", list, trades0) : !sync.unsent().includes("trades");
       if (ok) await Promise.all(Object.entries(seenNext).map(([k, [next, from]]) => { delete held[k]; return sync.save(k, next, from); }));
@@ -1333,7 +1340,7 @@ function AppShell({ onSignOut, userEmail }) {
                   onChangeMissed={persistMissedSetups} onChangeSkipped={persistSkippedSetups} onChangeVariants={persistSetupVariants} />
               ) :
               view === "form" ? (
-                <TradeForm key={editing ? editing.id : "new"} initial={editing} resources={resources} capitalPlan={capitalPlan} setupErrors={setupErrors} skills={skills} trades={trades} ledger={ledger} slLeft={slLeft} onSave={handleSaveTrade} inQueue={!!queue}
+                <TradeForm key={editing ? editing.id : "new"} initial={editing} resources={resources} capitalPlan={capitalPlan} setupErrors={setupErrors} skills={skills} trades={trades} gateLog={gateLog} ledger={ledger} slLeft={slLeft} onSave={handleSaveTrade} inQueue={!!queue}
                   waitingLeft={queue ? queue.length : editing && isWaitingTrade(editing) ? waitingIds(trades, editing.id).length : 0}
                   onCancel={() => { if (!closingRef.current) closeForm(editing && trades.some((x) => x.id === editing.id) ? editing.id : ""); }} onDirtyChange={(d) => { formDirtyRef.current = d; }} />
               ) :
