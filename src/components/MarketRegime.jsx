@@ -6,15 +6,15 @@ import { FEW_NOTE, fmtPct, FxStatsPanel, SideHero, StatCells, StatHead, statTone
 import { fxPairOf } from "../lib/fxStrength.js";
 import { buildDemoTrades } from "../lib/demoTrades.js";
 import { ConfirmButton, Field, NoteText } from "./ui.jsx";
-import { dateKey, expandAccountFilter, fmtR, inRange } from "../lib/helpers.js";
-import { riskTierOptions } from "../lib/capital.js";
-import { gateAutoNote } from "../lib/gateAuto.js";
+import { dateKey, expandAccountFilter, fmtMoney, fmtR, inRange, todayStr } from "../lib/helpers.js";
+import { riskTierOptions, tierMoney } from "../lib/capital.js";
+import { gateAutoNote, gateNow } from "../lib/gateAuto.js";
 import { useAssetFilter } from "../lib/assetGroups.js";
 import {
   activeStates, cloneStates, emptyRegime, emptyState, GROUP_COLORS, groupOf, marketRegimesOf, REGIME_MIN_CELL, REGIME_NONE, REGIME_TONES,
   regimeForAccount, regimeGroupsOf, regimeStats, riskBandText, riskFit, sameDayState, stateName, stateRiskBand, toneVars, tradeRegime, tradeState,
   MACRO_KINDS, MACRO_LADDER, bandLevel, gateRule, macroGate, regimeMacro, tradeMacro, tradeRiskBand,
-  EMA_STATES, gateFor, isEmaState, stateSide, tradeGate, weekFit,
+  EMA_STATES, GATE_TIERS, gateFor, isEmaState, stateSide, tradeGate, weekFit,
 } from "../lib/marketRegime.js";
 
 // Nhãn nhóm: ký hiệu (▲ ● ▼) + tên nhóm, tô màu nhóm — hình + màu để không phải dựa hẳn vào màu.
@@ -697,7 +697,118 @@ function GateBlock({ st, regime, groups, onOpenTrade }) {
   );
 }
 
-export function MarketRegimePage({ trades: realTrades, resources, capitalPlan, onResourcesChange, onOpenTrade: openReal }) {
+// Bảng tổng hợp "Cách đi vốn" (24/12/2026): cả luật trên một khung — bước 1 cổng mở hay đóng, bước 2 mốc tuần, và
+// tiền của từng mốc theo vốn đang chia ở Phân bổ vốn. Dòng đang đúng lúc này (theo sổ máy tính) được tô.
+const TIER_NAMES = { 0.6: "thử nước", 1.2: "duy trì", 1.8: "thị trường tốt" };
+const GUIDE_FOLD_KEY = "tj:capGuideFold";
+function CapitalGuide({ regime, gateLog, capitalPlan, resources }) {
+  const kind = regimeMacro(regime);
+  const [fold, setFold] = useState(() => { try { return localStorage.getItem(GUIDE_FOLD_KEY) === "1"; } catch { return false; } });
+  const toggle = (e) => { const v = !e.currentTarget.open; setFold(v); try { localStorage.setItem(GUIDE_FOLD_KEY, v ? "1" : "0"); } catch { /* không lưu được thì thôi */ } };
+  const now = useMemo(() => gateNow(gateLog, regime), [gateLog, regime]);
+  const markets = useMemo(() => {
+    if (!capitalPlan) return [];
+    const seen = new Set();
+    const out = [];
+    (regime.accountIds || []).forEach((id) => {
+      const a = (resources.accounts || []).find((x) => x.id === id);
+      const o = a ? riskTierOptions(capitalPlan, a.name, todayStr(), resources.accounts) : null;
+      if (!o || seen.has(o.market.id)) return;
+      seen.add(o.market.id);
+      out.push(o);
+    });
+    return out;
+  }, [capitalPlan, regime, resources.accounts]);
+  if (!kind) return null;
+  const items = MACRO_KINDS[kind].items;
+  const pct = (v) => `${String(v).replace(".", ",")}%`;
+  const ddmm = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+  const weekOf = (o) => (o.picked && o.picked.from && GATE_TIERS.includes(o.picked.pct) ? o.picked.pct : null);
+  const gateRows = [
+    { id: "below", side: "Dưới EMA21", macro: "không cần xét", open: false, act: "Đứng ngoài" },
+    { id: "a0", side: "Trên EMA21", macro: "0/2", open: false, act: "Đứng ngoài" },
+    { id: "a1", side: "Trên EMA21", macro: "1/2", open: macroGate(kind, 1), act: macroGate(kind, 1) ? "Cổng mở → đi theo mốc tuần" : "Đứng ngoài — cần đủ 2/2" },
+    { id: "a2", side: "Trên EMA21", macro: "2/2", open: true, act: "Cổng mở → đi theo mốc tuần" },
+  ];
+  const weekRows = [
+    ["Cổng vừa mở lại, hoặc cả tuần không có lệnh nào", `Về ${pct(GATE_TIERS[0])} — thử nước lại`],
+    ["Tuần lãi (cộng R các lệnh đóng trong tuần lớn hơn 0)", `Lên 1 mốc, cao nhất ${pct(GATE_TIERS[GATE_TIERS.length - 1])}`],
+    ["Tuần lỗ", `Xuống 1 mốc, thấp nhất ${pct(GATE_TIERS[0])}`],
+    ["Tuần hoà, hoặc chưa đóng lệnh nào", "Giữ mốc"],
+    ["Sụt vốn chạm mức cảnh báo", "Tuần lãi cũng chưa lên mốc"],
+    ["Sụt vốn chạm mức giảm hẳn", `Về ${pct(GATE_TIERS[0])}`],
+  ];
+  const nowText = now
+    ? `${regime.name} ${now.side === "above" ? "trên" : "dưới"} EMA21${typeof now.gap === "number" ? ` (cách ${now.gap > 0 ? "+" : ""}${String(now.gap).replace(".", ",")}%)` : ""} · vĩ mô ${now.n}/2: ${items.map((x) => `${x.label} ${now.m[x.id] ? "✔" : "✘"}`).join(" · ")}`
+    : "";
+  const weekText = markets.map((o) => (weekOf(o) ? `${o.market.name} ${pct(weekOf(o))}` : "")).filter(Boolean).join(" · ");
+  return (
+    <details className="cap-guide" open={!fold} onToggle={toggle}>
+      <summary>
+        <Scale size={14} /> <b>Cách đi vốn · {regime.name}</b>
+        {now ? <span className={`cap-guide-pill ${now.open ? "cap-guide-open" : "cap-guide-closed"}`}>{now.open ? `Lúc này: cổng mở${weekText ? ` — mốc tuần ${weekText}` : ""}` : "Lúc này: đứng ngoài"}</span> : null}
+      </summary>
+      <p className="field-hint cap-guide-now">
+        {now ? <>Theo giá đóng cửa phiên {ddmm(now.d)}: {nowText}.</> : "Chưa có số của phiên gần nhất (máy cập nhật mỗi giờ) nên chưa tô được dòng đang đúng."}
+        {" "}Luật này cho lệnh Buy.
+      </p>
+      <div className="cap-guide-grid">
+        <div>
+          <h4>Bước 1 — Cổng mở hay đóng</h4>
+          <div className="table-wrap">
+            <table className="table cap-guide-table">
+              <thead><tr><th>{regime.name}</th><th>Vĩ mô</th><th>Làm gì</th></tr></thead>
+              <tbody>
+                {gateRows.map((r) => (
+                  <tr key={r.id} className={now && now.row === r.id ? "cap-guide-row-now" : ""}>
+                    <td>{r.side}</td>
+                    <td className={/\d/.test(r.macro) ? "mono" : "text-dim"}>{r.macro}</td>
+                    <td className={r.open ? "text-win" : "text-dim"}>{r.act}{now && now.row === r.id ? <span className="cap-guide-tag">lúc này</span> : null}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="field-hint">Vĩ mô 2 món: {items.map((x) => `${x.label} ${x.want}`).join(" · ")}. Trên / dưới EMA21 có đệm 0,5%: đang trên thì phải đóng cửa thấp hơn EMA21 quá 0,5% mới tính là dưới, và ngược lại. Cổng đóng giữa tuần thì thôi vào lệnh mới ngay, không chờ hết tuần.</p>
+        </div>
+        <div>
+          <h4>Bước 2 — Cổng mở thì đi mốc nào</h4>
+          <div className="table-wrap">
+            <table className="table cap-guide-table">
+              <thead><tr><th>Tuần vừa rồi</th><th>Tuần này</th></tr></thead>
+              <tbody>{weekRows.map(([a, b]) => <tr key={a}><td>{a}</td><td>{b}</td></tr>)}</tbody>
+            </table>
+          </div>
+          <p className="field-hint">Mỗi tuần chỉ lên hoặc xuống một mốc. Mốc tuần chọn ở trang Phân bổ vốn, web gợi ý sẵn vào cuối tuần.</p>
+        </div>
+      </div>
+      <h4>Ba mốc vốn — mỗi lệnh mất tối đa bao nhiêu</h4>
+      <div className="table-wrap">
+        <table className="table cap-guide-table cap-guide-tiers">
+          <thead>
+            <tr><th>Mảng vốn</th>{GATE_TIERS.map((v) => <th key={v}>{pct(v)} <small>{TIER_NAMES[v]}</small></th>)}</tr>
+          </thead>
+          <tbody>
+            {markets.length ? markets.map((o) => (
+              <tr key={o.market.id}>
+                <td>{o.market.name || "(chưa đặt tên)"}</td>
+                {GATE_TIERS.map((v) => (
+                  <td key={v} className={`mono ${weekOf(o) === v ? "cap-guide-cell-now" : ""}`}>
+                    {fmtMoney(tierMoney(o.market, v), o.currency)}{weekOf(o) === v ? <span className="cap-guide-tag">tuần này</span> : null}
+                  </td>
+                ))}
+              </tr>
+            )) : (
+              <tr><td className="text-dim">Chưa gắn tài khoản nào của chỉ số này với một mảng ở Phân bổ vốn</td>{GATE_TIERS.map((v) => <td key={v} className="mono text-dim">—</td>)}</tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  );
+}
+
+export function MarketRegimePage({ trades: realTrades, resources, capitalPlan, gateLog, onResourcesChange, onOpenTrade: openReal }) {
   const regimes = useMemo(() => marketRegimesOf(resources), [resources]);
   // Dữ liệu mẫu chỉ sống trong state của trang này — không lưu, rời trang / tải lại là mất.
   // Lệnh mẫu không mở được: mở ra là có nút Sửa, lưu lại là lọt lệnh giả vào dữ liệu thật.
@@ -802,6 +913,7 @@ export function MarketRegimePage({ trades: realTrades, resources, capitalPlan, o
     <div>
       {tabs}
       {demoBanner}
+      <CapitalGuide regime={regime} gateLog={gateLog} capitalPlan={capitalPlan} resources={resources} />
       {filters}
 
       {recorded === 0 ? (

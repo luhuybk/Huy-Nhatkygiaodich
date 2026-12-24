@@ -8,7 +8,7 @@
 //   · Điền một lần: lệnh có dấu gateAuto rồi thì thôi — bấm bỏ / bấm khác sau đó không bị điền lại. Đổi ngày vào hay đổi
 //     tài khoản (sang chỉ số khác) thì ô nào còn y số máy được điền lại theo phiên mới.
 //   · Lệnh đã bấm tay đủ cũng mang dấu gateAuto: để form chỉ ra chỗ bạn ghi khác máy.
-import { EMA_ABOVE, EMA_BELOW, MACRO_KINDS, marketRegimesOf, REGIME_NONE, regimeMacro, tradeRegime } from "./marketRegime.js";
+import { EMA_ABOVE, EMA_BELOW, MACRO_KINDS, macroGate, marketRegimesOf, REGIME_NONE, regimeMacro, tradeRegime } from "./marketRegime.js";
 
 export const GATE_LOG_KEY = "marketGateLog";
 export const normGateLog = (v) => (v && typeof v === "object" && !Array.isArray(v) && v.us && v.vn && v.at > 0 ? v : null);
@@ -128,4 +128,21 @@ export function gateAutoNote(t, regime, side) {
   const mac = items.map((x) => `${x.label.replace(/ \(.*\)| xu hướng/g, "")} ${a.m[x.id] ? "✔" : "✘"}`).join(" · ");
   const diff = (a.state && side && sideId(side) !== a.state) || items.some((x) => typeof m[x.id] === "boolean" && m[x.id] !== a.m[x.id]);
   return `Máy đọc theo giá đóng cửa phiên ${dm(a.d)} (phiên liền trước lúc vào lệnh): ${[idx, mac].filter(Boolean).join(" · ")}. ${diff ? "Bạn đang ghi khác máy — máy để yên." : "Thấy khác với Ghost Mode lúc vào thì bấm chọn lại."}`;
+}
+
+// Cổng LÚC NÀY của một chỉ số — cho bảng "Cách đi vốn" ở trang Thị trường chung. Lấy PHIÊN MỚI NHẤT ĐÃ ĐÓNG trong sổ
+// (sổ chỉ chứa nến đã đóng), tức đúng thứ mà lệnh kế tiếp sẽ được điền. Trả { d, side, gap, m, n, open, row } hoặc null
+// khi sổ chưa có / sổ cũ quá / chỉ số không thuộc sổ. row: dòng của bảng cổng đang đúng — "below" | "a0" | "a1" | "a2".
+export function gateNow(log, regime, now = Date.now()) {
+  const kind = regimeMacro(regime);
+  if (!log || !kind || !indexKnown(regime, kind)) return null;
+  const last = (map) => { const k = keysOf(map); return k.length ? k[k.length - 1] : null; };
+  const usD = last(log.us);
+  const d = kind === "us" ? usD : last(log.vn);
+  if (!usD || !d || (now - Date.parse(`${d}T00:00:00Z`)) / 86400000 > MAX_GAP_DAYS) return null;
+  const us = log.us[usD];
+  const above = !!(kind === "us" ? us[0] : log.vn[d][0]);
+  const m = kind === "us" ? { credit: !!us[2], dxy: !!us[3] } : { spx: !!us[1], dxy: !!us[3] };
+  const n = MACRO_KINDS[kind].items.filter((x) => m[x.id]).length;
+  return { d, side: above ? "above" : "below", gap: kind === "us" ? us[4] : log.vn[d][1], m, n, open: above && macroGate(kind, n), row: above ? `a${n}` : "below" };
 }
