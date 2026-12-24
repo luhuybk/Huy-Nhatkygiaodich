@@ -2,7 +2,7 @@
 // lệnh. Sinh trong bộ nhớ, KHÔNG BAO GIỜ được lưu: không đi qua onSave/persist nào cả.
 // Hạt giống cố định để mỗi lần bật đều ra cùng một bộ số, dễ so khi đổi bộ lọc.
 import { emptyTrade } from "./helpers.js";
-import { activeStates, MACRO_KINDS, regimeMacro, stateRiskBand } from "./marketRegime.js";
+import { activeStates, EMA_STATES, GATE_TIERS, MACRO_KINDS, macroGate, regimeMacro, stateRiskBand } from "./marketRegime.js";
 import { FX_MAJORS } from "./fxStrength.js";
 
 function rng(seed) {
@@ -43,9 +43,39 @@ function demoTrade(r, id, extra) {
   return { ...emptyTrade(), id: `demo-${id}`, createdAt: 0, entryDate: d, exitDate: d, ...extra };
 }
 
+// Lệnh ghi kiểu mới (hai nút Trên / Dưới EMA21 + vĩ mô), để các bảng luật cổng có số mà xem: phần lớn vào lúc
+// cổng mở và đi đúng mốc tuần; cổng đóng mà vẫn vào thì thua nhiều hơn. demoWeek = mốc tuần giả của lệnh đó.
+// Bộ sinh số riêng — không làm xê dịch các lệnh mẫu kiểu cũ và phần FX bên dưới.
+function gateDemoTrades(regimes) {
+  const r = rng(20261224);
+  const out = [];
+  (regimes || []).forEach((reg, ri) => {
+    const kind = regimeMacro(reg);
+    for (let i = 0; i < 90; i++) {
+      const st = r() < 0.8 ? EMA_STATES[0] : EMA_STATES[1];
+      let macroCond;
+      let n = null;
+      if (kind && r() < 0.92) {
+        macroCond = { regimeId: reg.id, kind };
+        n = 0;
+        MACRO_KINDS[kind].items.forEach((x) => { macroCond[x.id] = r() < 0.68; if (macroCond[x.id]) n += 1; });
+      }
+      const open = st.ema === "above" && (!kind || (n !== null && macroGate(kind, n)));
+      const week = pick(r, GATE_TIERS);
+      const pct = r() < 0.82 ? week : pick(r, GATE_TIERS);
+      const winP = open ? 0.5 + (n === 2 ? 0.08 : 0) + (pct === 1.8 ? 0.04 : 0) : st.ema === "above" ? 0.24 : 0.2;
+      out.push(demoTrade(r, `g${ri}-${i}`, {
+        symbol: `MẪU${ri + 1}`, account: `Mẫu · ${reg.name || "Chỉ số"}`, direction: "buy", riskPercent: String(pct), demoWeek: week,
+        marketCond: { regimeId: reg.id, stateId: st.id }, ...(macroCond ? { macroCond } : {}), ...result(r, winP),
+      }));
+    }
+  });
+  return out;
+}
+
 export function buildDemoTrades(regimes) {
   const r = rng(20261012);
-  const out = [];
+  const out = gateDemoTrades(regimes);
   // Thị trường chung: nhóm Tích cực thắng nhiều hơn, Tiêu cực thua nhiều hơn — đủ chênh để
   // bảng nhìn ra khác biệt, không phải kết quả thật của ai.
   const toneWin = { good: 0.6, neutral: 0.45, bad: 0.28 };
@@ -65,7 +95,8 @@ export function buildDemoTrades(regimes) {
         macroCond = { regimeId: reg.id, kind };
         let n = 0;
         MACRO_KINDS[kind].items.forEach((x) => { macroCond[x.id] = r() < 0.6; if (macroCond[x.id]) n += 1; });
-        macroAdj = (n - 1) * 0.08;
+        // 0 món thuận thì thua hẳn — để bảng luật cổng cho thấy vì sao cổng đóng ở 0/2.
+        macroAdj = n === 0 ? -0.3 : (n - 1) * 0.08;
       }
       const winP = (dir === "buy" ? base + macroAdj : 0.9 - base) - (risk.over ? 0.1 : 0);
       out.push(demoTrade(r, `r${ri}-${i}`, {

@@ -1351,7 +1351,7 @@ function AppShell({ onSignOut, userEmail }) {
               view === "systemquality" ? <SystemQualityPage trades={trades} resources={resources} /> :
               view === "edge" ? <EdgePage trades={trades} resources={resources} onOpenTrade={viewTrade} uiSettings={uiSettings} onUiSettingsChange={persistUiSettings} /> :
               view === "entrycost" ? <EntryCostPage trades={trades} resources={resources} onViewTrade={startEdit} /> :
-              view === "marketregime" ? <MarketRegimePage trades={trades} resources={resources} onResourcesChange={handleResourcesChange} onOpenTrade={viewTrade} /> :
+              view === "marketregime" ? <MarketRegimePage trades={trades} resources={resources} capitalPlan={capitalPlan} onResourcesChange={handleResourcesChange} onOpenTrade={viewTrade} /> :
               view === "mistakecost" ? <MistakeCostPage trades={trades} resources={resources} onOpenTrade={viewTrade} /> :
               view === "accounts" ? (
                 <AccountsSection accounts={resources.accounts} ledger={ledger} trades={trades} timeframes={resources.timeframes} slLeft={slLeft}

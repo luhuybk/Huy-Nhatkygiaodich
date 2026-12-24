@@ -14,6 +14,9 @@
 // riskMax = 0 là "đứng ngoài". Có khung thì form lệnh báo khi đi vốn lệch, trang thống kê so kết quả
 // lệnh đi đúng khung với lệnh vượt khung.
 // Lệnh ghi ở trade.marketCond = { regimeId, stateId }; regimeId = "none" là "không áp dụng".
+// TỪ 24/12/2026 form lệnh chỉ còn hai lựa chọn Trên / Dưới EMA21 (stateId = "ema-above" | "ema-below", xem EMA_STATES):
+// luật cổng không cần biết range hay EMA9. Danh sách trạng thái tự đặt vẫn giữ cho lệnh cũ, và mỗi dòng cũ tự
+// xếp được vào Trên / Dưới EMA21 (stateSide) nên bảng luật cổng đếm cả lệnh cũ.
 // Vĩ mô 2 món ngoài trạng thái (US / VN) ở trade.macroCond — xem MACRO_KINDS bên dưới.
 // Trạng thái khoá theo id, không theo chữ: sửa chữ không mất dữ liệu cũ.
 import { closedOfUSD, uid } from "./helpers.js";
@@ -128,10 +131,41 @@ export function tradeRegime(t, regimes, accounts) {
   return regimeForAccount(regimes, t && t.account, accounts);
 }
 
+// ── HAI LỰA CHỌN: TRÊN / DƯỚI EMA21 (từ 24/12/2026) ───────────────────────────────────────────────────────
+// Luật cổng chỉ cần biết chỉ số đang trên hay dưới EMA21 ngày (đã tính đệm 0,5%), nên form lệnh chỉ còn hai nút.
+// Hai lựa chọn này có id CỐ ĐỊNH, không nằm trong regime.states — danh sách trạng thái tự đặt (8 dòng cũ) vẫn
+// giữ nguyên ở Cài đặt để lệnh cũ đọc được. Mọi nơi đang gọi tradeState() nhận về một trạng thái như thường.
+export const EMA_ABOVE = "ema-above";
+export const EMA_BELOW = "ema-below";
+export const EMA_STATES = [
+  { id: EMA_ABOVE, ema: "above", label: "Trên EMA21", tone: "good", note: "", riskMin: 0.6, riskMax: 1.8 },
+  { id: EMA_BELOW, ema: "below", label: "Dưới EMA21", tone: "bad", note: "", riskMin: 0, riskMax: 0 },
+];
+export const isEmaState = (id) => id === EMA_ABOVE || id === EMA_BELOW;
+
+// Trạng thái (kiểu mới hay một trong các dòng cũ) nằm phía nào của EMA21: "above" | "below" | null (không biết).
+// Dòng cũ: ưu tiên ô chọn tay ở Cài đặt (state.ema), rồi tới chữ trong tên ("Trên EMA21…", "Dưới EMA21…" — chữ nào
+// đứng trước thì theo chữ đó), rồi khung vốn (đứng ngoài = dưới), cuối cùng là nhóm Tích cực / Tiêu cực.
+export function stateSide(state) {
+  if (!state) return null;
+  if (state.ema === "above" || state.ema === "below") return state.ema;
+  const label = String(state.label || "").normalize("NFC").toLowerCase();
+  const up = label.search(/trên\s*ema\s*21/);
+  const down = label.search(/dưới\s*ema\s*21/);
+  if (up >= 0 && (down < 0 || up < down)) return "above";
+  if (down >= 0) return "below";
+  const band = stateRiskBand(state);
+  if (band) return band.max === 0 ? "below" : "above";
+  if (state.tone === "good") return "above";
+  if (state.tone === "bad") return "below";
+  return null;
+}
+
 // Trạng thái đã tick (chỉ khi lệnh ghi đúng theo chỉ số này và trạng thái đó còn tồn tại).
 export function tradeState(t, regime) {
   const mc = t && t.marketCond;
   if (!regime || !mc || mc.regimeId !== regime.id || !mc.stateId) return null;
+  if (isEmaState(mc.stateId)) return EMA_STATES.find((s) => s.id === mc.stateId);
   return activeStates(regime).find((s) => s.id === mc.stateId) || null;
 }
 
@@ -281,13 +315,50 @@ export const GATE_RULE_FROM = "2026-12-21";
 export const GATE_BAND = { min: 0.6, max: 1.8 };
 export const gateRule = (t) => !t || !t.entryDate || String(t.entryDate) >= GATE_RULE_FROM;
 export const macroGate = (kind, n) => (kind === "vn" ? n === 2 : n >= 1);
+// Lệnh ghi bằng hai nút Trên / Dưới EMA21 thì luôn chấm theo luật cổng, kể cả lệnh cũ điền bù sau này.
+export const gateFor = (t, state) => gateRule(t) || !!(state && isEmaState(state.id));
+
+// Cổng của một lệnh: { side, open, n, why }.
+//   side = "above" | "below"; open = true (mở) | false (đóng) | null (trên EMA21 nhưng chưa ghi đủ vĩ mô).
+//   why  = "below" (chỉ số dưới EMA21) | "macro" (vĩ mô không đủ) | "nomacro" (chưa ghi) | "".
+// Trả null khi lệnh chưa ghi trạng thái, hoặc trạng thái cũ không nói được trên hay dưới.
+export function tradeGate(t, regime) {
+  const side = stateSide(tradeState(t, regime));
+  if (!side) return null;
+  const kind = regimeMacro(regime);
+  const m = kind ? tradeMacro(t) : null;
+  const n = m && m.kind === kind ? m.n : null;
+  if (side === "below") return { side, open: false, n, why: "below" };
+  if (!kind) return { side, open: true, n: null, why: "" };
+  if (n === null) return { side, open: null, n, why: "nomacro" };
+  const open = macroGate(kind, n);
+  return { side, open, n, why: open ? "" : "macro" };
+}
+
+// Mức vốn lệnh đã đi rơi vào mốc nào (0,6 / 1,2 / 1,8): lệch trong 15% vẫn tính là mốc đó (lot làm tròn).
+export const GATE_TIERS = [0.6, 1.2, 1.8];
+const TIER_SLACK = 0.15;
+export function riskTierOf(t) {
+  const pct = pctOrNull(t && t.riskPercent);
+  if (pct === null || pct === 0) return null;
+  const hit = GATE_TIERS.find((x) => Math.abs(pct - x) <= x * TIER_SLACK);
+  return hit === undefined ? "other" : hit;
+}
+// So với mốc của tuần vào lệnh: "in" | "over" | "under" — null khi không biết mốc tuần hoặc lệnh chưa ghi %.
+export function weekFit(t, weekPct) {
+  const pct = pctOrNull(t && t.riskPercent);
+  if (pct === null || !(weekPct > 0)) return null;
+  if (pct > weekPct * (1 + TIER_SLACK)) return "over";
+  if (pct < weekPct * (1 - TIER_SLACK)) return "under";
+  return "in";
+}
 
 // Khung vốn cuối của lệnh. Luật cổng: đứng ngoài, hoặc cả dải mốc tuần (0,6–1,8%). Lệnh cũ: một con số theo bảng
 // gộp (khung Ghost × số xác nhận vĩ mô) khi đã tick đủ hai món; chưa tick thì là khung Ghost.
 export function tradeRiskBand(t, state) {
   const band = stateRiskBand(state);
   const m = tradeMacro(t);
-  if (!gateRule(t)) return m ? macroAdjustBand(band, m.kind, m.n) : band;
+  if (!gateFor(t, state)) return m ? macroAdjustBand(band, m.kind, m.n) : band;
   if (!band) return band;
   if (band.max === 0 || (m && !macroGate(m.kind, m.n))) return { min: 0, max: 0 };
   return { ...GATE_BAND };
@@ -341,6 +412,19 @@ export function regimeStats(trades, regime, resources, opts = {}) {
   // Ô bảng gộp: [bậc khung Ghost][số xác nhận 2/1/0 | 3 = chưa ghi vĩ mô].
   const kind = regimeMacro(regime);
   const macro = MACRO_LADDER.map(() => [0, 1, 2, 3].map(() => emptyBucket()));
+  // Phần luật cổng — gộp cả lệnh ghi kiểu mới lẫn lệnh cũ (xếp theo stateSide).
+  const side = { above: emptyBucket(), below: emptyBucket() };
+  const gate = { open: emptyBucket(), closed: emptyBucket(), unknown: emptyBucket() };
+  // Dòng của bảng cổng: trên EMA21 chia theo số món vĩ mô (2 / 1 / 0 / chưa ghi), và dưới EMA21.
+  const gateRows = [
+    { id: "a2", side: "above", n: 2 }, { id: "a1", side: "above", n: 1 }, { id: "a0", side: "above", n: 0 },
+    { id: "an", side: "above", n: null }, { id: "below", side: "below", n: null },
+  ].map((x) => ({ ...x, open: x.side === "below" ? false : !kind ? true : x.n === null ? null : macroGate(kind, x.n), ...emptyBucket() }));
+  const closedTrades = [];
+  const tiers = [...GATE_TIERS, "other", "none"].map((id) => ({ id, ...emptyBucket(), weekIn: 0, weekOver: 0, weekUnder: 0 }));
+  let tierUnknownMacro = 0;
+  let noSide = 0;
+  let oldCount = 0;
 
   closedOfUSD(trades || [], resources).forEach(({ t, r }) => {
     if (opts.direction && t.direction !== opts.direction) return;
@@ -348,6 +432,26 @@ export function regimeStats(trades, regime, resources, opts = {}) {
     if (!reg || reg.id !== regime.id) return;
     const st = tradeState(t, regime);
     if (!st) { addTo(missing, r); missingTrades.push(t); return; }
+    const g = tradeGate(t, regime);
+    if (!g) noSide += 1;
+    else {
+      addTo(side[g.side], r);
+      addTo(gate[g.open === true ? "open" : g.open === false ? "closed" : "unknown"], r);
+      addTo(gateRows.find((x) => (g.side === "below" ? x.id === "below" : x.side === "above" && (kind ? x.n === g.n : x.id === "a2"))), r);
+      if (g.open === false) closedTrades.push({ t, gate: g, state: st });
+      // Bảng mốc vốn: lệnh vào khi cổng không đóng (mở, hoặc trên EMA21 mà lệnh cũ chưa ghi vĩ mô).
+      else {
+        const tier = riskTierOf(t);
+        const row = tiers.find((x) => x.id === (tier === null ? "none" : tier));
+        addTo(row, r);
+        if (g.open === null) tierUnknownMacro += 1;
+        const wf = opts.weekPct && gateFor(t, st) && t.entryDate ? weekFit(t, opts.weekPct(t)) : null;
+        if (wf === "in") row.weekIn += 1; else if (wf === "over") row.weekOver += 1; else if (wf === "under") row.weekUnder += 1;
+      }
+    }
+    // Từ đây xuống là các bảng cũ (8 trạng thái, Ghost × vĩ mô, kỷ luật khung) — chỉ đếm lệnh ghi kiểu cũ.
+    if (isEmaState(st.id)) return;
+    oldCount += 1;
     addTo(states.find((s) => s.id === st.id), r);
     const tone = REGIME_TONES.some((x) => x.id === st.tone) ? st.tone : "neutral";
     addTo(tones.find((x) => x.id === tone), r);
@@ -378,5 +482,14 @@ export function regimeStats(trades, regime, resources, opts = {}) {
     noRisk,
     macroKind: kind,
     macro: macro.map((row) => row.map(finish)),
+    side: { above: finish(side.above), below: finish(side.below) },
+    gate: { open: finish(gate.open), closed: finish(gate.closed), unknown: finish(gate.unknown) },
+    gateRows: gateRows.map((x) => ({ ...finish(x) })),
+    closedTrades,
+    tiers: tiers.map((x) => ({ ...finish(x) })),
+    tierUnknownMacro,
+    noSide,
+    oldCount,
+    recorded: side.above.count + side.below.count + noSide,
   };
 }

@@ -1059,6 +1059,8 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
     () => (capitalPlan ? riskTierOptions(capitalPlan, t.account, t.entryDate || todayStr(), resources.accounts, t.symbol, t.assetGroup) : null),
     [capitalPlan, t.account, t.entryDate, resources.accounts, t.symbol, t.assetGroup]
   );
+  // Mốc vốn tuần này để ô Thị trường chung nhắc "cổng mở thì đi x%". Mốc đã gỡ khỏi danh sách (VD 0,3% cũ) thì coi như chưa biết.
+  const weekTierPct = tierOptions ? (tierOptions.tiers.find((x) => x.isPicked) || {}).pct || null : null;
   // Sụt vốn không tính lệnh đang sửa: sửa lại một lệnh thua cũ thì con số không nên tự đổi
   // theo từng phím gõ ở ô lãi/lỗ.
   const tierDrawdown = useMemo(
@@ -1285,7 +1287,7 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
             </select>
           </Field>
         </div>
-        <MarketCondPicker t={t} setT={setT} resources={resources} trades={trades} />
+        <MarketCondPicker t={t} setT={setT} resources={resources} trades={trades} weekPct={weekTierPct} />
         <div data-flow="fxCond"><FxCondPicker t={t} setT={setT} trades={trades} /></div>
         <Field label="Link / hình ảnh lúc vào lệnh" incomplete={missing("entryVisual")} flow="entryVisual">
           <ImageOrLink link={t.entryLink} image={t.entryImage} onLinkChange={set("entryLink")} onImageChange={set("entryImage")} label="entry" />
@@ -1345,7 +1347,7 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
             </Field>
           ) : null}
         </div>
-        <RegimeRiskNote t={t} resources={resources} />
+        <RegimeRiskNote t={t} resources={resources} weekPct={weekTierPct} />
         <Field label="Quản trị vốn" incomplete={missing("riskAction")} flow="riskAction">
           <ResourceSelect value={t.riskAction} onChange={set("riskAction")} options={resources.riskActions} placeholder="VD: Nâng vốn, Giữ vốn, Giảm risk..." />
         </Field>

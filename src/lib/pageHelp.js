@@ -241,12 +241,15 @@ export const PAGE_HELP = {
   },
   marketregime: {
     title: "Thị trường chung",
-    what: "Xem bạn đánh tốt hơn khi thị trường chung (S&P 500, VN-Index, hoặc đồng tiền) đang tốt, xấu hay đi ngang. Lúc vào lệnh bạn tick trạng thái thị trường ở mục 1 của form.",
+    what: "Xem lệnh vào lúc cổng thị trường mở có ăn hơn lúc cổng đóng không. Cổng mở = chỉ số (S&P 500 / VN-Index) trên EMA21 và vĩ mô đủ. Lúc vào lệnh, ở mục 1 của form bạn bấm Trên EMA21 hoặc Dưới EMA21 rồi tick 2 món vĩ mô.",
     steps: [
       "Chọn chỉ số ở tab trên: S&P 500, VN-Index hoặc Cặp tiền FX.",
-      "Lọc Buy + Sell / Chỉ Buy / Chỉ Sell — thị trường \"tích cực\" tốt cho lệnh Buy nhưng thường bất lợi cho Sell.",
+      "Ba thẻ đầu: lệnh vào khi chỉ số trên EMA21, khi dưới EMA21 (đáng lẽ đứng ngoài), và bao nhiêu lệnh vào đúng lúc cổng mở.",
+      "Bảng Cổng mở hay đóng: chia theo số món vĩ mô thuận (2/2, 1/2, 0/2). Mỹ cần từ 1/2, Việt Nam cần đủ 2/2.",
+      "Bảng Theo mốc vốn đã đi: 0,6% thử nước, 1,2% duy trì, 1,8% khi thị trường tốt — mốc lên xuống theo kết quả tuần trước.",
+      "Lọc Buy + Sell / Chỉ Buy / Chỉ Sell — luật cổng là cho lệnh Buy, lệnh Sell nên xem riêng.",
       "Nhìn R mỗi lệnh, đừng nhìn tỷ lệ thắng: thắng 30% mà lệnh thắng to gấp mấy lần lệnh thua thì vẫn lãi. Xanh là lãi, đỏ là lỗ, xám là chưa đủ 5 lệnh.",
-      "Trạng thái nào đỏ thì lần sau gặp nên giảm rủi ro hoặc đứng ngoài. Thẻ lớn trên cùng chỉ kết luận khi mỗi bên đủ 10 lệnh.",
+      "Bảng trạng thái cũ (lệnh ghi trước 24/12/2026) gấp lại ở cuối trang, số giữ nguyên — bấm để mở.",
     ],
     tabs: [["Cài đặt", "Gắn tài khoản nào dùng chỉ số nào."], ["Xem thử với dữ liệu mẫu", "Xem trang trông như thế nào khi có đủ dữ liệu."]],
   },

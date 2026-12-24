@@ -7,11 +7,13 @@ import { fxPairOf } from "../lib/fxStrength.js";
 import { buildDemoTrades } from "../lib/demoTrades.js";
 import { ConfirmButton, Field, NoteText } from "./ui.jsx";
 import { dateKey, expandAccountFilter, fmtR, inRange } from "../lib/helpers.js";
+import { riskTierOptions } from "../lib/capital.js";
 import { useAssetFilter } from "../lib/assetGroups.js";
 import {
   activeStates, cloneStates, emptyRegime, emptyState, GROUP_COLORS, groupOf, marketRegimesOf, REGIME_MIN_CELL, REGIME_NONE, REGIME_TONES,
   regimeForAccount, regimeGroupsOf, regimeStats, riskBandText, riskFit, sameDayState, stateName, stateRiskBand, toneVars, tradeRegime, tradeState,
   MACRO_KINDS, MACRO_LADDER, bandLevel, gateRule, macroGate, regimeMacro, tradeMacro, tradeRiskBand,
+  EMA_STATES, gateFor, isEmaState, stateSide, tradeGate, weekFit,
 } from "../lib/marketRegime.js";
 
 // Nhãn nhóm: ký hiệu (▲ ● ▼) + tên nhóm, tô màu nhóm — hình + màu để không phải dựa hẳn vào màu.
@@ -25,9 +27,10 @@ export function RegimeMark({ state, groups, short }) {
   );
 }
 
-// Ô tick trạng thái thị trường chung trong form lệnh (mục 1). Trạng thái gom theo nhóm; mỗi lệnh chọn
-// đúng một trạng thái, bấm lại cái đang chọn là bỏ chọn. Trạng thái đang chọn hiện hẳn ghi chú ra.
-export function MarketCondPicker({ t, setT, resources, trades }) {
+// Ô thị trường chung trong form lệnh (mục 1). Từ 24/12/2026 chỉ còn hai nút Trên EMA21 / Dưới EMA21 (luật cổng
+// không cần gì hơn) + 2 món vĩ mô, rồi web tự kết luận cổng mở hay đứng ngoài. Bấm lại nút đang chọn là bỏ chọn.
+// Lệnh cũ (vào trước 21/12) đã tick một trong các trạng thái cũ thì vẫn hiện danh sách cũ để xem / sửa như trước.
+export function MarketCondPicker({ t, setT, resources, trades, weekPct }) {
   const regimes = useMemo(() => marketRegimesOf(resources), [resources]);
   const groups = useMemo(() => regimeGroupsOf(resources), [resources]);
   const auto = regimeForAccount(regimes, t.account, resources.accounts);
@@ -58,13 +61,21 @@ export function MarketCondPicker({ t, setT, resources, trades }) {
   });
   const copyDay = (src) => setT((prev) => ({
     ...prev,
-    marketCond: src.state ? { regimeId: regime.id, stateId: src.state.id } : prev.marketCond,
+    marketCond: src.state ? { regimeId: regime.id, stateId: emaIdOf(src.state) || src.state.id } : prev.marketCond,
     macroCond: src.macro ? { ...src.macro } : prev.macroCond,
   }));
   const states = regime ? activeStates(regime) : [];
+  // Chép từ lệnh cùng ngày: lệnh kia tick dòng cũ thì lệnh này vẫn ghi kiểu mới (Trên / Dưới) theo phía của dòng đó.
+  const emaIdOf = (state) => { const sd = stateSide(state); const hit = sd ? EMA_STATES.find((x) => x.ema === sd) : null; return hit ? hit.id : ""; };
+  const oldUi = !!current && !isEmaState(current.id) && !gateRule(t);
+  const side = stateSide(current);
+  const gate = regime ? tradeGate(t, regime) : null;
   // Cặp FX đã có bảng sức mạnh đồng tiền riêng — khỏi hiện thêm khung "không có chỉ số".
   if (!regime && !picked && fxPairOf(t.symbol)) return null;
-  const curGroup = current ? groupOf(groups, current.tone || "neutral") : null;
+  // Khung kết luận tô theo CỔNG (mở xanh, đóng đỏ, chưa rõ thì trung tính); danh sách cũ thì theo nhóm của trạng thái.
+  const curGroup = !current ? null
+    : oldUi || !gate ? groupOf(groups, current.tone || "neutral")
+    : groupOf(groups, gate.open === true ? "good" : gate.open === false ? "bad" : "neutral");
 
   return (
     <div className="regime-picker">
@@ -80,10 +91,26 @@ export function MarketCondPicker({ t, setT, resources, trades }) {
         <p className="field-hint">
           {picked === REGIME_NONE ? "Lệnh này không tính vào thống kê thị trường chung." : "Tài khoản này chưa gắn chỉ số chung (VD hàng hoá) — bỏ qua được. Gắn ở Phân tích → Thị trường chung."}
         </p>
-      ) : states.length === 0 ? (
-        <p className="field-hint">{regime.name} chưa có trạng thái nào — thêm ở Phân tích → Thị trường chung → Cài đặt.</p>
       ) : (
         <>
+          {!oldUi ? (
+            <div className="ema-pick">
+              <div className="ema-pick-q">
+                <span>{regime.name} đang <b>trên</b> hay <b>dưới</b> EMA21 khung ngày?</span>
+                <span className="field-hint">đã tính đệm 0,5% — như Ghost Mode báo</span>
+              </div>
+              <div className="ema-pick-btns">
+                {EMA_STATES.map((s) => (
+                  <button key={s.id} type="button" className={`ema-btn ${side === s.ema ? "ema-btn-on" : ""}`} style={toneVars(groupOf(groups, s.tone))}
+                    aria-pressed={side === s.ema} onClick={() => pickState(s.id)}>
+                    <i>{s.ema === "above" ? "▲" : "▼"}</i>
+                    <span>{s.label}</span>
+                    <small>{s.ema === "above" ? "xét tiếp vĩ mô" : "đứng ngoài"}</small>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
           <div className="regime-groups">
             {groups.map((g) => {
               const list = states.filter((s) => (s.tone || "neutral") === g.id);
@@ -110,21 +137,25 @@ export function MarketCondPicker({ t, setT, resources, trades }) {
               );
             })}
           </div>
-          {kind ? <MacroPicker t={t} regime={regime} kind={kind} onSet={setMacro} /> : null}
+          )}
+          {kind ? <MacroPicker t={t} regime={regime} kind={kind} onSet={setMacro} gate={!oldUi} /> : null}
           {current ? (
-            <div className="regime-current" style={toneVars(curGroup)}>
-              <div className="regime-current-head">
-                <RegimeMark state={current} groups={groups} />
-                <span>{current.label}</span>
-              </div>
+            <div className={`regime-current ${oldUi ? "" : "regime-current-gate"}`} style={toneVars(curGroup)}>
+              {isEmaState(current.id) ? null : (
+                <div className="regime-current-head">
+                  <RegimeMark state={current} groups={groups} />
+                  <span>{current.label}</span>
+                  {oldUi ? null : <small className="field-hint">ghi theo kiểu cũ</small>}
+                </div>
+              )}
               {current.note ? <div className="regime-current-note"><NoteText text={current.note} /></div> : null}
-              <RegimeRiskHint t={t} state={current} kind={kind} />
+              <RegimeRiskHint t={t} state={current} kind={kind} weekPct={weekPct} />
             </div>
           ) : null}
           {sameDay ? (
             <button type="button" className="btn btn-ghost btn-xs regime-copy"
               onClick={() => copyDay({ state: sameDay.state, macro: kind && !tradeMacro(t) && tradeMacro(sameDay.trade) && sameDay.trade.macroCond.kind === kind ? sameDay.trade.macroCond : null })}>
-              Giống lệnh {sameDay.trade.symbol || "khác"} cùng ngày: {stateName(sameDay.state, groups)} · {sameDay.state.label}
+              Giống lệnh {sameDay.trade.symbol || "khác"} cùng ngày: {emaIdOf(sameDay.state) ? EMA_STATES.find((x) => x.id === emaIdOf(sameDay.state)).label : `${stateName(sameDay.state, groups)} · ${sameDay.state.label}`}
               {kind && !tradeMacro(t) && tradeMacro(sameDay.trade) && sameDay.trade.macroCond.kind === kind ? ` · vĩ mô ${tradeMacro(sameDay.trade).n}/2` : ""}
             </button>
           ) : sameDayMacro ? (
@@ -139,9 +170,11 @@ export function MarketCondPicker({ t, setT, resources, trades }) {
 }
 
 const FIT_TEXT = { in: "đúng khung", over: "vượt khung", under: "dưới khung" };
+const WEEK_TEXT = { in: "đúng mốc", over: "vượt mốc tuần", under: "dưới mốc tuần" };
+const pctText = (v) => riskBandText({ min: v, max: v });
 
 // Hai món vĩ mô ngoài trạng thái Ghost — mỗi món bấm ✔ (thuận) hoặc ✘ (không thuận), bấm lại là bỏ.
-function MacroPicker({ t, regime, kind, onSet }) {
+function MacroPicker({ t, regime, kind, onSet, gate }) {
   const def = MACRO_KINDS[kind];
   const m = t.macroCond && t.macroCond.regimeId === regime.id && t.macroCond.kind === kind ? t.macroCond : {};
   // Đếm thẳng từ ô đã tick — chưa chọn trạng thái Ghost thì tradeMacro chưa nhận, nhưng số món vẫn phải hiện đúng.
@@ -151,7 +184,7 @@ function MacroPicker({ t, regime, kind, onSet }) {
     <div className="macro-picker">
       <div className="macro-picker-head">
         <span className="field-label">Vĩ mô {def.label}</span>
-        <span className="field-hint">EMA21 khung ngày, so 12 phiên trước · {full ? <b>{n}/2 xác nhận</b> : "tick cả 2 món"}</span>
+        <span className="field-hint">EMA21 khung ngày, so 12 phiên trước · {full ? <b>{n}/2 xác nhận</b> : "tick cả 2 món"}{gate ? ` · cổng cần ${kind === "vn" ? "đủ 2/2" : "từ 1/2"}` : ""}</span>
       </div>
       {def.items.map((x) => (
         <div key={x.id} className="macro-row">
@@ -168,35 +201,43 @@ function MacroPicker({ t, regime, kind, onSet }) {
 
 // Dòng nhắc khung vốn của trạng thái đang tick — hiện cả ở mục 1 (cạnh trạng thái) lẫn mục 2
 // (cạnh ô Rủi ro %), vì lúc gõ % rủi ro thì mục 1 đã cuộn khuất. Có vĩ mô thì báo khung CUỐI.
-function RegimeRiskHint({ t, state, kind }) {
+function RegimeRiskHint({ t, state, kind, weekPct }) {
   const ghost = stateRiskBand(state);
   if (!ghost) return null;
   const band = tradeRiskBand(t, state);
   const m = tradeMacro(t);
-  const fit = riskFit(t, state);
   const pct = String(t.riskPercent || "").trim();
-  const gate = gateRule(t);
+  const gate = gateFor(t, state);
+  // Cổng mở mà biết mốc tuần này thì so thẳng với mốc đó, khỏi so với cả dải 0,6–1,8.
+  const wk = gate && band.max !== 0 && weekPct > 0 ? weekPct : null;
+  const fit = wk ? weekFit(t, wk) : riskFit(t, state);
+  // Trên EMA21 mà chưa tick vĩ mô: chưa nói được cổng mở — đừng báo "Cổng mở" sớm.
+  const waitMacro = gate && kind && !m && band.max !== 0;
   const why = gate
     ? (ghost.max === 0 ? " (chỉ số dưới EMA21)" : m ? ` (vĩ mô ${m.n}/2${m.kind === "vn" && m.n === 1 ? " — VN cần 2/2" : ""})` : "")
     : m ? ` (Ghost ${riskBandText(ghost)}, vĩ mô ${m.n}/2)` : "";
   const prep = m && m.n === 2 && ghost.max === 0 ? " Vĩ mô ủng hộ — lọc sẵn mã, chờ chỉ số lên EMA21." : "";
   const text = band.max === 0
-    ? `Khuyến nghị đứng ngoài${why}${fit === "over" ? ` — lệnh đang đi ${pct}%.` : "."}${prep}`
+    ? `${gate ? "Đứng ngoài" : "Khuyến nghị đứng ngoài"}${why}${fit === "over" ? ` — lệnh đang đi ${pct}%.` : "."}${prep}`
+    : waitMacro
+      ? "Chỉ số trên EMA21 — tick 2 món vĩ mô để biết cổng mở hay đóng."
     : gate
-      ? `Cổng mở${why} — đi theo mốc tuần (${riskBandText(band)})${fit ? `; lệnh đang đi ${pct}%, ${FIT_TEXT[fit]}.` : "; chưa điền Rủi ro (%) ở mục 2."}`
+      ? wk
+        ? `Cổng mở${why} — đi theo mốc tuần này: ${pctText(wk)}${fit ? `; lệnh đang đi ${pct}%, ${WEEK_TEXT[fit]}.` : "; chưa điền Rủi ro (%) ở mục 2."}`
+        : `Cổng mở${why} — đi theo mốc tuần (${riskBandText(band)})${fit ? `; lệnh đang đi ${pct}%, ${FIT_TEXT[fit]}.` : "; chưa điền Rủi ro (%) ở mục 2."}`
       : `Khung vốn${m ? " cuối" : ""}: ${riskBandText(band)}${why}${fit ? ` — lệnh đang đi ${pct}%, ${FIT_TEXT[fit]}.` : " — chưa điền Rủi ro (%) ở mục 2."}`;
   return (
     <>
-      <p className={`regime-risk-hint regime-fit-${fit || "none"}`}><Scale size={13} /> {text}</p>
-      {!m && kind ? <MacroMissingHint t={t} kind={kind} /> : null}
+      <p className={`regime-risk-hint regime-fit-${waitMacro ? "none" : fit || "none"}`}><Scale size={13} /> {text}</p>
+      {!m && kind && !waitMacro ? <MacroMissingHint t={t} kind={kind} gate={gate} /> : null}
     </>
   );
 }
 
-function MacroMissingHint({ t, kind }) {
+function MacroMissingHint({ t, kind, gate }) {
   const m = t.macroCond && t.marketCond && t.macroCond.regimeId === t.marketCond.regimeId && t.macroCond.kind === kind ? t.macroCond : {};
   const left = MACRO_KINDS[kind].items.filter((x) => typeof m[x.id] !== "boolean").map((x) => x.label);
-  return <p className="field-hint macro-missing">Chưa tick vĩ mô ({left.join(", ")}) — {gateRule(t) ? "chưa biết cổng mở hay đóng." : "khung đang theo Ghost, chưa trừ vĩ mô."}</p>;
+  return <p className="field-hint macro-missing">Chưa tick vĩ mô ({left.join(", ")}) — {gate ? "chưa biết cổng mở hay đóng." : "khung đang theo Ghost, chưa trừ vĩ mô."}</p>;
 }
 
 // Chip gọn cho thanh dính của form (mục lục bên phải / thanh đáy): khung vốn CUỐI và % đang đi — cuộn tới
@@ -204,11 +245,11 @@ function MacroMissingHint({ t, kind }) {
 export function RegimeRiskChip({ t, resources, onJump, className = "" }) {
   const regimes = useMemo(() => marketRegimesOf(resources), [resources]);
   const regime = tradeRegime(t, regimes, resources.accounts);
-  if (!regime || !activeStates(regime).length) return null;
+  if (!regime) return null;
   const state = tradeState(t, regime);
   const kind = regimeMacro(regime);
   if (!state) {
-    return <button type="button" className={`risk-chip risk-chip-todo ${className}`} onClick={() => onJump("sec-1")} title="Chưa chọn trạng thái thị trường chung (mục 1)"><Scale size={13} /> Vốn ? <small>chọn thị trường</small></button>;
+    return <button type="button" className={`risk-chip risk-chip-todo ${className}`} onClick={() => onJump("sec-1")} title="Chưa chọn chỉ số trên hay dưới EMA21 (mục 1)"><Scale size={13} /> Vốn ? <small>chọn thị trường</small></button>;
   }
   const ghost = stateRiskBand(state);
   if (!ghost) return null;
@@ -220,19 +261,19 @@ export function RegimeRiskChip({ t, resources, onJump, className = "" }) {
   const sub = !macroOk ? "tick vĩ mô" : pct ? `đi ${pct}%` : "chưa ghi %";
   return (
     <button type="button" className={`risk-chip risk-chip-${tone} ${className}`} onClick={() => onJump(!macroOk ? "sec-1" : "sec-2")}
-      title={`${gateRule(t) ? (band.max === 0 ? "Cổng đóng" : "Cổng mở — mốc tuần") : `Khung vốn ${macroOk && kind ? "cuối (Ghost + vĩ mô)" : "theo Ghost"}`}: ${riskBandText(band)}${fit ? ` — ${FIT_TEXT[fit]}` : ""}`}>
+      title={`${gateFor(t, state) ? (band.max === 0 ? "Cổng đóng" : "Cổng mở — mốc tuần") : `Khung vốn ${macroOk && kind ? "cuối (Ghost + vĩ mô)" : "theo Ghost"}`}: ${riskBandText(band)}${fit ? ` — ${FIT_TEXT[fit]}` : ""}`}>
       <Scale size={13} /> {band.max === 0 ? "Đứng ngoài" : riskBandText(band)} <small>{sub}</small>
     </button>
   );
 }
 
 // Bản dùng ở mục 2 của form lệnh: tự tìm trạng thái đã tick ở mục 1.
-export function RegimeRiskNote({ t, resources }) {
+export function RegimeRiskNote({ t, resources, weekPct }) {
   const regimes = useMemo(() => marketRegimesOf(resources), [resources]);
   const regime = tradeRegime(t, regimes, resources.accounts);
   const state = tradeState(t, regime);
   if (!state || !stateRiskBand(state)) return null;
-  return <RegimeRiskHint t={t} state={state} kind={regimeMacro(regime)} />;
+  return <RegimeRiskHint t={t} state={state} kind={regimeMacro(regime)} weekPct={weekPct} />;
 }
 
 // Ô chữ chỉ lưu khi rời ô / Enter — lưu theo từng phím là mỗi chữ một lần ghi lên Supabase.
@@ -351,8 +392,9 @@ function RegimeSettings({ regimes, groups, accounts, onChange, onGroupsChange })
   return (
     <div className="regime-settings">
       <p className="field-hint">
-        Mỗi chỉ số là "nhiệt kế" của một loại thị trường, kèm danh sách trạng thái — mỗi lệnh tick đúng một trạng thái, nên các trạng thái
-        nên loại trừ nhau và phủ hết các tình huống. Mỗi trạng thái thuộc một nhóm (Tích cực / Trung tính / Tiêu cực — tự đổi tên, màu ở khung dưới). Ghi chú hiện khi rê chuột / khi chọn trạng thái trong form lệnh.
+        <b>Từ 24/12/2026 form lệnh chỉ hỏi chỉ số Trên hay Dưới EMA21 và 2 món vĩ mô</b> — danh sách trạng thái bên dưới giữ lại để các lệnh cũ đã tick vẫn đọc được,
+        và để web biết mỗi dòng cũ thuộc phía nào của EMA21 (ô "So với EMA21"). Không cần thêm trạng thái mới nữa.
+        Mỗi chỉ số là "nhiệt kế" của một loại thị trường. Mỗi trạng thái thuộc một nhóm (Tích cực / Trung tính / Tiêu cực — tự đổi tên, màu ở khung dưới). Ghi chú hiện khi rê chuột / khi chọn trạng thái trong form lệnh.
         Khung vốn (% rủi ro mỗi lệnh) thì form lệnh nhắc ngay khi đi lệch. Sửa chữ không mất dữ liệu cũ; xoá trạng thái thì các lệnh đã tick nó thành "chưa ghi".
       </p>
       <GroupSettings groups={groups} onChange={onGroupsChange} />
@@ -373,7 +415,7 @@ function RegimeSettings({ regimes, groups, accounts, onChange, onGroupsChange })
               <option value="vn">VN — S&P 500 xu hướng + DXY</option>
               <option value="off">Không dùng</option>
             </select>
-            <span className="field-hint">Form lệnh hỏi thêm 2 món, khung vốn cuối = một con số theo khung trạng thái × số xác nhận.</span>
+            <span className="field-hint">Form lệnh hỏi thêm 2 món. Cổng mở khi chỉ số trên EMA21 và vĩ mô đủ (US từ 1/2, VN đủ 2/2); mở thì đi theo mốc tuần.</span>
           </div>
           <span className="field-label">Tài khoản dùng chỉ số này</span>
           <div className="regime-accounts">
@@ -413,6 +455,13 @@ function RegimeSettings({ regimes, groups, accounts, onChange, onGroupsChange })
                         <CommitInput type="number" step="0.1" min="0" inputMode="decimal" className="input mono" value={s.riskMax === undefined ? "" : String(s.riskMax)}
                           placeholder="đến" onCommit={(v) => patchState(r, s.id, { riskMax: v })} />
                         <span className="field-hint regime-band-hint">{stateRiskBand(s) ? riskBandText(stateRiskBand(s)) : "để trống = không đặt khung · đến 0 = đứng ngoài"}</span>
+                        <span className="field-hint">· So với EMA21</span>
+                        <select className="input regime-side-select" value={s.ema === "above" || s.ema === "below" ? s.ema : ""} onChange={(e) => patchState(r, s.id, { ema: e.target.value })}
+                          title="Lệnh cũ tick dòng này được xếp vào Trên hay Dưới EMA21 ở bảng luật cổng">
+                          <option value="">Tự nhận — {({ above: "Trên", below: "Dưới" })[stateSide({ ...s, ema: "" })] || "chưa rõ"}</option>
+                          <option value="above">Trên EMA21</option>
+                          <option value="below">Dưới EMA21</option>
+                        </select>
                       </div>
                       <CommitInput multiline value={s.note} onCommit={(v) => patchState(r, s.id, { note: v })}
                         placeholder="Ghi chú — hiện khi rê chuột / khi chọn trạng thái. VD: Đi vốn 1.2% · ưu tiên setup breakout" />
@@ -555,7 +604,123 @@ function MacroGrid({ st, regime }) {
   );
 }
 
-export function MarketRegimePage({ trades: realTrades, resources, onResourcesChange, onOpenTrade: openReal }) {
+// ── Trang thống kê theo LUẬT CỔNG ─────────────────────────────────────────────────────────────────────────
+// Ba thẻ đầu (trên EMA21 · dưới EMA21 · kỷ luật cổng), bảng cổng mở / đóng theo vĩ mô, bảng theo mốc vốn đã đi.
+// Gộp cả lệnh ghi kiểu mới lẫn lệnh cũ (dòng cũ tự xếp vào Trên / Dưới EMA21 theo tên của nó).
+const TIER_LABEL = { 0.6: ["0,6%", "thử nước"], 1.2: ["1,2%", "duy trì"], 1.8: ["1,8%", "thị trường tốt"], other: ["Mức khác", "VD 0,3% cũ"], none: ["Chưa ghi % rủi ro", ""] };
+const CLOSED_WHY = (g, kind) => (g.why === "below" ? "chỉ số dưới EMA21" : `vĩ mô ${g.n}/2${kind === "vn" && g.n === 1 ? " — VN cần đủ 2/2" : ""}`);
+
+function GateTag({ open }) {
+  const id = open === true ? "open" : open === false ? "closed" : "unknown";
+  return <span className={`gate-tag gate-tag-${id}`}>{open === true ? "Mở" : open === false ? "Đóng" : "Chưa rõ"}</span>;
+}
+
+function GateBlock({ st, regime, groups, onOpenTrade }) {
+  const kind = st.macroKind;
+  const judged = st.gate.open.count + st.gate.closed.count;
+  const rows = st.gateRows.filter((x) => (kind ? x.id !== "an" || x.count : x.id === "a2" || x.id === "below"));
+  const rowLabel = (x) => (x.id === "below" ? "Dưới EMA21" : !kind ? "Trên EMA21" : x.n === null ? "Trên EMA21 · chưa ghi vĩ mô" : `Trên EMA21 · vĩ mô ${x.n}/2`);
+  const tiers = st.tiers.filter((x) => typeof x.id === "number" || x.count);
+  const tierTotal = st.tiers.reduce((n, x) => n + x.count, 0);
+  const weekKnown = (x) => x.weekIn + x.weekOver + x.weekUnder;
+  const anyWeek = st.tiers.some((x) => weekKnown(x));
+  const closedList = [...st.closedTrades].sort((a, b) => (dateKey(b.t) || "").localeCompare(dateKey(a.t) || ""));
+  const card = (tone, icon, title, s, foot) => {
+    const g = groupOf(groups, tone);
+    return (
+      <div className={`regime-group-card ${s.count ? "" : "regime-group-card-empty"}`} style={toneVars(g)}>
+        <div className="regime-group-card-head"><i>{icon}</i>{title}<small>{s.count} lệnh</small></div>
+        <div className={`regime-group-card-wr mono ${statTone(s)}`}>{fmtR(s.avgR)}{s.rCount ? <small> mỗi lệnh</small> : null}</div>
+        <div className="regime-group-card-foot mono">
+          <span>Thắng {fmtPct(s.winRate)}</span>
+          <span>Tổng <b className={statTone(s)}>{s.rCount ? fmtR(s.totalR) : "—"}</b></span>
+        </div>
+        {foot ? <div className="gate-card-note">{foot}</div> : null}
+      </div>
+    );
+  };
+
+  return (
+    <>
+      <div className="regime-group-cards gate-cards">
+        {card("good", "▲", "Vào khi trên EMA21", st.side.above, "được xét vào lệnh nếu vĩ mô đủ")}
+        {card("bad", "▼", "Vào khi dưới EMA21", st.side.below, "theo luật cổng là đứng ngoài")}
+        <div className={`regime-group-card gate-card-rule ${judged ? "" : "regime-group-card-empty"}`}>
+          <div className="regime-group-card-head">Kỷ luật cổng<small>{judged} lệnh xét được</small></div>
+          <div className="regime-group-card-wr mono">{judged ? <>{st.gate.open.count}/{judged}<small> lệnh vào lúc cổng mở</small></> : "—"}</div>
+          <div className="regime-group-card-foot mono">
+            <span>Cổng mở <b className={statTone(st.gate.open)}>{fmtR(st.gate.open.avgR)}</b></span>
+            <span>Cổng đóng <b className={statTone(st.gate.closed)}>{fmtR(st.gate.closed.avgR)}</b></span>
+          </div>
+          <div className="gate-card-note">
+            {st.gate.unknown.count ? `${st.gate.unknown.count} lệnh trên EMA21 chưa ghi vĩ mô nên chưa xét được` : "R mỗi lệnh của hai bên"}
+          </div>
+        </div>
+      </div>
+
+      <h3 className="block-title" style={{ marginTop: 22 }}>Cổng mở hay đóng lúc vào lệnh</h3>
+      <p className="field-hint" style={{ marginTop: 4, marginBottom: 10 }}>
+        Cổng mở = {regime.name} trên EMA21{kind ? <> và vĩ mô {kind === "vn" ? "đủ 2/2" : "từ 1/2"} ({MACRO_KINDS[kind].items.map((x) => `${x.label} ${x.want}`).join(" · ")})</> : null}. Cổng đóng thì đứng ngoài.
+        {" "}{FEW_NOTE}{st.noSide ? ` ${st.noSide} lệnh tick trạng thái cũ không nói rõ trên hay dưới EMA21 nên không xếp được (đặt ở Cài đặt, ô "So với EMA21").` : ""}
+      </p>
+      <div className="table-wrap">
+        <table className="table regime-stats gate-table">
+          <thead><tr><th>Lúc vào lệnh · cổng</th><StatHead /></tr></thead>
+          <tbody>
+            {rows.map((x) => (
+              <tr key={x.id} className={x.count ? "" : "regime-row-dim"}>
+                <td><span className="regime-state-cell gate-row-cell"><span className="regime-dot" style={toneVars(groupOf(groups, x.side === "below" ? "bad" : "good"))} /><span>{rowLabel(x)}</span><GateTag open={x.open} /></span></td>
+                <StatCells s={x} />
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {closedList.length ? (
+        <details className="regime-missing gate-closed-list">
+          <summary>{closedList.length} lệnh vào lúc cổng đóng</summary>
+          <div className="mc-worst">
+            {closedList.slice(0, 40).map(({ t, gate }) => (
+              <button type="button" key={t.id} className="mc-worst-row" onClick={() => onOpenTrade && onOpenTrade(t)}>
+                <span className="mono mc-worst-date">{t.entryDate || "—"}</span>
+                <b className="mc-worst-sym">{t.symbol || "—"}</b>
+                <span className="mono">{t.riskPercent ? `${t.riskPercent}%` : "—"}</span>
+                <span className="mc-worst-note">{CLOSED_WHY(gate, kind)}</span>
+              </button>
+            ))}
+          </div>
+        </details>
+      ) : null}
+
+      <h3 className="block-title" style={{ marginTop: 22 }}>Theo mốc vốn đã đi</h3>
+      <p className="field-hint" style={{ marginTop: 4, marginBottom: 10 }}>
+        Lệnh vào lúc cổng không đóng, chia theo mức rủi ro đã đi. Cổng mở thì đi theo mốc tuần ở Phân bổ vốn: bắt đầu 0,6%, tuần lãi lên một mốc, tuần lỗ xuống một mốc.
+        {st.tierUnknownMacro ? ` Gồm ${st.tierUnknownMacro} lệnh cũ trên EMA21 chưa ghi vĩ mô.` : ""}
+        {anyWeek ? " Cột cuối: lệnh đi đúng mốc của tuần đó." : ""}
+      </p>
+      {tierTotal === 0 ? <p className="field-hint">Chưa có lệnh nào vào lúc cổng không đóng.</p> : (
+        <div className="table-wrap">
+          <table className="table regime-stats gate-table">
+            <thead><tr><th>Mốc vốn</th><StatHead />{anyWeek ? <th>Đúng mốc tuần</th> : null}</tr></thead>
+            <tbody>
+              {tiers.map((x) => (
+                <tr key={x.id} className={x.count ? "" : "regime-row-dim"}>
+                  <td><b className="mono">{TIER_LABEL[x.id][0]}</b>{TIER_LABEL[x.id][1] ? <span className="gate-tier-name"> · {TIER_LABEL[x.id][1]}</span> : null}</td>
+                  <StatCells s={x} />
+                  {anyWeek ? (
+                    <td className="mono">{weekKnown(x) ? <>{x.weekIn}/{weekKnown(x)}{x.weekOver ? <span className="text-loss"> · {x.weekOver} vượt</span> : null}</> : "—"}</td>
+                  ) : null}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function MarketRegimePage({ trades: realTrades, resources, capitalPlan, onResourcesChange, onOpenTrade: openReal }) {
   const regimes = useMemo(() => marketRegimesOf(resources), [resources]);
   // Dữ liệu mẫu chỉ sống trong state của trang này — không lưu, rời trang / tải lại là mất.
   // Lệnh mẫu không mở được: mở ra là có nút Sửa, lưu lại là lọt lệnh giả vào dữ liệu thật.
@@ -578,7 +743,17 @@ export function MarketRegimePage({ trades: realTrades, resources, onResourcesCha
     () => trades.filter((t) => asset.match(t) && (!inScope || inScope.has(t.account)) && inRange(dateKey(t) || t.entryDate, range, rangeFrom, rangeTo)),
     [trades, asset.match, inScope, range, rangeFrom, rangeTo]
   );
-  const st = useMemo(() => (regime ? regimeStats(scoped, regime, resources, { direction }) : null), [scoped, regime, resources, direction]);
+  // Mốc vốn của tuần lệnh vào (Phân bổ vốn) — chỉ tính khi tuần đó hoặc tuần trước đã có lần chọn mốc.
+  const weekPct = useMemo(() => {
+    if (demo) return (t) => t.demoWeek || null;
+    if (!capitalPlan) return null;
+    return (t) => {
+      const o = riskTierOptions(capitalPlan, t.account, t.entryDate, resources.accounts, t.symbol, t.assetGroup);
+      // Mốc đã gỡ khỏi danh sách (VD 0,3% cũ) thì không lấy làm chuẩn để so.
+      return o && o.picked && o.picked.from && o.tiers.some((x) => x.isPicked) ? o.picked.pct : null;
+    };
+  }, [demo, capitalPlan, resources.accounts]);
+  const st = useMemo(() => (regime ? regimeStats(scoped, regime, resources, { direction, weekPct }) : null), [scoped, regime, resources, direction, weekPct]);
   const groups = useMemo(() => regimeGroupsOf(resources), [resources]);
   const saveRegimes = (next) => onResourcesChange({ ...resources, marketRegimes: next });
   const saveGroups = (next) => onResourcesChange({ ...resources, regimeGroups: next });
@@ -615,7 +790,7 @@ export function MarketRegimePage({ trades: realTrades, resources, onResourcesCha
         {regime ? (
           <span className="field-hint">
             {linkedNames(regime).length ? `Tài khoản: ${linkedNames(regime).join(", ")}` : "Chưa gắn tài khoản nào — chỉ tính lệnh tự chọn chỉ số này."}
-            {direction !== "buy" ? ` · Lệnh Sell: nhóm "${groups[0].label}" (thuận cho Buy) thường là bất lợi cho Sell, nên xem riêng.` : ""}
+            {direction !== "buy" ? " · Luật cổng là cho lệnh Buy — lệnh Sell nên xem riêng." : ""}
           </span>
         ) : null}
       </div>
@@ -642,8 +817,9 @@ export function MarketRegimePage({ trades: realTrades, resources, onResourcesCha
     );
   }
 
-  const recorded = st.states.reduce((n, s) => n + s.count, 0);
+  const recorded = st.recorded;
   const [best, second] = st.states.filter((s) => s.rCount >= REGIME_MIN_CELL).sort((a, b) => b.avgR - a.avgR);
+  const oldStates = activeStates(regime).length;
 
   return (
     <div>
@@ -654,67 +830,75 @@ export function MarketRegimePage({ trades: realTrades, resources, onResourcesCha
       {recorded === 0 ? (
         <div className="empty-state">
           <Globe2 size={28} color="var(--text-dim)" />
-          <p>Chưa có lệnh đã đóng nào tick trạng thái {regime.name}. Mở form lệnh, ở mục 1 chọn trạng thái thị trường chung lúc vào lệnh.</p>
+          <p>Chưa có lệnh đã đóng nào ghi {regime.name} trên hay dưới EMA21. Mở form lệnh, ở mục 1 bấm Trên EMA21 / Dưới EMA21 rồi tick 2 món vĩ mô.</p>
           {st.missing.count ? <p className="field-hint">{st.missing.count} lệnh đã đóng thuộc {regime.name} chưa ghi.</p> : null}
         </div>
       ) : (
         <>
-          <SideHero label={`Khi ${regime.name} ${groups[0].label.toLowerCase()} so với các lúc khác`}
-            a={{ name: `Lệnh vào lúc ${groups[0].label.toLowerCase()}`, s: st.good }} b={{ name: "Lệnh vào các lúc khác", s: st.rest }}>
-            {second && best.avgR > 0 ? <> Trạng thái ăn tốt nhất (từ {REGIME_MIN_CELL} lệnh): <b>{best.label}</b> ({stateName(best, groups)}), {fmtR(best.avgR)} mỗi lệnh.</> : null}
-          </SideHero>
+          <GateBlock st={st} regime={regime} groups={groups} onOpenTrade={onOpenTrade} />
 
-          <div className="regime-group-cards">
-            {st.tones.map((x) => {
-              const g = groupOf(groups, x.id);
-              return (
-                <div key={x.id} className={`regime-group-card ${x.count ? "" : "regime-group-card-empty"}`} style={toneVars(g)}>
-                  <div className="regime-group-card-head"><i>{g.icon}</i>{g.label}<small>{x.count} lệnh</small></div>
-                  <div className={`regime-group-card-wr mono ${statTone(x)}`}>{fmtR(x.avgR)}{x.rCount ? <small> mỗi lệnh</small> : null}</div>
-                  <div className="regime-group-card-foot mono">
-                    <span>Thắng {fmtPct(x.winRate)}</span>
-                    <span>Tổng <b className={statTone(x)}>{x.rCount ? fmtR(x.totalR) : "—"}</b></span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          {st.oldCount ? (
+            <details className="regime-missing regime-old">
+              <summary>Bảng {oldStates} trạng thái cũ — {st.oldCount} lệnh ghi theo kiểu cũ (trước 24/12/2026), số giữ nguyên</summary>
+              <p className="field-hint">Trước khi có luật cổng, mỗi lệnh tick một trong {oldStates} trạng thái và đi vốn theo khung của trạng thái đó. Các bảng dưới đây chỉ đếm những lệnh ấy; lệnh mới ghi bằng hai nút Trên / Dưới EMA21 nằm ở các bảng phía trên.</p>
+              <SideHero label={`Khi ${regime.name} ${groups[0].label.toLowerCase()} so với các lúc khác`}
+                a={{ name: `Lệnh vào lúc ${groups[0].label.toLowerCase()}`, s: st.good }} b={{ name: "Lệnh vào các lúc khác", s: st.rest }}>
+                {second && best.avgR > 0 ? <> Trạng thái ăn tốt nhất (từ {REGIME_MIN_CELL} lệnh): <b>{best.label}</b> ({stateName(best, groups)}), {fmtR(best.avgR)} mỗi lệnh.</> : null}
+              </SideHero>
 
-          <h3 className="block-title" style={{ marginTop: 22 }}>Theo trạng thái</h3>
-          <p className="field-hint" style={{ marginTop: 4, marginBottom: 10 }}>{FEW_NOTE}</p>
-          <div className="table-wrap">
-            <table className="table regime-stats">
-              <thead><tr><th>Trạng thái</th><StatHead /></tr></thead>
-              <tbody>
-                {groups.map((g) => {
-                  const rows = st.states.filter((s) => (s.tone || "neutral") === g.id);
-                  if (!rows.length) return null;
-                  return [
-                    <tr key={`h-${g.id}`} className="regime-group-row" style={toneVars(g)}><td colSpan={5}><i>{g.icon}</i>{g.label}</td></tr>,
-                    ...rows.map((s) => (
-                      <tr key={s.id} className={s.count ? "" : "regime-row-dim"}>
-                        <td className={s.note ? "regime-has-note" : ""} title={s.note || undefined}>
-                          <span className="regime-state-cell"><span className="regime-dot" style={toneVars(groupOf(groups, s.tone || "neutral"))} /><span>{s.label}</span></span>
-                        </td>
-                        <StatCells s={s} />
-                      </tr>
-                    )),
-                  ];
+              <div className="regime-group-cards">
+                {st.tones.map((x) => {
+                  const g = groupOf(groups, x.id);
+                  return (
+                    <div key={x.id} className={`regime-group-card ${x.count ? "" : "regime-group-card-empty"}`} style={toneVars(g)}>
+                      <div className="regime-group-card-head"><i>{g.icon}</i>{g.label}<small>{x.count} lệnh</small></div>
+                      <div className={`regime-group-card-wr mono ${statTone(x)}`}>{fmtR(x.avgR)}{x.rCount ? <small> mỗi lệnh</small> : null}</div>
+                      <div className="regime-group-card-foot mono">
+                        <span>Thắng {fmtPct(x.winRate)}</span>
+                        <span>Tổng <b className={statTone(x)}>{x.rCount ? fmtR(x.totalR) : "—"}</b></span>
+                      </div>
+                    </div>
+                  );
                 })}
-              </tbody>
-            </table>
-          </div>
+              </div>
 
-          <MacroGrid st={st} regime={regime} />
+              <h3 className="block-title" style={{ marginTop: 22 }}>Theo trạng thái</h3>
+              <p className="field-hint" style={{ marginTop: 4, marginBottom: 10 }}>{FEW_NOTE}</p>
+              <div className="table-wrap">
+                <table className="table regime-stats">
+                  <thead><tr><th>Trạng thái</th><StatHead /></tr></thead>
+                  <tbody>
+                    {groups.map((g) => {
+                      const rows = st.states.filter((s) => (s.tone || "neutral") === g.id);
+                      if (!rows.length) return null;
+                      return [
+                        <tr key={`h-${g.id}`} className="regime-group-row" style={toneVars(g)}><td colSpan={5}><i>{g.icon}</i>{g.label}</td></tr>,
+                        ...rows.map((s) => (
+                          <tr key={s.id} className={s.count ? "" : "regime-row-dim"}>
+                            <td className={s.note ? "regime-has-note" : ""} title={s.note || undefined}>
+                              <span className="regime-state-cell"><span className="regime-dot" style={toneVars(groupOf(groups, s.tone || "neutral"))} /><span>{s.label}</span></span>
+                            </td>
+                            <StatCells s={s} />
+                          </tr>
+                        )),
+                      ];
+                    })}
+                  </tbody>
+                </table>
+              </div>
 
-          <RiskDiscipline st={st} groups={groups} onOpenTrade={onOpenTrade} />
+              <MacroGrid st={st} regime={regime} />
+
+              <RiskDiscipline st={st} groups={groups} onOpenTrade={onOpenTrade} />
+            </details>
+          ) : null}
         </>
       )}
 
       {st.missingTrades.length ? (
         <details className="regime-missing">
-          <summary>{st.missingTrades.length} lệnh đã đóng chưa ghi trạng thái {regime.name}</summary>
-          <p className="field-hint">Bấm vào lệnh để mở, rồi bấm Sửa và chọn ở mục 1. Mở chart chỉ số ngày vào lệnh là thấy trạng thái lúc đó.</p>
+          <summary>{st.missingTrades.length} lệnh đã đóng chưa ghi {regime.name} trên hay dưới EMA21</summary>
+          <p className="field-hint">Bấm vào lệnh để mở, rồi bấm Sửa và chọn ở mục 1. Mở chart chỉ số ngày vào lệnh là thấy lúc đó giá nằm trên hay dưới EMA21.</p>
           <div className="mc-worst">
             {[...st.missingTrades].sort((a, b) => (dateKey(b) || "").localeCompare(dateKey(a) || "")).slice(0, 40).map((t) => (
               <button type="button" key={t.id} className="mc-worst-row" onClick={() => onOpenTrade && onOpenTrade(t)}>
