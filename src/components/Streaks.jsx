@@ -2,8 +2,8 @@ import { useMemo, useRef, useState } from "react";
 import { Activity } from "lucide-react";
 import { ResponsiveContainer, ComposedChart, Area, Bar, Cell, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceArea, ReferenceLine } from "recharts";
 import { DashboardFilters } from "./Dashboard.jsx";
-import { SignedBar, TradeList, Verdict } from "./GroupPerf.jsx"; // hai tệp dùng khuôn của nhau, chỉ gọi lúc vẽ nên không vướng vòng import
-import { ChartLegend, StatCard } from "./ui.jsx";
+import { TradeList, Verdict } from "./GroupPerf.jsx"; // hai tệp dùng khuôn của nhau, chỉ gọi lúc vẽ nên không vướng vòng import
+import { ChartLegend, Meter, SignedBar, StatCard } from "./ui.jsx";
 import { ACCENT, GRID, LOSS, MUTED, WIN, tooltipStyle } from "../lib/constants.js";
 import { expandAccountFilter, toFilterList, buildRiskCurve, buildStreakCurve, byCloseOrder, closedOf, closedOfUSD, dateKey, fmt, fmtR, gradeMatches, inRange, streakErrorBreakdown, streakExpectation } from "../lib/helpers.js";
 import { entryRuns } from "../lib/groupPerf.js";
@@ -59,11 +59,6 @@ function RecentStrip({ points, count = 30 }) {
       <div className="streak-meter-cap"><span>{list.length} lệnh gần nhất (cũ → mới)</span><span>xanh thắng · đỏ thua · xám hoà</span></div>
     </>
   );
-}
-
-export function Meter({ ratio, tone }) {
-  const w = Math.max(0, Math.min(1, ratio || 0)) * 100;
-  return <div className="streak-meter"><span style={{ width: `${w}%`, background: tone === "win" ? WIN : tone === "warn" ? ACCENT : LOSS }} /></div>;
 }
 
 export function NowPanel({ curve, risk }) {

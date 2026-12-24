@@ -1,13 +1,14 @@
-import { useState, useMemo } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { LayoutDashboard, ChevronDown, ChevronRight, GraduationCap, Map as MapIcon } from "lucide-react";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, BarChart, Bar, PieChart, Pie, Cell } from "recharts";
 import { ACCENT, GRADE_OPTIONS, GRID, LOSS, MUTED, RANGE_OPTIONS, R_BUCKETS, WEEKDAY_LABEL, WEEKDAY_ORDER, WIN, tooltipCursor, tooltipItemStyle, tooltipLabelStyle, tooltipStyle } from "../lib/constants.js";
 import { ChartCard, MultiFilterSelect, RiskAlertBanner, StatCard } from "./ui.jsx";
-import { CapitalSummaryCard } from "./CapitalPlan.jsx";
+import { CapitalTable, NowCards, RiskCurveRow } from "./DashBlocks.jsx";
 import { JournalTable } from "./JournalTable.jsx";
-import { breakEvenText, gradeOf, readLocalUi, writeLocalUi, symbolStatKey, accountFamily, accountOptions, openTradeIssues, corePlanItems, lessonLevel, avgPillarScore, byCloseOrder, closedOf, closedOfUSD, computeAdvancedMetrics, computeRiskAlerts, dateKey, fmt, fmtHold, fmtMoney, fmtR, groupStats, heatColor, inRange, monthKey, weekdayIndex, sessionOf } from "../lib/helpers.js";
+import { breakEvenText, gradeOf, readLocalUi, writeLocalUi, symbolStatKey, accountFamily, accountOptions, openTradeIssues, corePlanItems, lessonLevel, avgPillarScore, byCloseOrder, closedOf, closedOfUSD, computeAdvancedMetrics, computeRiskAlerts, dateKey, fmt, fmtHold, fmtMoney, fmtR, groupStats, heatColor, inRange, monthKey, periodEnd, weekdayIndex, sessionOf, todayStr } from "../lib/helpers.js";
 import { useAssetFilter } from "../lib/assetGroups.js";
 import { symbolNames } from "../lib/groupPerf.js";
+import { useKeptFilters } from "../lib/useBackNav.js";
 
 const shortDay = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d) ? `${d.slice(8)}/${d.slice(5, 7)}` : d);
 const shortMonth = (k) => (/^\d{4}-\d{2}$/.test(k) ? `T${Number(k.slice(5))}/${k.slice(2, 4)}` : k);
@@ -86,14 +87,14 @@ export function DashboardFilters({ resources, account, onAccount, range, onRange
 // Kế hoạch cấp 1 và Bài học cốt lõi: trước đây thả nguyên danh sách ra đầu Tổng quan, chiếm
 // chỗ mà đọc lướt thì cũng thành nền. Giờ chỉ là hai nút — con số nhắc là có, bấm là vào đúng
 // trang để đọc cho tử tế. Chỉ đếm kế hoạch đang bật và bài học cấp 1.
-function CoreShortcuts({ plans, lessons, onGoToPlans, onGoToLessons }) {
+function CoreShortcuts({ plans, lessons, onGo }) {
   const planCount = useMemo(() => corePlanItems(plans).length, [plans]);
   const lessonCount = useMemo(() => (lessons || []).filter((n) => lessonLevel(n) === 1).length, [lessons]);
   if (!planCount && !lessonCount) return null;
   return (
     <div className="core-shortcuts">
       {planCount ? (
-        <button type="button" className="core-shortcut" onClick={onGoToPlans}>
+        <button type="button" className="core-shortcut" onClick={() => onGo("plans")}>
           <MapIcon size={16} />
           <span className="core-shortcut-text"><b>Kế hoạch cấp 1</b><small>Đọc trước khi vào lệnh</small></span>
           <span className="core-shortcut-count">{planCount}</span>
@@ -101,7 +102,7 @@ function CoreShortcuts({ plans, lessons, onGoToPlans, onGoToLessons }) {
         </button>
       ) : null}
       {lessonCount ? (
-        <button type="button" className="core-shortcut" onClick={onGoToLessons}>
+        <button type="button" className="core-shortcut" onClick={() => onGo("lessons")}>
           <GraduationCap size={16} />
           <span className="core-shortcut-text"><b>Bài học cốt lõi</b><small>Sai là trả giá đắt</small></span>
           <span className="core-shortcut-count">{lessonCount}</span>
@@ -140,31 +141,52 @@ function StatFold({ id, title, children }) {
   );
 }
 
-export function Dashboard({ trades, resources, ledger, problemLogs, account, onAccountChange, onViewTrade, lessons, onGoToLessons, tradingPlans, onGoToPlans, capitalPlan, onGoToCapital, onGoToIssues, onTryNew }) {
-  const [range, setRange] = useState("");
-  const [rangeFrom, setRangeFrom] = useState("");
-  const [rangeTo, setRangeTo] = useState("");
-  const asset = useAssetFilter(trades, resources);
+// onGo(trang, tham số): "report" kèm "week" / "month", "streaks", "capitalplan", "plans", "lessons", "issues".
+export function Dashboard({ trades, resources, ledger, problemLogs, account, onAccountChange, onViewTrade, lessons, tradingPlans, capitalPlan, onGo }) {
+  const [was, keep] = useKeptFilters("dashScope");
+  const [range, setRange] = useState(was[0] || "");
+  const [rangeFrom, setRangeFrom] = useState(was[1] || "");
+  const [rangeTo, setRangeTo] = useState(was[2] || "");
+  const asset = useAssetFilter(trades, resources, was[3] || "");
+  useEffect(() => keep([range, rangeFrom, rangeTo, asset.asset]), [keep, range, rangeFrom, rangeTo, asset.asset]);
   // Chọn nhóm tổng (VD "Forex") thì gom cả các tài khoản bên dưới, không thì luôn ra rỗng.
   const inScope = useMemo(() => accountFamily(resources.accounts, account), [resources.accounts, account]);
-  const scoped = trades.filter((t) => asset.match(t) && (!account || inScope.has(t.account)) && inRange(dateKey(t) || t.entryDate, range, rangeFrom, rangeTo));
   const singleAccount = account ? resources.accounts.find((a) => a.name === account) : null;
   const currencyUnit = singleAccount ? singleAccount.currency : "USD";
-  const closed = singleAccount ? closedOf(scoped) : closedOfUSD(scoped, resources);
-  const riskAlerts = computeRiskAlerts(resources, trades, ledger);
-  const scopeBar = <DashboardFilters asset={asset} resources={resources} account={account} onAccount={onAccountChange} range={range} onRange={setRange} rangeFrom={rangeFrom} rangeTo={rangeTo} onRangeFrom={setRangeFrom} onRangeTo={setRangeTo} />;
+  const allClosed = useMemo(() => {
+    const list = trades.filter((t) => asset.match(t) && (!account || inScope.has(t.account)));
+    return singleAccount ? closedOf(list) : closedOfUSD(list, resources);
+  }, [trades, asset.match, account, inScope, singleAccount, resources]);
+  const today = todayStr(); // để trang mở qua nửa đêm thì "Tháng này", "7 ngày qua" tính lại
+  const closed = useMemo(() => allClosed.filter((x) => inRange(dateKey(x.t), range, rangeFrom, rangeTo)), [allClosed, range, rangeFrom, rangeTo, today]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Bấm một tháng ở bảng "Từng tháng" = đặt ô Thời gian đúng tháng đó; bấm lại thì bỏ.
+  const pickedMonth = range === "custom" && rangeFrom.endsWith("-01") && rangeTo === periodEnd("month", rangeFrom) ? monthKey(rangeFrom) : "";
+  const pickMonth = (k) => {
+    const on = pickedMonth !== k;
+    setRange(on ? "custom" : ""); setRangeFrom(on ? `${k}-01` : ""); setRangeTo(on ? periodEnd("month", `${k}-01`) : "");
+  };
+  const top = (
+    <>
+      <RiskAlertBanner alerts={computeRiskAlerts(resources, trades, ledger)} />
+      <OpenIssuesNote trades={trades} problemLogs={problemLogs} onOpen={() => onGo("issues")} />
+      {account || asset.asset ? <p className="field-hint ov-scope">Ba thẻ và bảng vốn dưới đây tính trên mọi tài khoản, không theo ô lọc.</p> : null}
+      <NowCards trades={trades} resources={resources} onOpenReport={(mode) => onGo("report", mode)} onOpenStreaks={() => onGo("streaks")} />
+      <CapitalTable plan={capitalPlan} trades={trades} resources={resources} onOpen={() => onGo("capitalplan")} />
+      <CoreShortcuts plans={tradingPlans} lessons={lessons} onGo={onGo} />
+      <DashboardFilters asset={asset} resources={resources} account={account} onAccount={onAccountChange} range={range} onRange={setRange} rangeFrom={rangeFrom} rangeTo={rangeTo} onRangeFrom={setRangeFrom} onRangeTo={setRangeTo} />
+    </>
+  );
+  const curveRow = <RiskCurveRow closed={closed} all={allClosed} currency={currencyUnit} month={pickedMonth} onMonth={pickMonth} />;
   if (closed.length === 0) {
     return (
       <div>
-        <RiskAlertBanner alerts={riskAlerts} />
-        <OpenIssuesNote trades={trades} problemLogs={problemLogs} onOpen={onGoToIssues} />
-        <CapitalSummaryCard plan={capitalPlan} trades={trades} resources={resources} onOpen={onGoToCapital} />
-        <CoreShortcuts plans={tradingPlans} lessons={lessons} onGoToPlans={onGoToPlans} onGoToLessons={onGoToLessons} />
-        {scopeBar}
-        <div className="empty-state">
-          <LayoutDashboard size={28} color="var(--text-dim)" />
-          <p>Chưa có lệnh đã đóng để hiển thị tổng quan. Đóng vài lệnh rồi quay lại đây.</p>
-        </div>
+        {top}
+        {allClosed.length ? curveRow : (
+          <div className="empty-state">
+            <LayoutDashboard size={28} color="var(--text-dim)" />
+            <p>{account || asset.asset ? "Chưa có lệnh đã đóng nào trong phạm vi đang lọc." : "Chưa có lệnh đã đóng để hiển thị tổng quan. Đóng vài lệnh rồi quay lại đây."}</p>
+          </div>
+        )}
       </div>
     );
   }
@@ -222,12 +244,7 @@ export function Dashboard({ trades, resources, ledger, problemLogs, account, onA
 
   return (
     <div>
-      <button type="button" className="ov-switch" onClick={onTryNew}><b>Có bản Tổng quan mới, gọn hơn.</b> Bấm để xem thử, lúc nào cũng quay lại bản này được.</button>
-      <RiskAlertBanner alerts={riskAlerts} />
-      <OpenIssuesNote trades={trades} problemLogs={problemLogs} onOpen={onGoToIssues} />
-      <CapitalSummaryCard plan={capitalPlan} trades={trades} resources={resources} onOpen={onGoToCapital} />
-      <CoreShortcuts plans={tradingPlans} lessons={lessons} onGoToPlans={onGoToPlans} onGoToLessons={onGoToLessons} />
-      {scopeBar}
+      {top}
       <h3 className="block-title" style={{ marginTop: 0 }}>Chỉ số quan trọng</h3>
       <p className="field-hint" style={{ marginBottom: 10, marginTop: 4 }}>
         {singleAccount ? `Số liệu hiển thị theo đơn vị tiền tệ của tài khoản "${singleAccount.name}": ${currencyUnit}.` : "Đang gộp nhiều tài khoản — số tiền được quy đổi về USD theo tỷ giá cấu hình ở Tài khoản để cộng được giữa các đơn vị tiền tệ khác nhau."}
@@ -242,8 +259,10 @@ export function Dashboard({ trades, resources, ledger, problemLogs, account, onA
         <StatCard label="Kỳ vọng trung bình / lệnh (R)" value={fmtR(m.expectancyR)} tone={m.netProfitR >= 0 ? "win" : "loss"} />
       </div>
 
+      {curveRow}
+
       {/* Đường cong vốn ngay dưới chỉ số quan trọng: trước đây phải cuộn qua ~30 ô số mới tới */}
-      <div className="chart-row" style={{ marginTop: 14 }}>
+      <div className="chart-row">
         <ChartCard title="Đường cong vốn" subtitle="Lãi/lỗ cộng dồn theo thời gian">
           <ResponsiveContainer>
             <LineChart data={equityData}>

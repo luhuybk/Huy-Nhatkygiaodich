@@ -1,7 +1,8 @@
 import { Fragment, createContext, useCallback, useContext, useId, useState, useEffect, useMemo, useRef } from "react";
 import { Star, X, Trash2, ImagePlus, Link2, Check, ChevronDown, ChevronRight, Image as ImageIcon, AlertCircle, ShieldAlert, Pencil, Plus, SlidersHorizontal, Filter, History } from "lucide-react";
 import { draftText } from "../lib/formDraft.js";
-import { tradeImageShots, canonicalSymbol, cleanFilters, formatVN, looksTelexed, missingFxAccounts, readLocalUi, setFilterList, symbolStatKey, groupResourceOptions, toFilterList, writeLocalUi, accountColor } from "../lib/helpers.js";
+import { ACCENT, LOSS, WIN } from "../lib/constants.js";
+import { tradeImageShots, canonicalSymbol, cleanFilters, fmtR, formatVN, looksTelexed, missingFxAccounts, readLocalUi, setFilterList, symbolStatKey, groupResourceOptions, toFilterList, writeLocalUi, accountColor } from "../lib/helpers.js";
 export { accountColor };
 import { uploadImageFile } from "../lib/storage.js";
 import { imageFromLink } from "../lib/printTrades.js";
@@ -261,6 +262,44 @@ export function FoldForm({ name, label, editKey, always, count, children }) {
       {!editKey && !always ? <button type="button" className="row-btn fold-x" onClick={() => setOpen(false)} title="Gập lại" aria-label="Gập lại"><X size={16} /></button> : null}
     </div>
   );
+}
+
+// Khối gập cuối trang, nhớ đang mở hay gập theo `id` trên thiết bị này.
+export function Fold({ id, title, hint, children }) {
+  const [open, setOpen] = useState(() => readLocalUi(`ovFold:${id}`, "0") === "1");
+  const toggle = () => { const next = !open; setOpen(next); writeLocalUi(`ovFold:${id}`, next ? "1" : "0"); };
+  return (
+    <div className="ov-fold">
+      <button type="button" className="ov-fold-btn" onClick={toggle} aria-expanded={open}>
+        {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}<b>{title}</b><span>{hint}</span>
+      </button>
+      {open ? children : null}
+    </div>
+  );
+}
+
+export const dmy = (d) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(2, 4)}` : "");
+
+// Thanh ngang tính từ vạch 0, mọi dòng chung một thước nên so độ dài là so được R.
+export function SignedBar({ value, min, max }) {
+  const span = max - min || 1;
+  const zero = (-min / span) * 100;
+  const w = (Math.abs(value) / span) * 100;
+  const neg = value < 0;
+  const at = { "--l": `${neg ? zero - w : zero}%`, "--w": `${w}%`, "--z": `${zero}%` };
+  return (
+    <span className="perf-bar" style={at}>
+      <span className="perf-bar-in">
+        <i className={neg ? "neg" : "pos"} />
+        <b className={neg ? "neg" : "pos"}>{fmtR(value)}</b>
+      </span>
+    </span>
+  );
+}
+
+export function Meter({ ratio, tone }) {
+  const w = Math.max(0, Math.min(1, ratio || 0)) * 100;
+  return <div className="streak-meter"><span style={{ width: `${w}%`, background: tone === "win" ? WIN : tone === "warn" ? ACCENT : LOSS }} /></div>;
 }
 
 // Không truyền onChange = chỉ để xem (hộp chi tiết lệnh): rê chuột hay bấm không làm sao nhấp nháy.
@@ -624,12 +663,6 @@ function LinkDupNote({ dup }) {
       </span>
     </span>
   );
-}
-
-// Hộp gắn ảnh ở Nhật ký (ShotPaste.jsx): chưa chọn lệnh nên mọi chỗ đang dùng link này đều phải báo.
-export function LinkUsedNote({ link }) {
-  const others = linkUsedElsewhere(useContext(LinkIndexContext), linkKey(link));
-  return others.length ? <LinkDupNote dup={{ inForm: false, others }} /> : null;
 }
 
 export function ImageOrLink({ link, image, onLinkChange, onImageChange, label }) {

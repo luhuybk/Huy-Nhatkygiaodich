@@ -3,7 +3,8 @@
 import { useMemo, useRef, useState } from "react";
 import { Layers } from "lucide-react";
 import { DashboardFilters } from "./Dashboard.jsx";
-import { dmy, TradeList } from "./GroupPerf.jsx";
+import { TradeList } from "./GroupPerf.jsx";
+import { dmy } from "./ui.jsx";
 import { useAssetFilter } from "../lib/assetGroups.js";
 import { useNavTab } from "../lib/useBackNav.js";
 import { closedOf, closedOfUSD, dateKey, expandAccountFilter, fmtMoney, fmtR, inRange, toFilterList } from "../lib/helpers.js";

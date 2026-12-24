@@ -3,8 +3,8 @@
 import { useMemo, useState } from "react";
 import { LineChart as LineChartIcon } from "lucide-react";
 import { ResponsiveContainer, ComposedChart, LineChart, Area, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceArea, ReferenceLine } from "recharts";
-import { ChartLegend } from "./ui.jsx";
-import { areaLabel, daysBetween, ddDate, ddRange, Meter, TipBox } from "./Streaks.jsx";
+import { ChartLegend, Meter } from "./ui.jsx";
+import { areaLabel, daysBetween, ddDate, ddRange, TipBox } from "./Streaks.jsx";
 import { ACCENT, GRID, LOSS, MUTED } from "../lib/constants.js";
 import { useNavTab } from "../lib/useBackNav.js";
 import { accountColor, accountOptions, todayStr } from "../lib/helpers.js";

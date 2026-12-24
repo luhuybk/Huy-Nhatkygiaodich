@@ -3,9 +3,9 @@
 import { useMemo, useRef, useState } from "react";
 import { TrendingDown } from "lucide-react";
 import { DashboardFilters } from "./Dashboard.jsx";
-import { dmy, SignedBar, TradeList } from "./GroupPerf.jsx";
-import { Fold } from "./Overview.jsx";
+import { TradeList } from "./GroupPerf.jsx";
 import { useTradeTags } from "./TypeTags.jsx";
+import { dmy, Fold, SignedBar } from "./ui.jsx";
 import { useAssetFilter } from "../lib/assetGroups.js";
 import { hasR } from "../lib/groupPerf.js";
 import { closedOf, dateKey, expandAccountFilter, fmtR, inRange, MISTAKE_BASES, MISTAKE_FLAG_SINCE, MISTAKE_MIN_SAMPLE, mistakeBaselineDate, mistakeCost, monthKey, periodOf, shiftPeriod, todayStr } from "../lib/helpers.js";

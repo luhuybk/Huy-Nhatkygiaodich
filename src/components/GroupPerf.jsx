@@ -7,7 +7,7 @@ import { AdvancedMetrics, DashboardFilters } from "./Dashboard.jsx";
 import { JournalTable } from "./JournalTable.jsx";
 import { useTradeTags } from "./TypeTags.jsx";
 import { NowPanel, RiskCharts } from "./Streaks.jsx";
-import { StatCard } from "./ui.jsx";
+import { dmy, SignedBar, StatCard } from "./ui.jsx";
 import { GRID, LOSS, MUTED, structureScoreNumber, WEEKDAY_LABEL, WEEKDAY_ORDER, WIN, tooltipStyle } from "../lib/constants.js";
 import { useAssetFilter } from "../lib/assetGroups.js";
 import { fxPairOf } from "../lib/fxStrength.js";
@@ -16,7 +16,6 @@ import { openNavTab, useNavTab } from "../lib/useBackNav.js";
 import { buildRiskCurve, buildStreakCurve, byCloseOrder, closedOf, closedOfUSD, dateKey, expandAccountFilter, fmtMoney, fmtR, inRange, keyForDim, sortTrades, symbolStatKey, toFilterList, sessionOf } from "../lib/helpers.js";
 import { addLuck, chanceText, currenciesOf, DAY_PARTS, dayPartOf, hasR, MIN_SURE, monthTickLabel, monthTicks, perfLines, perfRows, RECENT, SCORE_BANDS, scoreBandOf, scoreTrend, symbolNames, UNSCORED, verdictOf, VERDICTS } from "../lib/groupPerf.js";
 
-export const dmy = (d) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(2, 4)}` : "");
 const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : "—");
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -47,23 +46,6 @@ export function RBars({ items }) {
 export function Verdict({ row }) {
   const v = VERDICTS[row.verdict];
   return <span className={`perf-tag ${v.tone}`} title={row.nR ? chanceText(row) : "Lệnh chưa ghi Rủi ro (số tiền) nên không tính được R"}>{v.label}</span>;
-}
-
-// Thanh ngang tính từ vạch 0, mọi dòng chung một thước nên so độ dài là so được R.
-export function SignedBar({ value, min, max }) {
-  const span = max - min || 1;
-  const zero = (-min / span) * 100;
-  const w = (Math.abs(value) / span) * 100;
-  const neg = value < 0;
-  const at = { "--l": `${neg ? zero - w : zero}%`, "--w": `${w}%`, "--z": `${zero}%` };
-  return (
-    <span className="perf-bar" style={at}>
-      <span className="perf-bar-in">
-        <i className={neg ? "neg" : "pos"} />
-        <b className={neg ? "neg" : "pos"}>{fmtR(value)}</b>
-      </span>
-    </span>
-  );
 }
 
 const COLUMNS = [

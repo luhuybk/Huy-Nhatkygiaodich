@@ -28,7 +28,8 @@ function stateText(p) {
   }
 }
 
-export function Mt5PlansSection({ resources, now }) {
+// pend = danh sách lệnh chờ EA gửi (useEaData): hẹn đã thành Limit thì SL EA dời tới đâu ghi tới đó
+export function Mt5PlansSection({ resources, pend, now }) {
   const [list, setList] = useState(null);
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState("");
@@ -69,7 +70,10 @@ export function Mt5PlansSection({ resources, now }) {
     .sort((a, b) => (b.doneAt || b.createdAt) - (a.doneAt || a.createdAt));
   if (!active.length && !done.length) return null;
 
+  const slOf = new Map((pend || []).flatMap((a) => ((a && a.orders) || []).map((o) => [String(o.ticket), o.sl > 0 ? Number(o.sl).toFixed(o.digits || 5) : ""])));
   const row = (p) => {
+    const cur = p.state === "limit" && p.ticket ? slOf.get(String(p.ticket)) : undefined; // SL đang đặt trên sàn ("" = không có, undefined = EA chưa báo)
+    const left = cur ? Math.abs(p.entry - cur) / Math.abs(p.entry - p.sl) : 1, moved = Math.abs(left - 1) > 0.01; // còn mấy phần rủi ro lúc hẹn (lot giữ nguyên)
     const warn = p.state === "error" || (p.state === "limit" && !p.cancelReq && p.remindN);
     return (
       <div key={p.id} className={`easl-row ${warn ? "easl-row-warn" : ""}`}
@@ -77,8 +81,8 @@ export function Mt5PlansSection({ resources, now }) {
         <span className="easl-icon">{ICON[p.state] || "•"}</span>
         <span className="easl-no mono">{p.tf === "D" ? "D" : p.tf}</span>
         <span className="easl-sym"><b>{p.exSym}</b> {p.side === "sell" ? "Sell" : "Buy"} <small className="field-hint">{mt5AccountName(p.login, resources, p.tk)}</small></span>
-        <span className="easl-sl mono">{p.entry} · SL {p.sl}</span>
-        <span className="easl-be">{money(p.risk)}</span>
+        <span className="easl-sl mono" title={moved ? `SL lúc hẹn ${p.sl}, EA đã dời` : undefined}>{p.entry} · SL {cur === "" ? "—" : moved ? cur : p.sl}</span>
+        <span className="easl-be" title={moved ? `Lúc hẹn ${money(p.risk)}` : undefined}>{moved ? `~${Math.round(p.risk * left)}$` : money(p.risk)}</span>
         <span className="easl-what">
           {stateText(p)}
           {p.state === "limit" && p.remindN ? <small> · đã nhắc {p.remindN} lần</small> : null}

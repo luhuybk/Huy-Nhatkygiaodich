@@ -133,6 +133,20 @@ export function attachSpreads(log, trades) {
   return out;
 }
 
+// SL lúc ĐẶT của một lệnh chờ Exness còn treo — EA v3 dời SL ngay trên lệnh chờ nên sàn chỉ còn SL hiện tại. Lấy ở lần bấm xác
+// nhận đúng tài khoản + mã + chiều + giá chờ, sát lúc sàn ghi nhận lệnh; không có thì lần bấm nút điền trong 15 phút trước đó.
+// null = đặt trên điện thoại, hoặc đã sửa giá chờ sau khi đặt.
+export function pendFirstSl(log, { login, symbol, side, price, setup, digits }) {
+  const k = symKey(symbol), at = Number(setup) * 1000, tol = 0.6 * 10 ** -(Number(digits) || 5);
+  const near = (list, px, from, to) => list
+    .filter((r) => String(r.tk) === String(login) && symKey(r.sym) === k && r.side === side && numPx(r.sl) > 0
+      && Math.abs(numPx(r[px]) - price) <= tol && r.at >= at + from && r.at <= at + to)
+    .reduce((a, b) => (!a || Math.abs(b.at - at) < Math.abs(a.at - at) ? b : a), null);
+  const rows = (Array.isArray(log) ? log : []).filter((r) => r && Number(r.at) > 0);
+  const hit = near(rows.filter((r) => r.kind === "click"), "open", -120e3, 120e3) || near(rows.filter((r) => r.kind !== "click" && r.pend), "entry", -900e3, 60e3);
+  return hit ? numPx(hit.sl) : null;
+}
+
 // ── Trượt giá & đuổi giá ───────────────────────────────────────────────────────────────────────────────────────────
 // Một lệnh thị trường đi qua 4 mốc giá:  kế hoạch (entry Fib) → lúc bấm nút điền → lúc bấm XÁC NHẬN trên sàn → khớp thật.
 //   · ĐUỔI GIÁ  = giá lúc vào (bấm xác nhận, chưa có thì lúc bấm nút điền) so với entry kế hoạch. Dương = vào tệ hơn kế

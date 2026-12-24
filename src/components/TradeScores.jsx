@@ -3,8 +3,9 @@
 import { useMemo, useRef, useState } from "react";
 import { Target } from "lucide-react";
 import { DashboardFilters } from "./Dashboard.jsx";
-import { RBars, SignedBar, TradeList, Verdict } from "./GroupPerf.jsx";
+import { RBars, TradeList, Verdict } from "./GroupPerf.jsx";
 import { useTradeTags } from "./TypeTags.jsx";
+import { SignedBar } from "./ui.jsx";
 import { useAssetFilter } from "../lib/assetGroups.js";
 import { GRADE_OPTIONS } from "../lib/constants.js";
 import { gradeOf, byCloseOrder, closedOf, closedOfUSD, dateKey, expandAccountFilter, fmtR, inRange, toFilterList } from "../lib/helpers.js";

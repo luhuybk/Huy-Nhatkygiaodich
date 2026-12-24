@@ -16,7 +16,7 @@ const ROWS = [
   { key: "winRate", label: "Winrate", get: (s) => s.winRate, fmt: (v) => (v === null ? "—" : `${v.toFixed(0)}%`), better: "high" },
   { key: "wl", label: "Thắng / Thua / Hòa", get: (s) => s, fmt: (s) => (s.closed ? `${s.win} / ${s.loss} / ${s.be}` : "—") },
   { key: "totalR", label: "Tổng R", get: (s) => s.totalR, fmt: (v) => fmtR(v), tone: true, better: "high" },
-  { key: "avgR", label: "R mỗi lệnh", get: (s) => s.avgR, fmt: (v) => fmtR(v), tone: true, better: "high" },
+  { key: "avgR", label: "RR trung bình", get: (s) => s.avgR, fmt: (v) => fmtR(v), tone: true, better: "high" },
   { key: "profit", label: "Lãi/lỗ (USD)", get: (s) => s.profit, fmt: (v) => (v === null ? "—" : fmt(v)), tone: true, better: "high" },
 ];
 

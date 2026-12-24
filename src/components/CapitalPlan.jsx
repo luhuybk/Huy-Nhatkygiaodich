@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useRef, useState } from "react";
-import { Bell, CalendarClock, Check, ChevronDown, ChevronLeft, ChevronRight, CornerDownRight, Pencil, Plus, Scale, Send, Shield, Split, TrendingUp, Wallet, X } from "lucide-react";
+import { Bell, Check, ChevronDown, ChevronLeft, ChevronRight, CornerDownRight, Pencil, Plus, Scale, Send, Shield, Split, TrendingUp, Wallet, X } from "lucide-react";
 import { BlurInput, ConfirmButton, Field, MoneyInput, parseMoney as parseAmount, useAutoFocus, useStickyTab } from "./ui.jsx";
 import { CURRENCIES } from "../lib/constants.js";
 import { emptyCapitalPickReminder, fmtMoney, formatVN, todayStr, uid, WEEKDAY_CODES } from "../lib/helpers.js";
@@ -13,7 +13,6 @@ import {
   depositIn, requiredMonthlyR, simulateRoadmap, snapshotPlanAt, ymAdd, ymDiff, RISK_SLACK,
 } from "../lib/capital.js";
 
-const DD_LABEL = { ok: "Ổn", warn: "Cảnh báo", cut: "Giảm risk" };
 const WEEKDAY_FULL = { T2: "Thứ 2", T3: "Thứ 3", T4: "Thứ 4", T5: "Thứ 5", T6: "Thứ 6", T7: "Thứ 7", CN: "Chủ nhật" };
 
 const ddmm = (d) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : "");
@@ -1624,72 +1623,6 @@ export function CapitalPlanPage({ plan, onChange, trades, resources, slReminderS
       </p>
 
       <PickReminderCard settings={slReminderSettings} onChange={onSlReminderSettingsChange} />
-    </div>
-  );
-}
-
-// Thẻ trên Tổng quan: mỗi mảng một ô riêng — mức đang đi to rõ, 1R bao nhiêu tiền, sụt vốn ra sao.
-
-export function CapitalSummaryCard({ plan, trades, resources, onOpen }) {
-  const today = todayStr();
-  const week = thisWeekKey(today);
-  const rows = useMemo(() => (plan ? marketDisplayOrder(plan, resources.accounts || []).map(({ m, parentId }) => {
-    const p = pickedTier(plan, m.id, week);
-    const dd = marketDrawdown(plan, m, trades, resources);
-    const stats = marketRStats(m, trades, resources.accounts || [], today, plan);
-    return { m, parentId, pct: p.pct, money: p.pct === null ? null : tierMoney(m, p.pct), dd, stats, sug: suggestNextTier(plan, m, stats, dd, today) };
-  }) : []), [plan, trades, resources, week, today]);
-  if (!plan || !rows.length) return null;
-  const missing = isWeekend(today) ? marketsMissingNextPick(plan, today) : [];
-  // Mảng chính trước, tài khoản phụ sau — nhìn là biết đâu là tiền thật, đâu là chơi nhẹ. Mảng tách
-  // theo nhóm tài sản đứng ngay sau mảng chung của cùng tài khoản.
-  const ordered = rows;
-  return (
-    <div className="cap-summary">
-      <div className="cap-summary-top">
-        <Scale size={16} />
-        <b>Phân bổ vốn tuần này</b>
-        <span className="cap-summary-week">{weekLabel(week)}</span>
-        {missing.length ? <span className="cap-summary-due"><CalendarClock size={12} /> Chưa chọn mức tuần sau: {missing.map((m) => m.name).join(", ")}</span> : null}
-        <button type="button" className="cap-summary-open" onClick={onOpen}>Mở bảng phân bổ <ChevronRight size={13} /></button>
-      </div>
-      <div className="cap-tiles">
-        {ordered.map(({ m, parentId, pct, money, dd, stats, sug }) => {
-          const isHold = pct !== null && pct === m.holdTier;
-          const barW = Math.min(100, (dd.pct / (plan.ddCutPct || 12)) * 100);
-          return (
-            <button type="button" key={m.id} onClick={onOpen} style={marketColorStyle(m, resources.accounts)}
-              className={`cap-tile cap-tile-${dd.level} ${m.side ? "cap-tile-side" : ""} ${isHold ? "cap-tile-hold" : ""} ${marketColor(m, resources.accounts) ? "has-mk" : ""}`}>
-              <span className="cap-tile-head">
-                <span className="cap-tile-name">{parentId ? <CornerDownRight size={12} className="cap-child-mark" /> : null}{marketColor(m, resources.accounts) ? <span className="cap-mk-dot" /> : null}{m.name}</span>
-                {m.side ? <small className="cap-side-tag">phụ</small> : null}
-                <span className={`cap-tile-status cap-tile-status-${dd.level}`}>{DD_LABEL[dd.level]}</span>
-              </span>
-              <span className="cap-tile-pct mono">
-                {fmtPctVN(pct)}
-                {isHold ? <small className="cap-tile-holdtag"><Shield size={11} /> cầm chừng</small> : null}
-              </span>
-              <span className="cap-tile-r mono">1R = {money === null ? "—" : fmtMoney(money, m.currency)}</span>
-              <span className="cap-tile-dd">
-                <span className="cap-tile-track"><span className="cap-tile-fill" style={{ width: `${barW}%` }} /></span>
-                <span className="mono">↓ {fmtPctVN(dd.pct, 1)}</span>
-              </span>
-              {dd.lossStreak >= 2 ? <span className="cap-tile-streak">Thua {dd.lossStreak} lệnh liên tiếp</span> : null}
-              {stats.linked ? (
-                <span className="cap-tile-rline mono">
-                  {R_WINDOWS.map((w) => {
-                    const x = stats.windows[w.key];
-                    return <span key={w.key} className={x.n ? (x.r > 0 ? "cap-rp-r-pos" : x.r < 0 ? "cap-rp-r-neg" : "") : "cap-rp-r-empty"}>{w.weeks}T {x.n ? fmtRVN(x.r) : "—"}</span>;
-                  })}
-                </span>
-              ) : null}
-              {sug && (sug.action === "up" || sug.action === "down") ? (
-                <span className={`cap-tile-sug cap-tile-sug-${sug.action}`}>Gợi ý tuần sau {sug.action === "up" ? "▲" : "▼"} {fmtPctVN(sug.pct)}</span>
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
     </div>
   );
 }

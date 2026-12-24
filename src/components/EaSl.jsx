@@ -4,6 +4,7 @@
 //   eaWatch                         cảnh báo "EA chưa báo SL" đang mở, lệnh đã đóng tra từ hộp chờ
 //   slHist:<login>:<ticket>         lịch sử SL từng lệnh (giữ luôn)
 //   thinktraderSl                   bảng SL tài khoản ThinkTrader (không có EA, bot chỉ nhắc dời tay) — scripts/thinktrader-sl.mjs
+//   mt5Pending:<login>              lệnh chờ chưa khớp của từng tài khoản — mục ⏳ Lệnh chờ, components/Mt5Pending.jsx
 //   mt5Plans                        lệnh hẹn (hẹn lệnh thứ 2, EA v2.99) — mục 🗓 Lệnh hẹn, components/Mt5Plans.jsx
 //   thinktraderSlDone               ô tick "Đã dời" của bạn trên web: { <ticket>: { key: "<nến>|<SL mới>", at: ms } }
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -12,6 +13,9 @@ import { computeResult, editRow, fmtR, readLocalUi, safeGet, safeList, writeLoca
 import { DetailGroup, Field, Switch } from "./ui.jsx";
 import { VnSlSection } from "./VnSl.jsx";
 import { Mt5PlansSection } from "./Mt5Plans.jsx";
+import { PendingSection } from "./Mt5Pending.jsx";
+import { PENDING_PREFIX, pendCount } from "../lib/pendOrders.js";
+import { autoEntryType } from "../lib/spreadLog.js";
 import { isCryptoSymbol, nextRecheck, normTf, sessionRuleOf, vnTime } from "../../supabase/functions/_shared/alertRecheck.ts";
 import { shortSymbol } from "../../supabase/functions/_shared/mt5Fill.ts";
 import { openPositions, slAfter, SL_ICON } from "../../supabase/functions/_shared/slBoard.ts";
@@ -24,7 +28,7 @@ const dt = (sec) => {
   const x = new Date(sec * 1000 + 7 * 3600 * 1000);
   return `${pad(x.getUTCHours())}:${pad(x.getUTCMinutes())} ${pad(x.getUTCDate())}/${pad(x.getUTCMonth() + 1)}`;
 };
-const tfLabel = (tf) => (tf === "D1" ? "D" : tf || "");
+export const tfLabel = (tf) => (tf === "D1" ? "D" : tf || "");
 const orderNo = (p) => Number(String(p.no || "").split("/")[0]) || 999;
 
 export function mt5AccountName(login, resources, fallback) {
@@ -34,10 +38,13 @@ export function mt5AccountName(login, resources, fallback) {
 
 // Tải dòng bảng SL + trạng thái canh chừng; tải lại mỗi phút khi tab đang mở
 export function useEaData(active = true) {
-  const [st, setSt] = useState({ rows: null, watch: null, tt: null, at: 0 });
+  const [st, setSt] = useState({ rows: null, watch: null, tt: null, pend: null, pendAt: 0, at: 0 });
   const load = useCallback(async () => {
-    const [rows, watch, tt, ttDone] = await Promise.all([safeList("slMove:"), safeGet(EA_WATCH_KEY, null), safeGet(TT_SL_KEY, null), safeGet(TT_DONE_KEY, null)]);
-    setSt({ rows: rows ? rows.map((r) => r.value).filter(Boolean) : null, watch: watch || {}, tt: tt || null, ttDone: ttDone || {}, at: Date.now() });
+    const [rows, watch, tt, ttDone, pend] = await Promise.all([safeList("slMove:"), safeGet(EA_WATCH_KEY, null), safeGet(TT_SL_KEY, null), safeGet(TT_DONE_KEY, null), safeList(PENDING_PREFIX)]);
+    const values = (list) => list.map((r) => r.value).filter(Boolean);
+    // Lệnh chờ tải hỏng thì giữ danh sách đang hiện (có ghi giờ EA báo), đừng để thành "không có lệnh chờ"
+    const at = Date.now();
+    setSt((old) => ({ rows: rows ? values(rows) : null, watch: watch || {}, tt: tt || null, ttDone: ttDone || {}, pend: pend ? values(pend) : old.pend, pendAt: pend ? at : old.pendAt, at }));
   }, []);
   useEffect(() => {
     if (!active) return undefined;
@@ -53,6 +60,14 @@ export function useEaData(active = true) {
 
 const closedTickets = (trades) => new Set((trades || []).filter((t) => t && t.ticket && (t.exitDate || t.mt5Closed)).map((t) => String(t.ticket)));
 
+// Lệnh Limit đã khớp: giờ ĐẶT (giây UTC) — EA v3.02 đếm nến đầu từ lúc này. Gói khớp của EA có lúc thiếu kiểu lệnh và giờ đặt, khi đó
+// lấy lúc bấm nút xác nhận trên Exness.
+function limitSetup(t) {
+  const mo = t.mt5Order || {}, click = (t.spreadInfo && t.spreadInfo.click) || {};
+  if ((mo.type || autoEntryType(t)) !== "limit") return 0;
+  return mo.setup > 0 ? mo.setup : click.at > 0 ? Math.floor(click.at / 1000) : 0;
+}
+
 // Lệnh đang mở theo EA; lệnh trong nhật ký đã có ngày thoát (EA báo đóng / tự điền) thì bỏ.
 // Tài khoản ThinkTrader (không có EA, chỉ có mốc khớp lệnh) nằm ở mục riêng — bỏ khỏi đây.
 export function eaPositions(data, trades) {
@@ -60,7 +75,9 @@ export function eaPositions(data, trades) {
   const closed = closedTickets(trades);
   const gone = (data.watch && data.watch.closed) || {};
   const tt = data.tt && data.tt.login;
-  return openPositions(data.rows, (login, ticket) => login === tt || closed.has(String(ticket)) || !!gone[`${login}:${ticket}`]);
+  const setups = new Map((trades || []).filter((t) => t && t.ticket).map((t) => [String(t.ticket), limitSetup(t)]));
+  return openPositions(data.rows, (login, ticket) => login === tt || closed.has(String(ticket)) || !!gone[`${login}:${ticket}`])
+    .map((p) => ({ ...p, setupAt: setups.get(String(p.ticket)) || 0 }));
 }
 
 // ───────────── ThinkTrader: nhắc dời SL tay ─────────────
@@ -210,10 +227,12 @@ export function eaSummary(data, trades, resources, settings) {
   const alarms = activeAlarms(data).filter(([login]) => !hide.includes(login));
   const warn = alarms.length ? ` · ⚠️ EA ${alarms.map(([login]) => mt5AccountName(login, resources, (pos.find((p) => p.login === login) || {}).accountName)).join(", ")} chưa báo` : "";
   const off = watchCfg(settings && settings.eaWatch).enabled ? "" : " · đang tắt canh EA";
-  if (!pos.length) return `Không có lệnh EA đang mở${warn}${off}${tt}`;
+  const waiting = pendCount(data.pend, hide);
+  const pend = waiting ? ` · ⏳ ${waiting} lệnh chờ` : "";
+  if (!pos.length) return `Không có lệnh EA đang mở${pend}${warn}${off}${tt}`;
   const accs = new Set(pos.map((p) => p.login)).size;
   const noSl = pos.filter((p) => !p.marker && !(p.sl > 0)).length;
-  return `${accs} tài khoản · ${pos.length} lệnh · đã BE ${pos.filter((p) => p.be).length}/${pos.length}${noSl ? ` · ⚠️ ${noSl} lệnh chưa có SL` : ""}${warn}${off}${tt}`;
+  return `${accs} tài khoản · ${pos.length} lệnh · đã BE ${pos.filter((p) => p.be).length}/${pos.length}${noSl ? ` · ⚠️ ${noSl} lệnh chưa có SL` : ""}${pend}${warn}${off}${tt}`;
 }
 
 function groupByAccount(pos, resources) {
@@ -229,7 +248,8 @@ function groupByAccount(pos, resources) {
 // Nến kế tiếp EA sẽ báo / dời SL — cùng hàm giờ nến với canh chừng EA trên máy chủ (nextRecheck, phiên riêng theo mã như
 // EA v2.92), để đối chiếu: tới giờ đó mà bảng SL không có dòng nến mới là EA và hệ thống lệch nhau.
 //   late  = nến đã đóng sau lần báo cuối mà EA chưa báo (0 = không có)
-//   skip  = nến kế là nến đầu sau khi vào lệnh, EA bỏ qua (InpSkipBars = 1) → kéo thật từ `after`
+//   skip  = nến kế là nến đầu sau khi vào lệnh, EA bỏ qua (InpSkipBars = 1) → kéo thật từ `after`. Lệnh Limit tính từ lúc
+//           ĐẶT (TooNew trong EA v3.02): đã chờ qua nến khác rồi mới khớp thì nến khớp đóng là kéo luôn
 // Trả null (cột hiện —) khi không tính trước được: khung lạ, hoặc mã ngoài nhóm canh chừng (cổ phiếu…) ở khung dưới D —
 // EA dựng nến từ nến H1 có giao dịch nên phần lớn mốc nến trong ngày của cổ phiếu không có dòng nào.
 export function eaNextPlan(p, now) {
@@ -242,11 +262,12 @@ export function eaNextPlan(p, now) {
   // nến đó coi như xong, nến kế tiếp tính từ sau nó
   const next = nextRecheck(tf, Math.max(now, (p.bar || 0) * 1000), sym).close;
   // Dòng mốc khớp giữ 3 ngày nên lệnh còn trong nến đầu luôn có openedAt, kể cả khi dòng mới nhất là 📍 lúc EA khởi động
-  const skip = !!p.openedAt && nextRecheck(tf, p.openedAt * 1000, sym).close === next;
+  const from = p.openedAt && p.setupAt ? Math.min(p.setupAt, p.openedAt) : p.openedAt;
+  const skip = !!from && nextRecheck(tf, from * 1000, sym).close === next;
   return { tf, basis, next, late: lastMissedClose(p, now, 0), skip, after: skip ? nextRecheck(tf, next, sym).close : 0 };
 }
 
-const leftText = (ms) => {
+export const leftText = (ms) => {
   const m = Math.max(0, Math.round(ms / 60000));
   if (m < 60) return `còn ${m}p`;
   if (m < 48 * 60) return `còn ${Math.floor(m / 60)}g${m % 60 ? pad(m % 60) : ""}`;
@@ -391,8 +412,13 @@ export function EaSlBody({ settings, onChange, resources, trades, data, vn }) {
           <p className="plan-hint">
             Cột <b>⏭</b> là giờ nến kế tiếp đóng — lúc EA sẽ dời/giữ SL — tính bằng cùng bảng phiên với EA v2.92: Forex, vàng, bạc, khí theo
             nến 17:00 New York; đồng, nhôm, niken, chì, kẽm theo phiên London 01:00; XPT, XPD, dầu theo phiên New York 18:00 (Brent T3–T6 20:00);
-            crypto từ 0h UTC. Lệnh mới khớp thì EA bỏ qua nến đầu. Tới giờ đó mà dòng của lệnh không đổi sang nến mới (cột hiện
+            crypto từ 0h UTC. Lệnh mới khớp thì EA bỏ qua nến đầu; riêng lệnh Limit đã chờ qua nến khác rồi mới khớp thì nến khớp đóng là EA kéo luôn. Tới giờ đó mà dòng của lệnh không đổi sang nến mới (cột hiện
             <code>⏳ chờ EA báo</code>) là EA và hệ thống lệch nhau. Rê chuột vào giờ để xem lệnh tính theo phiên nào.
+          </p>
+          <p className="plan-hint">
+            <b>⏳ Lệnh chờ</b>: lệnh Limit chưa khớp cũng được EA trông. Nến chứa lúc đặt thì để yên, từ nến sau trở đi mỗi lần nến đóng EA tính SL theo
+            2 nến gần nhất: tốt hơn SL đang đặt thì dời ngay trên lệnh chờ (lot giữ nguyên, nên khớp mà thua thì mất ít hơn 1R), đã qua giá chờ thì huỷ
+            lệnh và báo Telegram. Lúc đặt mà SL theo nến đã qua giá chờ sẵn thì EA chỉ nhắc. Lệnh Stop và lệnh chưa có SL thì EA không đụng tới.
           </p>
           <Field label="Báo sau giờ đóng nến (phút)">
             <GraceInput value={cfg.graceMin} onCommit={(n) => setCfg({ graceMin: n })} />
@@ -417,7 +443,8 @@ export function EaSlBody({ settings, onChange, resources, trades, data, vn }) {
           ))}
         </p>
       ) : null}
-      <Mt5PlansSection resources={resources} now={now} />
+      <PendingSection data={data} resources={resources} trades={trades} hide={cfg.hide} shown={groups.map((g) => g.login)} onHide={hideAcc} now={now} />
+      <Mt5PlansSection resources={resources} pend={data.pend} now={now} />
       <ThinkTraderSl data={data} trades={trades} now={now} />
       <VnSlSection trades={trades} resources={resources} now={now} {...(vn || {})} />
       <EaStats trades={trades} resources={resources} />

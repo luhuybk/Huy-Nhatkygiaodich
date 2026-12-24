@@ -1,17 +1,15 @@
 // Bảng lệnh dùng chung: trang Nhật ký và danh sách lệnh ở các trang phân tích.
-// Máy tính: Mã + Symbol đứng yên bên trái khi kéo ngang, mỗi lượt vẽ 80 dòng, cuộn gần hết thì vẽ tiếp.
-// Điện thoại: mỗi lệnh hai dòng, không phải kéo ngang.
-import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, startTransition, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, ArrowUpDown, Pencil, StickyNote } from "lucide-react";
 import { AccountTag, ConfirmButton, ImagePreviewStrip as Strip } from "./ui.jsx";
 import { TypeTags, useTradeTags } from "./TypeTags.jsx";
 import { assetGroupInfo, assetGroupOf } from "../lib/assetGroups.js";
 import { chaseOf, entryTypeLabel, fmtSlip, fmtSpreadPct, slipOf, slipText, spreadPctOf, spreadTone, spreadToneClass } from "../lib/spreadLog.js";
 import { GRADE_OPTIONS } from "../lib/constants.js";
-import { isExiting, avgPillarScore, brokerPending, computeResult, fmtMoney, fmtR, missingCompletionFields, openTradeIssues, readLocalUi, reviewState, tradeCompletion, tradeCurrency, tradeImageShots, tradeProfitUSD, writeLocalUi } from "../lib/helpers.js";
+import { isExiting, avgPillarScore, brokerPending, computeResult, fmtMoney, fmtR, missingCompletionFields, openTradeIssues, reviewState, tradeCompletion, tradeCurrency, tradeImageShots, tradeProfitUSD } from "../lib/helpers.js";
 
 // Ô trống trước đây là dấu gạch ngang đậm ngang chữ thật; giờ lùi hẳn ra sau để mắt bỏ qua.
-export const EMPTY = <span className="cell-empty">·</span>;
+const EMPTY = <span className="cell-empty">·</span>;
 
 // Các cột có thể bấm để sắp xếp — key khớp với tradeSortValue() ở helpers.js.
 // `num` = căn phải + chữ số đều bề ngang để so sánh theo cột. `soft` = dữ liệu ngữ cảnh, làm mờ
@@ -63,20 +61,6 @@ export function normalizeJournalColumns(value) {
   return known.length ? known : JOURNAL_COLUMN_IDS;
 }
 
-// Kết quả đứng ngay sau tên mã thì mở bảng là thấy, khỏi kéo ngang. Tắt được ở nút Cột; tệp CSV giữ thứ tự cũ.
-const RESULT_FIRST = ["code", "symbol", "direction", "rr", "profit", "status"];
-const FIRST_KEY = "journalResultFirst";
-let resultFirst = String(readLocalUi(FIRST_KEY, true)) !== "false";
-const firstSubs = new Set();
-export const setResultFirst = (on) => { resultFirst = on; writeLocalUi(FIRST_KEY, on); firstSubs.forEach((f) => f()); };
-export const useResultFirst = () => useSyncExternalStore((cb) => { firstSubs.add(cb); return () => firstSubs.delete(cb); }, () => resultFirst);
-
-const narrowMq = typeof window !== "undefined" && window.matchMedia ? window.matchMedia("(max-width: 720px)") : null;
-export const useNarrow = () => useSyncExternalStore(
-  (cb) => { if (narrowMq) narrowMq.addEventListener("change", cb); return () => { if (narrowMq) narrowMq.removeEventListener("change", cb); }; },
-  () => !!(narrowMq && narrowMq.matches)
-);
-
 // Chừa một chút dưới đáy để bảng không dán sát mép, và một sàn tối thiểu để màn hình thấp
 // (hoặc bàn phím ảo che mất) không bóp bảng còn hai dòng.
 const TABLE_BOTTOM_GAP = 20;
@@ -106,22 +90,17 @@ function useFitToViewport(ref, on) {
   });
 }
 
-// Vẽ dần: 400 lệnh × 22 cột là hơn 26.000 phần tử, vẽ hết một lượt thì mở trang và gõ ô tìm đều khựng.
-// `keep`: bảng chính nhớ số dòng đã vẽ, để sửa một lệnh ở giữa bảng rồi quay lại thì chỗ đó vẫn còn mà cuộn tới.
-const STEP = 80;
-let kept = { sig: "", n: STEP };
-function useGrowingRows(total, sig, keep) {
-  const [state, setState] = useState(() => (keep && kept.sig === sig ? kept : { sig, n: STEP }));
-  const cur = state.sig === sig ? state : { sig, n: STEP };
-  if (keep) kept = cur;
-  const more = useRef(null);
+// 400 lệnh × 22 cột là hơn 26.000 phần tử, vẽ hết một lượt thì mở trang và gõ ô tìm đều khựng: vẽ phần đầu trước, phần còn
+// lại vẽ tiếp ngay sau đó lúc máy rảnh. Bảng chính đã vẽ đủ rồi mà quay lại (sửa xong một lệnh) thì vẽ đủ luôn để cuộn về chỗ cũ.
+const FIRST_ROWS = 60;
+let drawnSig = "";
+function useRowCount(total, sig, keep) {
+  const [full, setFull] = useState(keep ? drawnSig : "");
   useEffect(() => {
-    if (!more.current) return undefined;
-    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) setState({ sig, n: cur.n + STEP }); });
-    io.observe(more.current);
-    return () => io.disconnect();
-  }, [sig, cur.n, total]);
-  return [Math.min(cur.n, total), more];
+    if (full !== sig) startTransition(() => setFull(sig));
+    else if (keep) drawnSig = sig;
+  }, [full, sig, keep]);
+  return full === sig ? total : Math.min(FIRST_ROWS, total);
 }
 
 const NO_RES = { checklistItems: [] };
@@ -197,7 +176,7 @@ const CELL = {
     const c = tradeCompletion(t);
     const running = !isExiting(t);
     return {
-      v: <>{c.percent < 100 ? <AlertCircle size={11} style={{ verticalAlign: -1, marginRight: 3 }} color="var(--loss)" /> : null}{running && c.percent === 100 ? "đủ" : `${c.percent}%`}</>,
+      v: <>{c.percent < 100 ? <AlertCircle size={11} style={{ verticalAlign: -1, marginRight: 3 }} color="var(--loss)" /> : null}{c.percent}%</>,
       cls: `mono ${c.percent >= 80 ? "text-win" : c.percent < 40 ? "text-loss" : ""}`,
       title: c.percent < 100 ? `${c.done}/${c.total} mục${running ? " phần vào lệnh" : ""} — Còn thiếu: ${missingCompletionFields(t).join(", ")}`
         : running ? "Đủ phần vào lệnh. Phần thoát điền khi đóng lệnh." : `${c.done}/${c.total} mục — Đã hoàn thành đủ`,
@@ -221,21 +200,21 @@ function IssueFlag({ trade }) {
   return list.length ? <span className="issue-flag" title={list.map((i) => `${i.type || "Vấn đề"}: ${i.what || "chưa ghi"}`).join("\n")}>⚠ {list.length}</span> : null;
 }
 
-const Row = memo(function Row({ t, res, tagsOf, cols, pins, checked, act, can }) {
+const Row = memo(function Row({ t, res, tagsOf, cols, checked, act, can }) {
   const x = { res, tagsOf, r: computeResult(t) };
   return (
     <tr data-open={can.open ? "" : undefined} data-trade={t.id} onClick={can.open ? (e) => act.current.click(t, e) : undefined} className={t.hasLesson ? "row-has-lesson" : ""}
-      style={can.open ? undefined : { cursor: "default" }} title={can.both ? "Bấm để xem chi tiết · bấm đúp để sửa" : undefined}>
+      title={can.both ? "Bấm để xem chi tiết · bấm đúp để sửa" : undefined}>
       {can.select ? (
-        <td className="jt-pin jt-check" onClick={(e) => e.stopPropagation()}>
+        <td onClick={(e) => e.stopPropagation()}>
           <input type="checkbox" checked={checked} onChange={() => act.current.toggle(t.id)} aria-label="Chọn lệnh" />
         </td>
       ) : null}
       {cols.map((col) => {
         const c = CELL[col.id](t, x);
         return (
-          <td key={col.id} title={c.title} onClick={c.stop ? (e) => e.stopPropagation() : undefined} style={{ ...c.style, ...pins[col.id] }}
-            className={`${pins[col.id] ? "jt-pin" : ""} ${c.cls || ""} ${col.num ? "cell-num" : ""} ${col.soft ? "cell-soft" : ""} ${col.strong ? "cell-strong" : ""}`.trim()}>
+          <td key={col.id} title={c.title} onClick={c.stop ? (e) => e.stopPropagation() : undefined} style={c.style}
+            className={`${c.cls || ""} ${col.num ? "cell-num" : ""} ${col.soft ? "cell-soft" : ""} ${col.strong ? "cell-strong" : ""}`.trim()}>
             {c.v}
           </td>
         );
@@ -250,44 +229,18 @@ const Row = memo(function Row({ t, res, tagsOf, cols, pins, checked, act, can })
   );
 });
 
-const dayMonth = (s) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)}` : "");
-const Card = memo(function Card({ t, res, act, can }) {
-  const x = { res, r: computeResult(t) };
-  const m = moneyOf(t, x);
-  return (
-    <div className={`jcard ${t.hasLesson ? "row-has-lesson" : ""}`} data-trade={t.id} role={can.open ? "button" : undefined} tabIndex={can.open ? 0 : undefined}
-      onClick={can.open ? () => act.current.open(t) : undefined} onKeyDown={can.open ? (e) => { if (e.key === "Enter") act.current.open(t); } : undefined}>
-      <div className="jcard-line">
-        <b>{t.symbol || "—"}</b>
-        <span className={`dir-pill ${t.direction}`}>{t.direction === "buy" ? "Buy" : "Sell"}</span>
-        {t.homeRun ? <span className="homerun-tag">🚀</span> : null}
-        <IssueFlag trade={t} />
-        {x.r.status === "open" ? <span className="jcard-end">{statusPill(x.r)}</span> : <b className={`jcard-end mono ${rTone(x.r.rr)}`}>{x.r.rr === null ? "—" : fmtR(x.r.rr)}</b>}
-      </div>
-      <div className="jcard-line jcard-sub">
-        <span className="mono">{dayMonth(t.entryDate)}</span>
-        {t.account ? <AccountTag name={t.account} accounts={res.accounts} /> : null}
-        <span className="mono">{t.code}</span>
-        <span className={`jcard-end mono ${m.cls}`}>{m.value === null ? "" : fmtMoney(m.value, tradeCurrency(t, res))}</span>
-      </div>
-    </div>
-  );
-});
-
 // sticky: chỉ bật cho bảng nhật ký chính. Mấy bảng con vài dòng nằm trong thẻ biểu đồ thì
 // thêm một thanh cuộn nữa là thừa.
 // `onDelete`, `onEdit` / `onEditForm` đều tuỳ chọn: bảng con chỉ để xem thì đừng truyền — nút thùng rác /
 // bút chì tự ẩn và dòng không bấm được. Truyền hàm rỗng là nút vẫn hiện, bấm xác nhận xong không xoá gì.
-// `resetKey`: đổi (bộ lọc, kiểu sắp xếp) thì danh sách về đầu và vẽ lại từ 80 dòng.
+// `resetKey`: đổi (bộ lọc, kiểu sắp xếp) thì danh sách về đầu.
 export function JournalTable({ trades, resources, onEdit, onEditForm, onDelete, selected, onToggleOne, onToggleAll, sort, onSortChange, columns, sticky, resetKey }) {
   const res = resources || NO_RES;
   const tagsOf = useTradeTags();
-  const narrow = useNarrow();
-  const first = useResultFirst();
   const wrapRef = useRef(null);
-  useFitToViewport(wrapRef, sticky && !narrow && trades.length > 0);
+  useFitToViewport(wrapRef, sticky && trades.length > 0);
   const sig = resetKey || `${trades.length}|${trades.length ? trades[0].id : ""}|${JSON.stringify(sort || "")}`;
-  const [n, moreRef] = useGrowingRows(trades.length, sig, sticky);
+  const n = useRowCount(trades.length, sig, sticky);
   const mounted = useRef(false);
   useEffect(() => {
     if (mounted.current && wrapRef.current) wrapRef.current.scrollTop = 0;
@@ -303,10 +256,10 @@ export function JournalTable({ trades, resources, onEdit, onEditForm, onDelete, 
   useEffect(() => () => clearTimeout(clickTimer.current), []);
   const act = useRef({});
   act.current = {
-    open: (t) => (onEdit || onEditForm)(t, trades), // kèm danh sách đang xem để hộp chi tiết lướt được lệnh trước / sau
     edit: (t) => (onEditForm || onEdit)(t),
     del: (id) => onDelete(id),
     toggle: (id) => onToggleOne(id),
+    // onEdit nhận kèm danh sách đang xem để hộp chi tiết lướt được lệnh trước / sau bằng phím ← →.
     click: (t, e) => {
       clearTimeout(clickTimer.current);
       if (!onEdit) { if (onEditForm && e.detail >= 2) onEditForm(t); return; }
@@ -319,35 +272,9 @@ export function JournalTable({ trades, resources, onEdit, onEditForm, onDelete, 
       clickTimer.current = setTimeout(() => onEdit(t, trades), 250);
     },
   };
-
-  const cols = useMemo(() => {
-    const visible = normalizeJournalColumns(columns);
-    const ids = first ? [...RESULT_FIRST, ...JOURNAL_COLUMN_IDS.filter((id) => !RESULT_FIRST.includes(id))] : JOURNAL_COLUMN_IDS;
-    return ids.filter((id) => visible.includes(id)).map((id) => JOURNAL_COLUMNS.find((c) => c.id === id));
-  }, [columns, first]);
-  // Các cột đứng yên bên trái: ô tick, Mã, Symbol (chỉ khi chúng nằm liền nhau ở đầu bảng).
-  const pins = useMemo(() => {
-    const out = {};
-    let left = selectable ? 38 : 0;
-    for (const c of cols) {
-      if (c.id !== "code" && c.id !== "symbol") break;
-      out[c.id] = c.id === "code" ? { left, width: 108, minWidth: 108, maxWidth: 108 } : { left };
-      left += 108;
-    }
-    return out;
-  }, [cols, selectable]);
+  const cols = useMemo(() => { const visible = normalizeJournalColumns(columns); return JOURNAL_COLUMNS.filter((c) => visible.includes(c.id)); }, [columns]);
 
   if (trades.length === 0) return <p className="empty-note" style={{ padding: "24px 0" }}>Không có giao dịch nào khớp bộ lọc.</p>;
-  const rows = trades.slice(0, n);
-  const left = trades.length - n;
-  if (narrow) {
-    return (
-      <div className="jcards">
-        {rows.map((t) => <Card key={t.id} t={t} res={res} act={act} can={can} />)}
-        {left ? <div className="jt-more">Còn {left} lệnh, vuốt xuống để xem tiếp<i ref={moreRef} /></div> : null}
-      </div>
-    );
-  }
   const allSelected = selectable && trades.every((t) => selected.has(t.id));
   const sortable = !!onSortChange;
   const levels = sort || [];
@@ -365,19 +292,19 @@ export function JournalTable({ trades, resources, onEdit, onEditForm, onDelete, 
   };
   return (
     <div ref={wrapRef} className={`table-wrap ${sticky ? "table-wrap-sticky" : ""}`}>
-      <table className="table jt">
+      <table className="table">
         <thead>
           <tr>
             {selectable ? (
-              <th className="jt-pin jt-check">
+              <th style={{ width: 30 }}>
                 <input type="checkbox" checked={allSelected} onChange={() => onToggleAll(trades.map((t) => t.id))} aria-label="Chọn tất cả" />
               </th>
             ) : null}
             {cols.map((col) => {
               const at = sortable && col.key ? levels.findIndex((l) => l.key === col.key) : -1;
               return (
-                <th key={col.id} style={pins[col.id]}
-                  className={`${pins[col.id] ? "jt-pin" : ""} ${sortable && col.key ? `th-sortable ${at >= 0 ? "th-sorted" : ""}` : ""} ${col.num ? "cell-num" : ""}`}
+                <th key={col.id}
+                  className={`${sortable && col.key ? `th-sortable ${at >= 0 ? "th-sorted" : ""}` : ""} ${col.num ? "cell-num" : ""}`}
                   onClick={(e) => clickHeader(col.key, e.shiftKey)}
                   title={sortable && col.key ? `Sắp xếp theo ${col.label} — giữ Shift để thêm làm cấp phụ` : undefined}>
                   {col.label}
@@ -394,8 +321,7 @@ export function JournalTable({ trades, resources, onEdit, onEditForm, onDelete, 
           </tr>
         </thead>
         <tbody>
-          {rows.map((t) => <Row key={t.id} t={t} res={res} tagsOf={tagsOf} cols={cols} pins={pins} checked={selectable && selected.has(t.id)} act={act} can={can} />)}
-          {left ? <tr className="jt-more-row"><td colSpan={cols.length + 2}><span className="jt-more">Còn {left} lệnh, cuộn xuống để xem tiếp<i ref={moreRef} /></span></td></tr> : null}
+          {trades.slice(0, n).map((t) => <Row key={t.id} t={t} res={res} tagsOf={tagsOf} cols={cols} checked={selectable && selected.has(t.id)} act={act} can={can} />)}
         </tbody>
       </table>
     </div>

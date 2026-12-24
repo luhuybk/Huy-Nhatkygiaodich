@@ -1,8 +1,8 @@
 // Khối "Vào lại có đáng không" của trang Kỳ vọng & R. Máy tự ghép cặp (lib/reentry.js), khỏi phải nối tay từng lệnh. Cặp nào ghép
 // sai thì bấm "Không phải vào lại": chỉ nhớ id lệnh ở uiSettings.notReentry (có đồng bộ), không đụng vào lệnh hay mã lệnh.
 import { useEffect, useMemo, useState } from "react";
-import { dmy, PerfTable, TradeList } from "./GroupPerf.jsx";
-import { Fold } from "./Overview.jsx";
+import { PerfTable, TradeList } from "./GroupPerf.jsx";
+import { dmy, Fold } from "./ui.jsx";
 import { closedOf, computeResult, dateKey, fmtR, safeList } from "../lib/helpers.js";
 import { addLuck, perfRows, verdictOf, withoutTop } from "../lib/groupPerf.js";
 import { priceGains, reentryPairs } from "../lib/reentry.js";

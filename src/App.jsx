@@ -23,7 +23,6 @@ import { useNotifyUnread } from "./lib/notifyFeed.js";
 import { LinkIndexProvider, SloganBar, useStickyTab, formModalDirty, openFold } from "./components/ui.jsx";
 import { TradeTypeProvider } from "./components/TypeTags.jsx";
 import { buildLinkIndex } from "./lib/linkIndex.js";
-import { shotField } from "./lib/shotSlots.js";
 import { entryRiskNote, useHeldSl } from "./lib/openSl.js";
 import { countInlineImages, replaceInlineImages, uploadInlineImage } from "./lib/storage.js";
 import { normalizeJourneyLog } from "./lib/journeyLog.js";
@@ -38,7 +37,6 @@ import { ensureTradeCodes, recodeAccount } from "./lib/tradeCode.js";
 import { defaultCapitalPlan, normalizeCapitalPlan, splitMultiAccountMarkets, syncLadderBases } from "./lib/capital.js";
 
 const Dashboard = lazy(() => import("./components/Dashboard.jsx").then((m) => ({ default: m.Dashboard })));
-const OverviewPage = lazy(() => import("./components/Overview.jsx").then((m) => ({ default: m.OverviewPage })));
 const GroupPerfPage = lazy(() => import("./components/GroupPerf.jsx").then((m) => ({ default: m.GroupPerfPage })));
 const Analysis = lazy(() => import("./components/Analysis.jsx").then((m) => ({ default: m.Analysis })));
 const TradeAnalysisPage = lazy(() => import("./components/TradeScores.jsx").then((m) => ({ default: m.TradeAnalysisPage })));
@@ -593,13 +591,15 @@ function AppShell({ onSignOut, userEmail }) {
     return () => { document.removeEventListener("visibilitychange", onShow); window.removeEventListener("focus", onShow); window.removeEventListener("online", onShow); clearInterval(id); };
   }, [loading, pullMt5]);
 
-  // "Sàn vừa thêm…" tự tắt sau 20 giây đang nhìn (dải trong Nhật ký vẫn nhắc các lệnh đó), khỏi che màn hình điện thoại mãi.
+  // "Sàn vừa thêm…" ở lại tới khi bấm: không chỗ nào khác nhắc lệnh mới chưa điền. Tin không có lệnh mới (đã đóng, chốt bớt, gắn lệnh)
+  // thì tự tắt sau 20 giây đang nhìn, khỏi che màn hình điện thoại mãi; đang ở form thì tin bị ẩn nên chưa đếm.
+  const toastHidden = !!undo || view === "form";
   useEffect(() => {
-    if (!mt5Toast) return undefined;
+    if (!mt5Toast || mt5Toast.added.length || toastHidden) return undefined;
     let left = 20;
     const id = setInterval(() => { if (document.visibilityState === "visible" && --left <= 0) setMt5Toast(null); }, 1000);
     return () => clearInterval(id);
-  }, [mt5Toast]);
+  }, [mt5Toast, toastHidden]);
   // Còn phần chưa tải / chưa gửi được thì thử lại dày hơn, khỏi chờ hết phút.
   const stuck = !loading && (loadFails.length > 0 || unsaved.length > 0);
   const unsavedShown = unsaved.filter((k) => !SEEN_KEYS.includes(k)); // sổ gói đã xử lý là việc ngầm, không báo
@@ -843,19 +843,15 @@ function AppShell({ onSignOut, userEmail }) {
   };
   // Xóa lệnh là hành động không hoàn tác được và dữ liệu này không thể dựng lại từ đâu khác,
   // nên giữ bản vừa xóa 10 giây kèm nút "Hoàn tác".
-  const offerUndo = (removed, label, added = [], { shot, errs } = {}) => {
+  const offerUndo = (removed, label, added = [], errs) => {
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
-    setUndo({ trades: removed, label, added, shot, errs });
+    setUndo({ trades: removed, label, added, errs });
     undoTimerRef.current = setTimeout(() => setUndo(null), 10000);
   };
   const runUndo = () => {
     if (!undo) return;
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
-    if (undo.shot) {
-      // Chỉ gỡ khi ô vẫn là đúng ảnh vừa gắn: trong 10 giây đó bạn có thể đã đổi sang ảnh khác.
-      const { id, field, value } = undo.shot;
-      handleUpdateTrades(trades.filter((t) => t.id === id && t[field] === value).map((t) => ({ ...t, [field]: "" })));
-    } else if (undo.errs) {
+    if (undo.errs) {
       // Trả lỗi setup về đúng chỗ cũ và tick lại ở những lệnh từng có nó; ô nào bạn vừa tick thêm trong lúc đó thì giữ.
       const list = [...setupErrors];
       undo.errs.errors.forEach(({ e, at }) => { if (!list.some((x) => x.id === e.id)) list.splice(Math.min(at, list.length), 0, e); });
@@ -999,6 +995,7 @@ function AppShell({ onSignOut, userEmail }) {
     if (!okToLeaveModal()) return;
     setViewingTrade(null);
     persistUiSettings({ ...uiSettings, journalFilters: { q: sym } });
+    openNavTab("journalTab", "list");
     goTo("journal");
   };
 
@@ -1009,18 +1006,6 @@ function AppShell({ onSignOut, userEmail }) {
     if (!byId.size) return;
     persistTrades(trades.map((x) => (byId.has(x.id) ? byId.get(x.id) : x)));
   };
-  // Gắn ảnh từ hộp "Ảnh này của lệnh nào?" (ShotPaste.jsx). Đắp đúng một ô lên bản MỚI NHẤT của lệnh: lúc hộp đang mở, máy có
-  // thể vừa điền giờ thoát, spread vào chính lệnh này. Ô đã có ảnh thì trả false, không đè.
-  const handleAttachShot = (id, slot, shot) => {
-    const cur = trades.find((t) => t.id === id);
-    const field = shotField(cur, slot, shot);
-    if (!field) return false;
-    const value = shot.link || shot.image;
-    handleUpdateTrades([{ ...cur, [field]: value }]);
-    offerUndo([], `Đã gắn ${slot === "entry" ? "ảnh lúc vào" : "ảnh lúc thoát"} cho ${[cur.symbol, cur.code].filter(Boolean).join(" · ") || "lệnh"}`, [], { shot: { id, field, value } });
-    return true;
-  };
-
   // Vừa thay danh sách lệnh bằng một bản cũ. Lệnh sàn đang có mà bản cũ chưa có (khớp sau ngày chụp) hoặc chưa gắn số lệnh sàn,
   // hoặc nay đã đóng mà bản cũ ghi còn mở: gỡ khỏi sổ "đã xử lý" để lượt kéo sau nhận lại. Lệnh bạn đã tự xoá thì không đụng tới.
   const receiveAgain = async (list) => {
@@ -1194,12 +1179,10 @@ function AppShell({ onSignOut, userEmail }) {
     goTo(`${dim}perf`);
   };
 
-  // Tổng quan có hai bản: bản cũ vẫn là mặc định cho tới khi người dùng chọn hẳn bản mới.
-  const [newDash, setNewDash] = useState(() => readLocalUi("dashNew", "0") === "1");
-  const pickDash = (v) => { setNewDash(v); writeLocalUi("dashNew", v ? "1" : "0"); };
-  const goFromOverview = (to, arg) => {
-    if (to === "journal") { openNavTab("journalTab", "list"); goTo("journal"); return; }
-    if (to === "issues" || to === "plans" || to === "lessons") { writeLocalUi("journeyTab", to === "issues" ? "problems" : to === "plans" ? "plan" : "lessons"); goTo("lessons"); return; }
+  // Từ Tổng quan sang trang khác: "issues" / "plans" / "lessons" là ba tab của Hành trình giao dịch, "report" kèm tuần hay tháng.
+  const goFromDash = (to, arg) => {
+    const tab = { issues: "problems", plans: "plan", lessons: "lessons" }[to];
+    if (tab) { writeLocalUi("journeyTab", tab); goTo("lessons"); return; }
     if (to === "report") { writeLocalUi("reportMode", arg); goTo("weeklyreport"); return; }
     goTo(to);
   };
@@ -1335,13 +1318,9 @@ function AppShell({ onSignOut, userEmail }) {
             {loading ? <LoadingNote /> : (
             <PageErrorBoundary resetKey={view}>
             <Suspense fallback={<LazyFallback />}>
-              {view === "dashboard" && !newDash ? <Dashboard trades={trades} resources={resources} ledger={ledger} problemLogs={problemLogs} account={activeAccount} onAccountChange={setActiveAccount} onViewTrade={startEdit} lessons={lessons} onGoToLessons={() => { writeLocalUi("journeyTab", "lessons"); goTo("lessons"); }}
-                tradingPlans={tradingPlans} onGoToPlans={() => { writeLocalUi("journeyTab", "plan"); goTo("lessons"); }}
-                capitalPlan={capitalPlanSaved} onGoToCapital={() => goTo("capitalplan")} onTryNew={() => pickDash(true)}
-                onGoToIssues={() => { writeLocalUi("journeyTab", "problems"); goTo("lessons"); }} /> :
-              view === "dashboard" ? <OverviewPage onOld={() => pickDash(false)} trades={trades} resources={resources} ledger={ledger} account={activeAccount} onAccountChange={setActiveAccount} onViewTrade={startEdit}
-                lessons={lessons} problemLogs={problemLogs} tradingPlans={tradingPlans} capitalPlan={capitalPlanSaved} onGo={goFromOverview} onOpenGroup={openPerfGroup} /> :
-              view === "journal" ? <JournalSection pick={journalPick} onPickClear={() => setJournalPick(null)} onWriteQueue={() => startQueue(waitingIds(trades, ""))} trades={trades} resources={resources} setupErrors={setupErrors} skills={skills} ledger={ledger} filterPresets={filterPresets} onFilterPresetsChange={persistFilterPresets} onEdit={startEdit} onEditForm={openEditForm} onCreate={openEditForm} onUpdate={handleUpdateTrades} onDelete={handleDelete} onBulkDelete={handleBulkDelete} onDuplicate={handleDuplicateTrades} onAddTrades={handleAddTrades} onAttachShot={handleAttachShot} uiSettings={uiSettings} onUiSettingsChange={persistUiSettings} /> :
+              {view === "dashboard" ? <Dashboard trades={trades} resources={resources} ledger={ledger} problemLogs={problemLogs} account={activeAccount} onAccountChange={setActiveAccount} onViewTrade={startEdit}
+                lessons={lessons} tradingPlans={tradingPlans} capitalPlan={capitalPlanSaved} onGo={goFromDash} /> :
+              view === "journal" ? <JournalSection pick={journalPick} onPickClear={() => setJournalPick(null)} trades={trades} resources={resources} setupErrors={setupErrors} skills={skills} ledger={ledger} filterPresets={filterPresets} onFilterPresetsChange={persistFilterPresets} onEdit={startEdit} onEditForm={openEditForm} onCreate={openEditForm} onUpdate={handleUpdateTrades} onDelete={handleDelete} onBulkDelete={handleBulkDelete} onDuplicate={handleDuplicateTrades} onAddTrades={handleAddTrades} uiSettings={uiSettings} onUiSettingsChange={persistUiSettings} /> :
               view === "reminders" ? <RemindersPage unread={notifyUnread} reminders={reminders} onChange={persistReminders} resources={resources} slReminderSettings={slReminderSettings} onSlReminderSettingsChange={persistSlReminderSettings} symbolWatches={symbolWatches} onSymbolWatchesChange={(next) => persistSymbolWatches(next, symbolWatches)}
                   taskDone={taskDone} onTaskDoneChange={persistTaskDone} onSetupCheckLogChange={persistSetupCheckLog}
                   trades={trades} setupCheckLog={setupCheckLog} slMutedTrades={slMutedTrades} onSlMutedTradesChange={persistSlMutedTrades} /> :
@@ -1388,7 +1367,7 @@ function AppShell({ onSignOut, userEmail }) {
               ) :
               view === "setuplib" ? <SetupLibrarySection items={setupLibrary} onChange={persistSetupLibrary} /> :
               view === "setuperrors" ? (
-                <SetupErrorsPage errors={setupErrors} trades={trades} resources={resources} onChange={persistSetupErrors} onTradesChange={persistTrades} onUndoable={(errs, label) => offerUndo([], label, [], { errs })} />
+                <SetupErrorsPage errors={setupErrors} trades={trades} resources={resources} onChange={persistSetupErrors} onTradesChange={persistTrades} onUndoable={(errs, label) => offerUndo([], label, [], errs)} />
               ) :
               view === "journeylog" ? (
                 <JourneyLogSection data={journeyLog} onChange={persistJourneyLog} trades={trades} onOpenTrade={viewTrade}
@@ -1467,7 +1446,7 @@ function AppShell({ onSignOut, userEmail }) {
           <button type="button" className="btn btn-ghost" onClick={() => settleLost(false)}>Bỏ</button>
         </div>
       ) : null}
-      {mt5Toast && !undo && view !== "form" ? (
+      {mt5Toast && !toastHidden ? (
         <div className="undo-toast">
           <span>
             {[
@@ -1508,7 +1487,6 @@ function AppShell({ onSignOut, userEmail }) {
             onClose={() => setViewingTrade(null)}
             onEdit={(t) => { setViewingTrade(null); openEditForm(t); }}
             onDelete={handleDelete}
-            onDuplicate={handleDuplicateTrades}
             onUpdate={(t) => { handleUpdateTrades([t]); setViewingTrade(t); }}
           />
         </Suspense>
@@ -1527,10 +1505,9 @@ function AppShell({ onSignOut, userEmail }) {
 
 // Dòng vừa sửa sáng lên một nhịp để mắt tìm lại được ngay. Trang có thể còn đang nạp nên thử lại trong khoảng 1 giây.
 function flashTradeRow(id, tries = 18) {
-  const row = document.querySelector(`[data-trade="${CSS.escape(id)}"]`);
-  if (!row) { if (tries > 0) setTimeout(() => flashTradeRow(id, tries - 1), 60); return; }
-  row.classList.add("row-flash");
-  setTimeout(() => row.classList.remove("row-flash"), 2200);
+  const rows = document.querySelectorAll(`[data-trade="${CSS.escape(id)}"]`); // một lệnh có thể nằm ở cả hai bảng của Nhật ký
+  if (!rows.length) { if (tries > 0) setTimeout(() => flashTradeRow(id, tries - 1), 60); return; }
+  rows.forEach((row) => { row.classList.add("row-flash"); setTimeout(() => row.classList.remove("row-flash"), 2200); });
 }
 
 // "#d4a24e" -> "212,162,78" để dùng trong rgba(var(--accent-rgb), .12)
