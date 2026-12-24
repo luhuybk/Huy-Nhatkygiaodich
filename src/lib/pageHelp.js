@@ -48,7 +48,7 @@ export const PAGE_HELP = {
       "Bấm tiêu đề cột để sắp xếp; giữ Shift khi bấm (hoặc \"+ thêm cấp\") để sắp nhiều cột.",
       "Bấm vào một dòng để xem chi tiết, bấm đúp để sửa. Đang mở hộp chi tiết thì phím ← → sang lệnh trước / sau, Esc để đóng.",
       "Bảng \"Lệnh đã đóng — chưa ghi xong\" ở cuối trang gom những lệnh đã có kết quả mà còn ô chưa ghi. Ghi đủ là tự rời khỏi đó.",
-      "Cột \"Tiến độ\" cho biết lệnh đã điền được bao nhiêu %. Lệnh đang mở chỉ tính phần vào lệnh, nên điền đủ lúc vào là xanh.",
+      "Cột \"Tiến độ\" cho biết lệnh đã điền được bao nhiêu % — dưới 100% là còn thiếu thông tin.",
       "Cột \"Loại lệnh\" tự gắn tag khi lệnh đóng: Có lỗi, Home-run, Lỗ đủ hoặc Thường. Rê chuột vào tag để biết vì sao; bộ lọc cũng có ô Loại lệnh.",
     ],
     tabs: [

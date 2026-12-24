@@ -6,7 +6,7 @@ import { TypeTags, useTradeTags } from "./TypeTags.jsx";
 import { assetGroupInfo, assetGroupOf } from "../lib/assetGroups.js";
 import { chaseOf, entryTypeLabel, fmtSlip, fmtSpreadPct, slipOf, slipText, spreadPctOf, spreadTone, spreadToneClass } from "../lib/spreadLog.js";
 import { GRADE_OPTIONS } from "../lib/constants.js";
-import { isExiting, avgPillarScore, brokerPending, computeResult, fmtMoney, fmtR, missingCompletionFields, openTradeIssues, reviewState, tradeCompletion, tradeCurrency, tradeImageShots, tradeProfitUSD } from "../lib/helpers.js";
+import { avgPillarScore, brokerPending, computeResult, fmtMoney, fmtR, missingCompletionFields, openTradeIssues, reviewState, tradeCompletion, tradeCurrency, tradeImageShots, tradeProfitUSD } from "../lib/helpers.js";
 
 // Ô trống trước đây là dấu gạch ngang đậm ngang chữ thật; giờ lùi hẳn ra sau để mắt bỏ qua.
 const EMPTY = <span className="cell-empty">·</span>;
@@ -174,12 +174,12 @@ const CELL = {
   grade: (t) => ({ v: t.tradeGrade ? <span className="grade-tag">{GRADE_OPTIONS.find((g) => g.id === t.tradeGrade)?.tone === "win" ? "👍" : "☠️"}</span> : EMPTY }),
   completion: (t) => {
     const c = tradeCompletion(t);
-    const running = !isExiting(t);
     return {
       v: <>{c.percent < 100 ? <AlertCircle size={11} style={{ verticalAlign: -1, marginRight: 3 }} color="var(--loss)" /> : null}{c.percent}%</>,
       cls: `mono ${c.percent >= 80 ? "text-win" : c.percent < 40 ? "text-loss" : ""}`,
-      title: c.percent < 100 ? `${c.done}/${c.total} mục${running ? " phần vào lệnh" : ""} — Còn thiếu: ${missingCompletionFields(t).join(", ")}`
-        : running ? "Đủ phần vào lệnh. Phần thoát điền khi đóng lệnh." : `${c.done}/${c.total} mục — Đã hoàn thành đủ`,
+      title: c.percent < 100
+        ? `${c.done}/${c.total} mục — Còn thiếu: ${missingCompletionFields(t).join(", ")}`
+        : `${c.done}/${c.total} mục — Đã hoàn thành đủ`,
     };
   },
   hasLesson: (t) => ({ v: t.hasLesson ? <StickyNote size={16} className="lesson-icon" /> : EMPTY, title: t.lessonNote || "" }),

@@ -13,7 +13,7 @@ import { marketDrawdown, riskTierOptions } from "../lib/capital.js";
 import { ASSET_GROUPS, assetGroupInfo, assetGroupOf } from "../lib/assetGroups.js";
 import { ENTRY_TYPES, fmtSlip, fmtSpreadPct, slipOf, slipText, spreadPctOf, spreadTone, spreadToneClass } from "../lib/spreadLog.js";
 import { GRADE_OPTIONS, sortStructureScores, STRUCTURE_SCORES, structureScoreNumber } from "../lib/constants.js";
-import { gradeId, gradeOf, isExiting, accountOpenRisk, accountTimeframes, openAccounts, emptyTradeIssue, ISSUE_MAX_IMAGES, ISSUE_STATUS, openTradeIssues, tradeIssues, avgPillarScore, clearBrokerFilled, computeResult, canonicalSymbol, looksTelexed, emptyReviewEntry, migrateReviewFields, REVIEW_MAX_IMAGES, REVIEW_TARGET_SHARE, reviewShare, MISTAKE_MAX_IMAGES, mistakeImages, todayStr, visibleFormSections, computeRiskAlerts, emptyPartialExit, emptyTrade, errorsForSetup, errorTree, errorLabel, setupErrorImages, fmt, IN_TRADE_MAX_IMAGES, isFieldMissing, isForexSymbol, PARTIAL_MAX, partialExitR, partialExitShareR, partialExitsOf, partialExitStats, sessionFromTime, setTradeClean, toggleTradeError, tradeCompletion, tradeSectionProgress, skillLabel, skillsForSetup, toggleTradeSkill, tradeImageShots } from "../lib/helpers.js";
+import { gradeId, gradeOf, accountOpenRisk, accountTimeframes, openAccounts, emptyTradeIssue, ISSUE_MAX_IMAGES, ISSUE_STATUS, openTradeIssues, tradeIssues, avgPillarScore, clearBrokerFilled, computeResult, canonicalSymbol, looksTelexed, emptyReviewEntry, migrateReviewFields, REVIEW_MAX_IMAGES, REVIEW_TARGET_SHARE, reviewShare, MISTAKE_MAX_IMAGES, mistakeImages, todayStr, visibleFormSections, computeRiskAlerts, emptyPartialExit, emptyTrade, errorsForSetup, errorTree, errorLabel, setupErrorImages, fmt, IN_TRADE_MAX_IMAGES, isFieldMissing, isForexSymbol, PARTIAL_MAX, partialExitR, partialExitShareR, partialExitsOf, partialExitStats, sessionFromTime, setTradeClean, toggleTradeError, tradeCompletion, tradeSectionProgress, skillLabel, skillsForSetup, toggleTradeSkill, tradeImageShots } from "../lib/helpers.js";
 import { habitPatch, habitsOf, habitText } from "../lib/habitFill.js";
 import { entryRiskNote } from "../lib/openSl.js";
 
@@ -1010,7 +1010,7 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
     const prog = tradeSectionProgress(t);
     const ids = sections.map((sec) => sec.id);
     const miss = (id) => ((prog.get(id) || {}).missing || 0) > 0;
-    const target = miss("sec-1c") || computeResult(t).status === "open" ? "sec-1c" : ids.slice(ids.indexOf("sec-1c") + 1).find(miss) || ids.find(miss);
+    const target = miss("sec-1c") ? "sec-1c" : ids.slice(ids.indexOf("sec-1c") + 1).find(miss) || ids.find(miss);
     if (!target) return undefined;
     // Các mục phía trên còn cao thêm sau lần cuộn đầu (ảnh, khối gấp mở) làm mục đích trôi xuống —
     // căn lại một lần nữa, trừ khi bạn đã tự cuộn / gõ phím trong lúc đó.
@@ -1159,7 +1159,7 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
       <RiskAlertBanner alerts={riskAlerts} />
       {/* Điện thoại: thanh đáy không đủ chỗ cho mã + RR nên hai thứ đó nằm ở đây, thay cho chữ "Tiến độ hoàn thành". */}
       <CompletionBar done={completion.done} total={completion.total} percent={completion.percent} sticky
-        label={<><span className="cbar-wide">{isExiting(t) ? "Tiến độ hoàn thành" : "Phần vào lệnh"}</span><span className="cbar-xs"><b>{canonicalSymbol(t.symbol) || "Chưa có mã"}</b> {t.direction === "buy" ? "Buy" : "Sell"} <span className="mono">{rrText(rr)}</span></span></>}
+        label={<><span className="cbar-wide">Tiến độ hoàn thành</span><span className="cbar-xs"><b>{canonicalSymbol(t.symbol) || "Chưa có mã"}</b> {t.direction === "buy" ? "Buy" : "Sell"} <span className="mono">{rrText(rr)}</span></span></>}
         action={entryMode ? (
           <span className="flow-ctl">
             {flowOn && stepsDone < steps.length ? (

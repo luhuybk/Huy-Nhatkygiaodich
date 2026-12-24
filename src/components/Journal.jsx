@@ -18,7 +18,7 @@ import { GRADE_OPTIONS, RESULT_FILTERS } from "../lib/constants.js";
 import { fmtDateVN } from "../lib/printTrades.js";
 import { binderInfo, tradeUnits } from "../lib/binder.js";
 import { CHECKLIST_FILTERS, COMPLETION_FILTERS, describeFilters, ERROR_FILTERS, GRADE_FILTERS, ISSUE_FILTERS, HOMERUN_FILTERS, LESSON_FILTERS, MISTAKE_FILTERS, VARIANT_FILTERS, REVIEW_FILTERS, SCORE_FILTERS, SKILL_FILTERS, TYPE_FILTERS } from "../lib/filterLabels.js";
-import { HEALTH_RR_TOLERANCE, gradeOf, isExiting, applyFilters, errorLabel, accountOptions, awaitingJournal, avgPillarScore, tradeIssues, issueStatusLabel, cleanFilters, sortedByOrder, countActiveFilters, filterFingerprint, fmtR, saveFilterPreset, tradeSetSummary, computeResult, computeRiskAlerts, dateKey, reviewState, fmt, fmtHold, heatColor, holdHours, missingCompletionFields, normalizeSort, partialExitR, partialExitShareR, partialExitsOf, partialExitStats, sortTrades, tradeCompletion, skillLabel, tradeCurrency, tradeErrorState, tradeImageShots, tradeProfitUSD, tradesToCsv, yearKey, sessionOf } from "../lib/helpers.js";
+import { HEALTH_RR_TOLERANCE, gradeOf, applyFilters, errorLabel, accountOptions, awaitingJournal, avgPillarScore, tradeIssues, issueStatusLabel, cleanFilters, sortedByOrder, countActiveFilters, filterFingerprint, fmtR, saveFilterPreset, tradeSetSummary, computeResult, computeRiskAlerts, dateKey, reviewState, fmt, fmtHold, heatColor, holdHours, missingCompletionFields, normalizeSort, partialExitR, partialExitShareR, partialExitsOf, partialExitStats, sortTrades, tradeCompletion, skillLabel, tradeCurrency, tradeErrorState, tradeImageShots, tradeProfitUSD, tradesToCsv, yearKey, sessionOf } from "../lib/helpers.js";
 
 // Bốn khoảng RR hay phải soi lại: thua quá mức đã định, thua trong mức, cắt non, và lệnh ăn đậm.
 const RR_PRESETS = [
@@ -343,7 +343,7 @@ export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setu
           <button type="button" className="row-btn" onClick={onClose} aria-label="Đóng"><X size={18} /></button>
         </div>
         <div className="modal-body" key={t.id}>
-          <CompletionBar label={isExiting(t) ? undefined : "Phần vào lệnh"} done={completion.done} total={completion.total} percent={completion.percent} missing={missingCompletionFields(t)} />
+          <CompletionBar done={completion.done} total={completion.total} percent={completion.percent} missing={missingCompletionFields(t)} />
           <div className="chart-row">
             <DetailGroup title="Thông tin">
               {t.code ? <DetailRow label="Mã lệnh" value={<span className="mono trade-code">{t.code}{t.reentryOf ? " · vào lại" : ""}</span>} /> : null}

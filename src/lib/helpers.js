@@ -3092,13 +3092,10 @@ export function reviewShare(trades) {
 // Không tính vào % hoàn thành: Phiên, Bonus, Điểm cấu trúc (tùy chọn theo cặp/loại lệnh),
 // Lý do (quản trị vốn), Lý do vào lệnh (kiến thức), Nhận xét/Review (đánh giá giao dịch) và Checklist
 // — đây đều là các mục điền hoặc không tùy ý, không phản ánh mức độ điền đầy đủ của một lệnh.
-// Lệnh đang chạy chỉ đếm phần vào lệnh: các ô dưới đây phải đợi lúc thoát mới điền được, đếm luôn thì điền đủ rồi vẫn đỏ ở 67%.
-const EXIT_FIELDS_LATER = new Set(["exitDate", "profit", "exitVisual", "inTradeSkill", "exitSkill", "ratingSkill", "tradeGrade"]);
-export const isExiting = (t) => !!(t.exitDate || t.exitImage || t.exitLink || computeResult(t).status === "closed");
-
+// Lệnh nào cũng đếm trên đủ 21 mục, kể cả lúc còn đang chạy.
 export function tradeCompletionFields(t) {
   const filled = (v) => v !== "" && v !== null && v !== undefined && v !== 0;
-  const all = [
+  return [
     ["entryDate", !!t.entryDate],
     ["account", !!t.account],
     ["timeframe", !!t.timeframe],
@@ -3121,7 +3118,6 @@ export function tradeCompletionFields(t) {
     ["ratingPsychology", !!t.ratingPsychology],
     ["tradeGrade", !!t.tradeGrade],
   ];
-  return isExiting(t) ? all : all.filter(([k]) => !EXIT_FIELDS_LATER.has(k));
 }
 
 export function tradeCompletion(t) {
@@ -3185,12 +3181,12 @@ export function visibleFormSections(resources) {
 // Mỗi section còn thiếu mấy mục. Trả về Map id -> { missing, total } để mục lục vừa chấm dấu
 // vừa nói được là thiếu bao nhiêu.
 export function tradeSectionProgress(t) {
-  const state = new Map(tradeCompletionFields(t));
+  const missing = new Set(tradeCompletionFields(t).filter(([, ok]) => !ok).map(([k]) => k));
   const out = new Map();
   TRADE_FORM_SECTIONS.forEach((sec) => {
     out.set(sec.id, {
-      missing: sec.fields.filter((f) => state.get(f) === false).length,
-      total: sec.fields.filter((f) => state.has(f)).length,
+      missing: sec.fields.filter((f) => missing.has(f)).length,
+      total: sec.fields.length,
     });
   });
   return out;
