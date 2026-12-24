@@ -4,8 +4,8 @@ import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tool
 import { ACCENT, GRADE_OPTIONS, GRID, LOSS, MUTED, RANGE_OPTIONS, R_BUCKETS, WEEKDAY_LABEL, WEEKDAY_ORDER, WIN, tooltipCursor, tooltipItemStyle, tooltipLabelStyle, tooltipStyle } from "../lib/constants.js";
 import { ChartCard, MultiFilterSelect, RiskAlertBanner, StatCard } from "./ui.jsx";
 import { CapitalSummaryCard } from "./CapitalPlan.jsx";
-import { JournalTable } from "./Journal.jsx";
-import { readLocalUi, writeLocalUi, symbolStatKey, accountFamily, accountOptions, openTradeIssues, corePlanItems, lessonLevel, avgPillarScore, closedOf, closedOfUSD, computeAdvancedMetrics, computeRiskAlerts, dateKey, fmt, fmtHold, fmtMoney, fmtR, groupStats, heatColor, inRange, monthKey, weekdayIndex } from "../lib/helpers.js";
+import { JournalTable } from "./JournalTable.jsx";
+import { breakEvenText, gradeOf, readLocalUi, writeLocalUi, symbolStatKey, accountFamily, accountOptions, openTradeIssues, corePlanItems, lessonLevel, avgPillarScore, byCloseOrder, closedOf, closedOfUSD, computeAdvancedMetrics, computeRiskAlerts, dateKey, fmt, fmtHold, fmtMoney, fmtR, groupStats, heatColor, inRange, monthKey, weekdayIndex, sessionOf } from "../lib/helpers.js";
 import { useAssetFilter } from "../lib/assetGroups.js";
 import { symbolNames } from "../lib/groupPerf.js";
 
@@ -114,12 +114,12 @@ function CoreShortcuts({ plans, lessons, onGoToPlans, onGoToLessons }) {
 
 // Còn vấn đề (lệch SL với sàn, EA...) chưa xử lý xong thì nhắc một dòng — bấm là mở danh sách ở
 // Hành trình giao dịch → Xử lý vấn đề.
-function OpenIssuesNote({ trades, onOpen }) {
-  const n = (trades || []).reduce((s, t) => s + openTradeIssues(t).length, 0);
+function OpenIssuesNote({ trades, problemLogs, onOpen }) {
+  const n = (trades || []).reduce((s, t) => s + openTradeIssues(t).length, 0) + (problemLogs || []).filter((p) => !p.resolved).length;
   if (!n) return null;
   return (
     <button type="button" className="issue-note" onClick={onOpen}>
-      <span>⚠</span> Còn <b>{n} vấn đề</b> trong lệnh chưa xử lý xong <span className="issue-note-go">Xem danh sách →</span>
+      <span>⚠</span> Còn <b>{n} vấn đề</b> chưa xử lý xong <span className="issue-note-go">Xem danh sách →</span>
     </button>
   );
 }
@@ -140,7 +140,7 @@ function StatFold({ id, title, children }) {
   );
 }
 
-export function Dashboard({ trades, resources, ledger, account, onAccountChange, onViewTrade, lessons, onGoToLessons, tradingPlans, onGoToPlans, capitalPlan, onGoToCapital, onGoToIssues }) {
+export function Dashboard({ trades, resources, ledger, problemLogs, account, onAccountChange, onViewTrade, lessons, onGoToLessons, tradingPlans, onGoToPlans, capitalPlan, onGoToCapital, onGoToIssues, onTryNew }) {
   const [range, setRange] = useState("");
   const [rangeFrom, setRangeFrom] = useState("");
   const [rangeTo, setRangeTo] = useState("");
@@ -157,7 +157,7 @@ export function Dashboard({ trades, resources, ledger, account, onAccountChange,
     return (
       <div>
         <RiskAlertBanner alerts={riskAlerts} />
-        <OpenIssuesNote trades={trades} onOpen={onGoToIssues} />
+        <OpenIssuesNote trades={trades} problemLogs={problemLogs} onOpen={onGoToIssues} />
         <CapitalSummaryCard plan={capitalPlan} trades={trades} resources={resources} onOpen={onGoToCapital} />
         <CoreShortcuts plans={tradingPlans} lessons={lessons} onGoToPlans={onGoToPlans} onGoToLessons={onGoToLessons} />
         {scopeBar}
@@ -168,7 +168,7 @@ export function Dashboard({ trades, resources, ledger, account, onAccountChange,
       </div>
     );
   }
-  const sorted = [...closed].sort((a, b) => dateKey(a.t).localeCompare(dateKey(b.t)));
+  const sorted = [...closed].sort((a, b) => byCloseOrder(a.t, b.t));
   let cum = 0;
   const equityData = sorted.map((x) => { cum += x.r.profit; return { date: dateKey(x.t), equity: Number(cum.toFixed(2)) }; });
 
@@ -191,7 +191,7 @@ export function Dashboard({ trades, resources, ledger, account, onAccountChange,
   const pnlByMonth = monthKeys.map((k) => ({ month: k, pnl: Number(byMonth[k].pnl.toFixed(2)) }));
   const countByMonth = monthKeys.map((k) => ({ month: k, count: byMonth[k].count }));
 
-  const bySession = groupStats(closed, (t) => t.session);
+  const bySession = groupStats(closed, sessionOf);
   const sessionData = Object.entries(bySession).map(([name, s]) => ({ name: name === "—" ? "Chưa ghi phiên" : name, pnl: Number(s.pnl.toFixed(2)) }));
 
   const bySymbol = groupStats(closed, (t) => symbolStatKey(t.symbol));
@@ -215,15 +215,16 @@ export function Dashboard({ trades, resources, ledger, account, onAccountChange,
   const maxWeekdayAbs = Math.max(1, ...Object.values(byWeekday).map((v) => Math.abs(v.pnl)));
 
   const byGrade = {}; GRADE_OPTIONS.forEach((g) => (byGrade[g.id] = 0));
-  closed.forEach((x) => { if (x.t.tradeGrade && byGrade[x.t.tradeGrade] !== undefined) byGrade[x.t.tradeGrade] += 1; });
+  closed.forEach((x) => { const g = gradeOf(x.t); if (byGrade[g] !== undefined) byGrade[g] += 1; });
 
   const m = computeAdvancedMetrics(closed);
   const expectancy = totalPnl / closed.length;
 
   return (
     <div>
+      <button type="button" className="ov-switch" onClick={onTryNew}><b>Có bản Tổng quan mới, gọn hơn.</b> Bấm để xem thử, lúc nào cũng quay lại bản này được.</button>
       <RiskAlertBanner alerts={riskAlerts} />
-      <OpenIssuesNote trades={trades} onOpen={onGoToIssues} />
+      <OpenIssuesNote trades={trades} problemLogs={problemLogs} onOpen={onGoToIssues} />
       <CapitalSummaryCard plan={capitalPlan} trades={trades} resources={resources} onOpen={onGoToCapital} />
       <CoreShortcuts plans={tradingPlans} lessons={lessons} onGoToPlans={onGoToPlans} onGoToLessons={onGoToLessons} />
       {scopeBar}
@@ -238,7 +239,7 @@ export function Dashboard({ trades, resources, ledger, account, onAccountChange,
         <StatCard label="Max Drawdown (R)" value={m.maxDDR ? `${m.maxDDR.toFixed(2)}R` : "—"} tone="loss" />
         <StatCard label="Profit Factor" value={Number.isFinite(m.profitFactor) ? m.profitFactor.toFixed(2) : "∞"} tone={m.profitFactor >= 1 ? "win" : "loss"} />
         <StatCard label="Kỳ vọng trung bình / lệnh" value={fmtMoney(expectancy, currencyUnit)} tone={expectancy >= 0 ? "win" : "loss"} />
-        <StatCard label="Kỳ vọng trung bình / lệnh (R)" value={fmtR(m.netProfitR / closed.length)} tone={m.netProfitR >= 0 ? "win" : "loss"} />
+        <StatCard label="Kỳ vọng trung bình / lệnh (R)" value={fmtR(m.expectancyR)} tone={m.netProfitR >= 0 ? "win" : "loss"} />
       </div>
 
       {/* Đường cong vốn ngay dưới chỉ số quan trọng: trước đây phải cuộn qua ~30 ô số mới tới */}
@@ -271,7 +272,7 @@ export function Dashboard({ trades, resources, ledger, account, onAccountChange,
         <div className="stat-grid">
           <StatCard label="Tổng lệnh đã đóng" value={closed.length} />
           <StatCard label="Thắng / Thua / Hòa" value={`${wins} / ${losses} / ${be}`} />
-          <StatCard label="Tỷ lệ thắng" value={`${winRate.toFixed(1)}%`} tone={winRate >= 50 ? "win" : "loss"} />
+          <StatCard label="Tỷ lệ thắng" value={`${winRate.toFixed(1)}%`} tone={totalPnl >= 0 ? "win" : "loss"} sub={breakEvenText(m)} />
           <StatCard label="RR trung bình / lệnh (theo tiền)" value={m.avgLoss ? (m.avgWin / Math.abs(m.avgLoss)).toFixed(2) : "—"} tone={m.avgWin >= Math.abs(m.avgLoss) ? "win" : "loss"} />
           <StatCard label="RR trung bình / lệnh (theo R)" value={m.avgLossR ? (m.avgWinR / Math.abs(m.avgLossR)).toFixed(2) : "—"} tone={m.avgWinR >= Math.abs(m.avgLossR) ? "win" : "loss"} />
         </div>
@@ -303,8 +304,8 @@ export function Dashboard({ trades, resources, ledger, account, onAccountChange,
         <div className="stat-grid">
           <StatCard label="Số lệnh Long" value={m.longsCount} />
           <StatCard label="Số lệnh Short" value={m.shortsCount} />
-          <StatCard label="Winrate Long" value={m.longWinrate === null ? "—" : `${m.longWinrate.toFixed(1)}%`} tone={m.longWinrate >= 50 ? "win" : "loss"} />
-          <StatCard label="Winrate Short" value={m.shortWinrate === null ? "—" : `${m.shortWinrate.toFixed(1)}%`} tone={m.shortWinrate >= 50 ? "win" : "loss"} />
+          <StatCard label="Winrate Long" value={m.longWinrate === null ? "—" : `${m.longWinrate.toFixed(1)}%`} tone={m.longsPnl >= 0 ? "win" : "loss"} />
+          <StatCard label="Winrate Short" value={m.shortWinrate === null ? "—" : `${m.shortWinrate.toFixed(1)}%`} tone={m.shortsPnl >= 0 ? "win" : "loss"} />
           <StatCard label="Net Profit lệnh Long" value={fmtMoney(m.longsPnl, currencyUnit)} tone={m.longsPnl >= 0 ? "win" : "loss"} />
           <StatCard label="Net Profit lệnh Short" value={fmtMoney(m.shortsPnl, currencyUnit)} tone={m.shortsPnl >= 0 ? "win" : "loss"} />
         </div>
@@ -344,7 +345,7 @@ export function Dashboard({ trades, resources, ledger, account, onAccountChange,
       <div className="chart-row">
         <ChartCard title="Theo phiên giao dịch" legend={[{ color: WIN, label: "Lãi" }, { color: LOSS, label: "Lỗ" }]}>
           <ResponsiveContainer>
-            <BarChart data={sessionData} layout="vertical" margin={{ left: 20 }}>
+            <BarChart data={sessionData} layout="vertical" margin={{ left: 20, right: 16 }}>
               <CartesianGrid stroke={GRID} strokeDasharray="3 3" />
               <XAxis type="number" tick={{ fontSize: 10, fill: MUTED }} />
               <YAxis type="category" dataKey="name" tick={{ fontSize: 10, fill: MUTED }} width={110} />
@@ -355,7 +356,7 @@ export function Dashboard({ trades, resources, ledger, account, onAccountChange,
         </ChartCard>
         <ChartCard title="Top cặp tiền theo lãi/lỗ" legend={[{ color: WIN, label: "Lãi" }, { color: LOSS, label: "Lỗ" }]}>
           <ResponsiveContainer>
-            <BarChart data={topSymbols} layout="vertical" margin={{ left: 20 }}>
+            <BarChart data={topSymbols} layout="vertical" margin={{ left: 20, right: 16 }}>
               <CartesianGrid stroke={GRID} strokeDasharray="3 3" />
               <XAxis type="number" tick={{ fontSize: 10, fill: MUTED }} />
               <YAxis type="category" dataKey="name" tick={{ fontSize: 10, fill: MUTED }} width={80} />
@@ -495,7 +496,7 @@ export function AdvancedMetrics({ closed, currency = "USD" }) {
       <div className="metric-group">
         <h4 className="metric-group-title">Winrate · RR trung bình · Kỳ vọng</h4>
         <div className="stat-grid" style={{ gridTemplateColumns: "repeat(5,1fr)" }}>
-          <StatCard label="Winrate" value={m.winRate === null ? "—" : `${m.winRate.toFixed(1)}%`} tone={m.winRate >= 50 ? "win" : "loss"} />
+          <StatCard label="Winrate" value={m.winRate === null ? "—" : `${m.winRate.toFixed(1)}%`} tone={m.netProfit >= 0 ? "win" : "loss"} sub={breakEvenText(m)} />
           <StatCard label="RR trung bình / lệnh (theo tiền)" value={m.rrRatioMoney === null ? "—" : m.rrRatioMoney.toFixed(2)} tone={m.rrRatioMoney >= 1 ? "win" : "loss"} />
           <StatCard label="RR trung bình / lệnh (theo R)" value={m.rrRatioR === null ? "—" : m.rrRatioR.toFixed(2)} tone={m.rrRatioR >= 1 ? "win" : "loss"} />
           <StatCard label="Kỳ vọng trung bình / lệnh ($)" value={fmtMoney(m.expectancyMoney, currency)} tone={m.expectancyMoney >= 0 ? "win" : "loss"} />
@@ -563,10 +564,10 @@ export function AdvancedMetrics({ closed, currency = "USD" }) {
         <h4 className="metric-group-title">Long / Short</h4>
         <div className="stat-grid" style={{ gridTemplateColumns: "repeat(3,1fr)" }}>
           <StatCard label="Số lệnh Long" value={m.longsCount} />
-          <StatCard label="Winrate Long" value={m.longWinrate === null ? "—" : `${m.longWinrate.toFixed(1)}%`} tone={m.longWinrate >= 50 ? "win" : "loss"} />
+          <StatCard label="Winrate Long" value={m.longWinrate === null ? "—" : `${m.longWinrate.toFixed(1)}%`} tone={m.longsPnl >= 0 ? "win" : "loss"} />
           <StatCard label="Net Profit Long" value={fmtMoney(m.longsPnl, currency)} tone={m.longsPnl >= 0 ? "win" : "loss"} />
           <StatCard label="Số lệnh Short" value={m.shortsCount} />
-          <StatCard label="Winrate Short" value={m.shortWinrate === null ? "—" : `${m.shortWinrate.toFixed(1)}%`} tone={m.shortWinrate >= 50 ? "win" : "loss"} />
+          <StatCard label="Winrate Short" value={m.shortWinrate === null ? "—" : `${m.shortWinrate.toFixed(1)}%`} tone={m.shortsPnl >= 0 ? "win" : "loss"} />
           <StatCard label="Net Profit Short" value={fmtMoney(m.shortsPnl, currency)} tone={m.shortsPnl >= 0 ? "win" : "loss"} />
         </div>
       </div>

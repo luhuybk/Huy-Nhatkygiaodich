@@ -99,6 +99,18 @@ export function usSeason(ms = Date.now()) {
   return offsetMin(NY_TZ, ms) === -300 ? "winter" : "summer";
 }
 
+// Ngày (giờ VN) đó London / New York đang giờ mùa đông không. Hai nơi đổi giờ lệch nhau 1–3 tuần nên hỏi riêng từng nơi.
+const winterCache = new Map();
+export function winterHours(dateStr) {
+  if (!winterCache.has(dateStr)) {
+    const noon = Date.parse(`${dateStr}T12:00:00+07:00`);
+    winterCache.set(dateStr, Number.isFinite(noon)
+      ? { london: offsetMin("Europe/London", noon) === 0, newYork: usSeason(noon) === "winter" }
+      : { london: false, newYork: false });
+  }
+  return winterCache.get(dateStr);
+}
+
 // Giờ đồng hồ treo tường ở múi `tz` → thời điểm tuyệt đối. Lặp hai lần cho đúng cả ngày đổi giờ.
 export function wallToMs(tz, dateStr, hhmm) {
   const base = Date.UTC(+dateStr.slice(0, 4), +dateStr.slice(5, 7) - 1, +dateStr.slice(8, 10), +hhmm.slice(0, 2), +hhmm.slice(3, 5));

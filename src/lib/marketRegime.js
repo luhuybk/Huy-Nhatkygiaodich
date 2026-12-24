@@ -19,8 +19,10 @@
 import { closedOfUSD, uid } from "./helpers.js";
 
 export const REGIME_NONE = "none";
-// Dưới mức này thì mỗi nhóm chỉ là vài lệnh — winrate nhảy 30% chỉ vì thêm một lệnh thắng.
+// So hai bên thì mỗi bên phải đủ mức này mới tô màu và kết luận: ít hơn thì một lệnh thắng lớn là đảo ngược cả kết quả.
 export const REGIME_MIN_SAMPLE = 10;
+// Một ô / một dòng của bảng thì chỉ cần từng này lệnh là có màu, ít hơn để xám.
+export const REGIME_MIN_CELL = 5;
 
 // Ba nhóm cố định (id good / neutral / bad — thống kê gộp theo đây), tên và màu thì người dùng tự đặt,
 // lưu ở resources.regimeGroups = { good: { label, color }, ... }, dùng chung cho mọi chỉ số.

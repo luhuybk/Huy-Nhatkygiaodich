@@ -4,6 +4,7 @@ import { DashboardFilters } from "./Dashboard.jsx";
 import { StatCard } from "./ui.jsx";
 import { expandAccountFilter, toFilterList, closedOf, closedOfUSD, computeSystemQuality, dateKey, fmtR, inRange, riskOfRuin, sqnRating } from "../lib/helpers.js";
 import { useAssetFilter } from "../lib/assetGroups.js";
+import { closedR, leanOn } from "../lib/edge.js";
 
 const RISK_LEVELS = [0.5, 1, 1.5, 2, 2.5, 3, 4, 5];
 
@@ -14,12 +15,12 @@ function rorTone(pct) {
   return "loss";
 }
 
-function KellyCard({ label, pct, highlight }) {
+function KellyCard({ label, pct, highlight, thin }) {
   const bad = pct !== null && pct <= 0;
   return (
     <div className={`stat-card ${highlight ? "stat-card-highlight" : ""}`}>
       <span className="stat-label">{label}</span>
-      <span className={`stat-value ${bad ? "loss" : "win"}`}>{pct === null ? "—" : bad ? "≤ 0%" : `${pct.toFixed(2)}%`}</span>
+      <span className={`stat-value ${bad ? "loss" : thin ? "" : "win"}`}>{pct === null ? "—" : bad ? "≤ 0%" : `${pct.toFixed(2)}%`}</span>
     </div>
   );
 }
@@ -62,6 +63,7 @@ export function SystemQualityPage({ trades, resources }) {
     .filter((v) => v !== null && !Number.isNaN(v));
   const avgRiskPercent = riskPercents.length ? riskPercents.reduce((a, b) => a + b, 0) / riskPercents.length : null;
 
+  const lean = leanOn(closedR(scoped)); // lãi dựa hết vào vài lệnh thì con số Kelly chưa dùng được
   const kellyFullPct = q.kellyFull !== null ? q.kellyFull * 100 : null;
   const kellyHalfPct = kellyFullPct !== null && kellyFullPct > 0 ? kellyFullPct / 2 : kellyFullPct;
   const kellyQuarterPct = kellyFullPct !== null && kellyFullPct > 0 ? kellyFullPct / 4 : kellyFullPct;
@@ -86,7 +88,7 @@ export function SystemQualityPage({ trades, resources }) {
         <StatCard label="SQN" value={q.sqn === null ? "—" : q.sqn.toFixed(2)} tone={q.sqn >= 2 ? "win" : q.sqn < 1 ? "loss" : ""} />
         <StatCard label="Đánh giá" value={sqnRating(q.sqn)} tone={q.sqn >= 2 ? "win" : q.sqn < 1 ? "loss" : ""} />
         <StatCard label="SQN chuẩn hóa (100 lệnh)" value={q.sqn100 === null ? "—" : q.sqn100.toFixed(2)} />
-        <StatCard label="Kỳ vọng trung bình" value={fmtR(q.mean)} tone={q.mean >= 0 ? "win" : "loss"} />
+        <StatCard label="Kỳ vọng trung bình" value={fmtR(q.mean)} tone={q.mean < 0 ? "loss" : lean ? "" : "win"} />
         <StatCard label="Độ lệch chuẩn (R)" value={q.stdev.toFixed(2)} />
         <StatCard label="Winrate (mẫu tính SQN)" value={`${(q.winRate * 100).toFixed(1)}%`} />
         <StatCard label="Số lệnh dùng để tính" value={q.n} />
@@ -98,10 +100,15 @@ export function SystemQualityPage({ trades, resources }) {
           ? "Kelly ≤ 0% — hệ thống hiện chưa thể hiện lợi thế thống kê dương trên dữ liệu này; cân nhắc risk tối thiểu hoặc xem lại chiến lược trước khi tăng vốn."
           : "Full Kelly là mức risk tối ưu về mặt toán học nhưng biến động rất mạnh — đa số trader dùng Half hoặc Quarter Kelly để cân bằng tăng trưởng và rủi ro."}
       </p>
+      {lean && kellyFullPct > 0 ? (
+        <p className="kelly-thin">
+          Đừng lấy các số dưới đây để đặt rủi ro lúc này. Chúng tính từ kỳ vọng {fmtR(q.mean)}, mà bỏ {lean.n === 1 ? "đúng 1 lệnh lớn nhất" : `${lean.n} lệnh lớn nhất`} ({lean.first.t.symbol} {fmtR(lean.first.rr)}{lean.n > 1 ? "…" : ""}) thì tổng chỉ còn {fmtR(lean.left)}.
+        </p>
+      ) : null}
       <div className="stat-grid" style={{ gridTemplateColumns: "repeat(auto-fill,minmax(180px,1fr))" }}>
-        <KellyCard label="Full Kelly" pct={kellyFullPct} />
-        <KellyCard label="Half Kelly (khuyến nghị)" pct={kellyHalfPct} highlight />
-        <KellyCard label="Quarter Kelly (an toàn)" pct={kellyQuarterPct} />
+        <KellyCard label="Full Kelly" pct={kellyFullPct} thin={!!lean} />
+        <KellyCard label={lean ? "Half Kelly" : "Half Kelly (khuyến nghị)"} pct={kellyHalfPct} highlight={!lean} thin={!!lean} />
+        <KellyCard label={lean ? "Quarter Kelly" : "Quarter Kelly (an toàn)"} pct={kellyQuarterPct} thin={!!lean} />
         <StatCard label="% risk trung bình bạn đang dùng" value={avgRiskPercent === null ? "—" : `${avgRiskPercent.toFixed(2)}%`} />
       </div>
 

@@ -1,12 +1,14 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useNavTab } from "../lib/useBackNav.js";
+import { usePutItem } from "../lib/putItem.js";
 import { Pencil, ChevronLeft, PauseCircle, PlayCircle, ChevronDown } from "lucide-react";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, BarChart, Bar, Cell } from "recharts";
 import { ACCENT, CURRENCIES, FLOW_TYPES, GRID, LOSS, MUTED, WIN, tooltipCursor, tooltipItemStyle, tooltipLabelStyle, tooltipStyle } from "../lib/constants.js";
-import { ChartCard, ConfirmButton, DangerConfirmButton, Field, IdSelect, MoneyInput, StatCard } from "./ui.jsx";
+import { ChartCard, ConfirmButton, DangerConfirmButton, Field, FoldForm, IdSelect, MoneyInput, StatCard } from "./ui.jsx";
 import { assetGroupOfSymbol } from "../lib/assetGroups.js";
 import { accountCodePrefix, recodeAccount } from "../lib/tradeCode.js";
-import { ACCOUNT_COLORS, accountColor, computeResult, familyScope, rootAccounts, totalOpenRisk, accountBalance, accountOpenRisk, buildBalanceCurve, buildGrowthSeries, closedOf, computeAdvancedMetrics, emptyFlow, fmt, fmtMoney, toUSD, uid, fxRate, missingFxAccounts, todayStr } from "../lib/helpers.js";
+import { entryRiskNote } from "../lib/openSl.js";
+import { breakEvenText, ACCOUNT_COLORS, accountColor, computeResult, countedAccounts, familyScope, rootAccounts, totalOpenRisk, accountBalance, accountOpenRisk, buildBalanceCurve, buildGrowthSeries, closedOf, computeAdvancedMetrics, emptyFlow, fmt, fmtMoney, toUSD, uid, fxRate, missingFxAccounts, todayStr } from "../lib/helpers.js";
 
 // Ngưỡng cảnh báo rủi ro tổng. 6% là "đang gánh nặng", 10% là một phiên xấu đủ thổi bay
 // hai tháng lãi — đặt ở đây để sau này chỉnh một chỗ.
@@ -83,9 +85,13 @@ function StopAccountPanel({ info, accounts, onConfirm, onCancel }) {
   );
 }
 
-export function AccountsList({ accounts, ledger, trades, timeframes, capitalPlan, onChange, onStopAccount, onMoveTrades, onMoveTradesBy, fxRates, onFxRatesChange, onView, editTarget, onEditConsumed, deleteTarget, onDeleteConsumed }) {
-  const blank = { id: null, name: "", broker: "", currency: "USD", initialBalance: "", parentId: "", syncBrokerTime: true, timeframes: [], mt5Login: "", dnseAccount: "", codePrefix: "" };
+// Tên tài khoản kiểu "TEST EA" mà chưa có lệnh nào: gợi ý đánh dấu là tài khoản thử, không tự đánh dấu.
+const looksTest = (name) => /(^|[^a-z])test/i.test(name || "");
+
+export function AccountsList({ accounts, ledger, trades, slLeft, timeframes, capitalPlan, onChange, onStopAccount, onMoveTrades, onMoveTradesBy, fxRates, onFxRatesChange, onView, editTarget, onEditConsumed, deleteTarget, onDeleteConsumed }) {
+  const blank = { id: null, name: "", broker: "", currency: "USD", initialBalance: "", parentId: "", syncBrokerTime: true, test: false, timeframes: [], mt5Login: "", dnseAccount: "", codePrefix: "" };
   const [form, setForm] = useState(blank);
+  const put = usePutItem(accounts, form.id);
   const [error, setError] = useState("");
   const setF = (k) => (v) => setForm((p) => ({ ...p, [k]: v }));
 
@@ -102,7 +108,7 @@ export function AccountsList({ accounts, ledger, trades, timeframes, capitalPlan
     if (twin) { setError(`Đã có tài khoản tên "${twin.name}"${twin.closed ? " (đã ngừng)" : ""} — đặt tên khác, trùng tên thì lệnh của hai tài khoản gộp vào nhau.`); return; }
     setError("");
     const payload = { ...form, name, initialBalance: Number(form.initialBalance) || 0 };
-    if (form.id) onChange(accounts.map((a) => (a.id === form.id ? payload : a)));
+    if (form.id) onChange(put(payload));
     else onChange([...accounts, { ...payload, id: uid() }]);
     setForm(blank);
   };
@@ -121,6 +127,7 @@ export function AccountsList({ accounts, ledger, trades, timeframes, capitalPlan
     });
   };
   const reopen = (a) => onChange(accounts.map((x) => (x.id === a.id ? { ...x, closed: false, closedAt: "" } : x)));
+  const markTest = (a) => onChange(accounts.map((x) => (x.id === a.id ? { ...x, test: true } : x)));
 
   const doRemove = (id) => {
     onChange(accounts.filter((a) => a.id !== id).map((a) => (a.parentId === id ? { ...a, parentId: "" } : a)));
@@ -179,16 +186,16 @@ export function AccountsList({ accounts, ledger, trades, timeframes, capitalPlan
   const missingFx = missingFxAccounts({ accounts, fxRates }, null);
   // Cộng theo các tài khoản GỐC (mỗi gốc đã gộp cả nhánh của nó) thay vì chỉ cộng tài khoản lá:
   // tiền nằm ngay trên một tài khoản tổng trước đây bị bỏ sót khỏi tổng vốn.
-  const leafBalanceSumUSD = roots.reduce((s, a) => {
-    const sc = familyScope(a, accounts, fxRates);
-    return s + toUSD(accountBalance(a, ledger, trades, sc), sc.currency, fxRates);
-  }, 0);
-  const leafInitialSumUSD = roots.reduce((s, a) => {
-    const sc = familyScope(a, accounts, fxRates);
+  const counted = countedAccounts(accounts, trades);
+  const skipped = accounts.filter((a) => a.name && !counted.includes(a));
+  const risk = totalOpenRisk(accounts, ledger, trades, fxRates, slLeft);
+  // Tổng vốn hiện tại lấy thẳng mẫu số của % rủi ro bên cạnh: hai con số trên cùng một hàng dùng chung một tổng.
+  const leafBalanceSumUSD = toUSD(risk.equity, risk.currency, fxRates);
+  const leafInitialSumUSD = rootAccounts(counted).reduce((s, a) => {
+    const sc = familyScope(a, counted, fxRates);
     return s + toUSD(sc.initial, sc.currency, fxRates);
   }, 0);
   const usedCurrencies = Array.from(new Set(accounts.map((a) => a.currency).filter((c) => c && c !== "USD")));
-  const risk = totalOpenRisk(accounts, ledger, trades, fxRates);
 
   const renderCard = (a, parent) => {
     // Tài khoản tổng không có lệnh nào gắn thẳng vào nó — mọi số phải cộng từ các tài khoản
@@ -199,7 +206,7 @@ export function AccountsList({ accounts, ledger, trades, timeframes, capitalPlan
     const accountTrades = trades.filter((t) => sc.names.has(t.account));
     const pnl = closedOf(accountTrades).reduce((s, x) => s + sc.convName(x.r.profit, x.t.account), 0);
     const growth = initial ? ((bal - initial) / Math.abs(initial)) * 100 : null;
-    const openRisk = accountOpenRisk(a, ledger, trades, sc);
+    const openRisk = accountOpenRisk(a, ledger, trades, sc, slLeft);
     // Thẻ không thể là <button> vì bên trong đã có nút sửa/xóa — button lồng button là HTML sai.
     const leaf = !accounts.some((x) => x.parentId === a.id);
     return (
@@ -223,6 +230,7 @@ export function AccountsList({ accounts, ledger, trades, timeframes, capitalPlan
           </span>
         </div>
         {parent ? <span className="account-card-parent">thuộc nhóm {parent.name}</span> : null}
+        {a.test ? <span className="account-card-parent">Tài khoản thử, không tính vào tổng</span> : null}
         {a.closed ? <span className="account-card-parent">Đã ngừng{a.closedAt ? ` từ ${a.closedAt.slice(8, 10)}/${a.closedAt.slice(5, 7)}/${a.closedAt.slice(0, 4)}` : ""}</span> : null}
         <div className={`account-card-balance ${bal >= initial ? "text-win" : "text-loss"}`}>{fmt(bal)} <span className="mono" style={{ fontSize: 13 }}>{sc.currency}</span></div>
         {sc.mixed ? <span className="field-hint">Nhóm gồm nhiều loại tiền — quy về USD</span> : null}
@@ -231,12 +239,19 @@ export function AccountsList({ accounts, ledger, trades, timeframes, capitalPlan
           <div><span>Trading P&L</span><span className={`mono ${pnl >= 0 ? "text-win" : "text-loss"}`}>{pnl >= 0 ? "+" : ""}{fmt(pnl)}</span></div>
           <div><span>Tăng trưởng</span><span className="mono">{growth === null ? "—" : `${growth.toFixed(1)}%`}</span></div>
           <div><span>Số lệnh</span><span className="mono">{accountTrades.length}</span></div>
-          <div><span>% Risk đang mở</span><span className={`mono ${openRisk.pct >= 5 ? "text-loss" : ""}`}
+          <div><span>Rủi ro {openRisk.count ? `${openRisk.count} lệnh mở` : "đang mở"}</span><span className={`mono ${openRisk.pct >= 5 ? "text-loss" : ""}`}
             title={openRisk.unmeasured ? `${openRisk.unmeasured} lệnh chưa ghi rủi ro, không nằm trong con số này` : ""}>
-            {openRisk.count === 0 ? "—" : `${openRisk.pct.toFixed(2)}% (${openRisk.count} lệnh)`}
+            {openRisk.count === 0 ? "—" : `${openRisk.pct.toFixed(2)}%`}
+            {entryRiskNote(openRisk) ? <span className="risk-was">{entryRiskNote(openRisk)}</span> : null}
             {openRisk.unmeasured ? <span className="text-loss risk-unmeasured">+{openRisk.unmeasured} lệnh chưa đo</span> : null}
           </span></div>
         </div>
+        {!a.test && !a.closed && !accountTrades.length && looksTest(a.name) ? (
+          <div className="acct-test-ask" onClick={(e) => e.stopPropagation()}>
+            <span>Tài khoản thử? Vốn của nó đang cộng vào tổng.</span>
+            <button type="button" className="btn btn-ghost btn-xs" onClick={() => markTest(a)}>Không tính vào tổng</button>
+          </div>
+        ) : null}
       </div>
     );
   };
@@ -244,16 +259,24 @@ export function AccountsList({ accounts, ledger, trades, timeframes, capitalPlan
 
   return (
     <div>
-      <div className="stat-grid" style={{ gridTemplateColumns: "repeat(3,1fr)", marginBottom: 18 }}>
+      <div className="stat-grid acct-totals">
         <StatCard label="Tổng vốn ban đầu (quy đổi USD)" value={fmtMoney(leafInitialSumUSD, "USD")} />
-        <StatCard label="Tổng vốn hiện tại (quy đổi USD)" value={fmtMoney(leafBalanceSumUSD, "USD")} tone={leafBalanceSumUSD >= leafInitialSumUSD ? "win" : "loss"} />
-        <StatCard label="Rủi ro đang treo — tất cả tài khoản"
+        <StatCard label="Tổng vốn hiện tại (quy đổi USD)" value={fmtMoney(leafBalanceSumUSD, "USD")} tone={leafBalanceSumUSD >= leafInitialSumUSD ? "win" : "loss"}
+          sub={skipped.length ? `Không tính ${skipped.map((a) => a.name).join(", ")}` : null} />
+        <StatCard label="Rủi ro đang mở, tất cả tài khoản"
           value={risk.count ? `${risk.pct.toFixed(2)}%` : "0%"}
           sub={risk.count
             ? `${fmtMoney(risk.money, risk.currency)} trên ${risk.count} lệnh đang mở`
             : "Không có lệnh nào đang mở"}
           tone={risk.pct >= TOTAL_RISK_DANGER ? "loss" : risk.pct >= TOTAL_RISK_WARN ? "warn" : undefined} />
       </div>
+      {entryRiskNote(risk) ? (
+        <p className="field-hint risk-why">
+          Lúc vào lệnh, rủi ro này là {risk.entryPct.toFixed(2)}% ({fmtMoney(risk.entryMoney, risk.currency)}).{" "}
+          {risk.pct < risk.entryPct ? "Sau đó EA đã kéo SL lại gần, nên" : "Giờ SL đang xa hơn lúc đó, nên"} nếu mọi lệnh cùng chạm SL
+          bây giờ thì mất {risk.pct.toFixed(2)}% ({fmtMoney(risk.money, risk.currency)}).
+        </p>
+      ) : null}
       {risk.pct >= TOTAL_RISK_WARN ? (
         <p className="error-text" style={{ marginTop: -10, marginBottom: 12 }}>
           {risk.pct.toFixed(2)}% tổng tài sản đang treo cùng lúc trên {risk.count} lệnh. Mỗi tài khoản nhìn riêng có thể
@@ -304,7 +327,7 @@ export function AccountsList({ accounts, ledger, trades, timeframes, capitalPlan
           <span className="field-hint">Tỷ giá không tự cập nhật — chỉnh tay theo tỷ giá hiện tại khi cần.</span>
         </div>
       ) : null}
-      <div className="account-form">
+      <FoldForm name="account" label="Thêm tài khoản" editKey={form.id} always={!accounts.length} count={accounts.length}>
         <div className="grid-3">
           <Field label="Tên tài khoản">
             <input className="input" value={form.name} onChange={(e) => setF("name")(e.target.value)} placeholder="VD: Forex H3, US Stock, VN Stock..." />
@@ -380,12 +403,21 @@ export function AccountsList({ accounts, ledger, trades, timeframes, capitalPlan
             </span>
           </span>
         </label>
+        <label className={`checklist-item ${form.test ? "checklist-checked" : ""}`} style={{ marginTop: 8 }}>
+          <input type="checkbox" checked={!!form.test} onChange={(e) => setF("test")(e.target.checked)} />
+          <span>
+            Tài khoản thử, không tính vào tổng
+            <span className="field-hint" style={{ display: "block", margin: 0 }}>
+              Dùng cho tài khoản demo hoặc thử EA. Tổng vốn và rủi ro tất cả tài khoản ở đầu trang sẽ bỏ qua nó.
+            </span>
+          </span>
+        </label>
         {error ? <p className="error-text">{error}</p> : null}
         <div className="form-actions" style={{ marginTop: 4 }}>
           {form.id ? <button type="button" className="btn btn-ghost" onClick={() => setForm(blank)}>Hủy sửa</button> : null}
           <button type="button" className="btn btn-primary" onClick={submit}>{form.id ? "Cập nhật tài khoản" : "Thêm tài khoản"}</button>
         </div>
-      </div>
+      </FoldForm>
       {pendingStop ? (
         <StopAccountPanel key={pendingStop.account.id} info={pendingStop} accounts={accounts} onCancel={() => setPendingStop(null)}
           onConfirm={(opts) => { setPendingStop(null); onStopAccount(opts); }} />
@@ -518,7 +550,7 @@ export function CashFlowList({ accounts, ledger, onChange }) {
   );
 }
 
-export function AccountDetail({ account, accounts, fxRates, ledger, trades, onBack, onEdit, onDelete }) {
+export function AccountDetail({ account, accounts, fxRates, ledger, trades, slLeft, onBack, onEdit, onDelete }) {
   const [granularity, setGranularity] = useState("month");
   const sc = familyScope(account, accounts, fxRates);
   const accountTrades = trades.filter((t) => sc.names.has(t.account));
@@ -533,7 +565,8 @@ export function AccountDetail({ account, accounts, fxRates, ledger, trades, onBa
   const initial = sc.initial;
   const growthPct = initial !== 0 ? ((currentBalance - initial) / Math.abs(initial)) * 100 : null;
   const winrate = closedAccountTrades.length ? (closedAccountTrades.filter((x) => x.r.outcome === "win").length / closedAccountTrades.length) * 100 : 0;
-  const openRisk = accountOpenRisk(account, ledger, trades, sc);
+  const openRisk = accountOpenRisk(account, ledger, trades, sc, slLeft);
+  const entryRisk = entryRiskNote(openRisk, true);
 
   const curve = buildBalanceCurve(account, ledger, trades, sc);
   const growthSeries = buildGrowthSeries(curve, initial, granularity);
@@ -561,12 +594,12 @@ export function AccountDetail({ account, accounts, fxRates, ledger, trades, onBa
       </div>
       <div className="stat-grid" style={{ gridTemplateColumns: "repeat(5,1fr)" }}>
         <StatCard label="Tổng số lệnh" value={accountTrades.length} />
-        <StatCard label="Winrate" value={`${winrate.toFixed(1)}%`} tone={winrate >= 50 ? "win" : "loss"} />
+        <StatCard label="Winrate" value={`${winrate.toFixed(1)}%`} tone={tradingPnl >= 0 ? "win" : "loss"} sub={breakEvenText(m)} />
         <StatCard label="Hệ số lợi nhuận" value={Number.isFinite(m.profitFactor) ? m.profitFactor.toFixed(2) : "∞"} tone={m.profitFactor >= 1 ? "win" : "loss"} />
         <StatCard label="Max Drawdown (giao dịch)" value={fmtMoney(m.maxDD, account.currency)} tone="loss" />
-        <StatCard label="% Risk đang mở" value={openRisk.count === 0 ? "—" : `${openRisk.pct.toFixed(2)}%`} tone={openRisk.pct >= 5 ? "loss" : ""} />
+        <StatCard label="Rủi ro đang mở" value={openRisk.count === 0 ? "—" : `${openRisk.pct.toFixed(2)}%`} tone={openRisk.pct >= 5 ? "loss" : ""} />
       </div>
-      {openRisk.count > 0 ? <p className="field-hint" style={{ marginTop: -12, marginBottom: 16 }}>{openRisk.count} lệnh đang mở đang giữ tổng cộng {openRisk.pct.toFixed(2)}% tài khoản này.</p> : null}
+      {openRisk.count > 0 ? <p className="field-hint" style={{ marginTop: -12, marginBottom: 16 }}>Nếu {openRisk.count} lệnh đang mở cùng chạm SL bây giờ thì mất {openRisk.pct.toFixed(2)}% tài khoản này{entryRisk ? ` (${entryRisk})` : ""}.</p> : null}
 
       <ChartCard title="Equity Curve theo Số dư thực" height={240}>
         <ResponsiveContainer>
@@ -649,7 +682,7 @@ function TradeCodePanel({ accounts, trades, onRenumber, onRecode }) {
   );
 }
 
-export function AccountsSection({ accounts, ledger, trades, timeframes, capitalPlan, onStopAccount, onAccountsChange, onMoveTrades, onMoveTradesBy, onLedgerChange, fxRates, onFxRatesChange, onRenumberCodes, onRecodeAccount }) {
+export function AccountsSection({ accounts, ledger, trades, slLeft, timeframes, capitalPlan, onStopAccount, onAccountsChange, onMoveTrades, onMoveTradesBy, onLedgerChange, fxRates, onFxRatesChange, onRenumberCodes, onRecodeAccount }) {
   const [tab, setTab] = useNavTab("accountsTab", "list");
   const [viewingId, setViewingId] = useState("");
   const [editTarget, setEditTarget] = useState(null);
@@ -664,6 +697,7 @@ export function AccountsSection({ accounts, ledger, trades, timeframes, capitalP
         fxRates={fxRates}
         ledger={ledger}
         trades={trades}
+        slLeft={slLeft}
         onBack={() => setViewingId("")}
         onEdit={(a) => { setEditTarget(a); setViewingId(""); setTab("list"); }}
         onDelete={(id) => {
@@ -682,7 +716,7 @@ export function AccountsSection({ accounts, ledger, trades, timeframes, capitalP
         <button className={`subtab ${tab === "flow" ? "subtab-active" : ""}`} onClick={() => setTab("flow")}>Nạp / Rút / Chuyển vốn</button>
       </div>
       {tab === "list" ? <TradeCodePanel accounts={accounts} trades={trades} onRenumber={onRenumberCodes} onRecode={onRecodeAccount} /> : null}
-      {tab === "list" ? <AccountsList accounts={accounts} ledger={ledger} trades={trades} timeframes={timeframes} capitalPlan={capitalPlan} onStopAccount={onStopAccount} onChange={onAccountsChange} onMoveTrades={onMoveTrades} onMoveTradesBy={onMoveTradesBy} fxRates={fxRates} onFxRatesChange={onFxRatesChange}
+      {tab === "list" ? <AccountsList accounts={accounts} ledger={ledger} trades={trades} slLeft={slLeft} timeframes={timeframes} capitalPlan={capitalPlan} onStopAccount={onStopAccount} onChange={onAccountsChange} onMoveTrades={onMoveTrades} onMoveTradesBy={onMoveTradesBy} fxRates={fxRates} onFxRatesChange={onFxRatesChange}
         onView={setViewingId} editTarget={editTarget} onEditConsumed={() => setEditTarget(null)}
         deleteTarget={deleteTarget} onDeleteConsumed={() => setDeleteTarget("")} />
         : <CashFlowList accounts={accounts} ledger={ledger} onChange={onLedgerChange} />}

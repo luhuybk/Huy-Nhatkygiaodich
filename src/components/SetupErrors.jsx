@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavTab } from "../lib/useBackNav.js";
 import { ArrowDown, ArrowUp, Bug, Check, ClipboardPaste, Copy, CornerDownRight, GripVertical, Image as ImageIcon, Pencil, Plus, Undo2, X } from "lucide-react";
 import { ConfirmButton, MultiImageOrLink, ShotGallery, StatCard } from "./ui.jsx";
@@ -111,7 +111,7 @@ export function errorShots(item) {
   return setupErrorImages(item).map((x, i) => ({ key: `${item.id}-${i}`, label: item.name, link: x.link || "", image: x.image || "" }));
 }
 
-function ErrorRow({ item, usedCount, showSetup, rank, canUp, canDown, onMove, onSave, onRemove, onAddChild, child, label, drag, onCopy, copied }) {
+function ErrorRow({ item, usedCount, inUse = usedCount, showSetup, rank, canUp, canDown, onMove, onSave, onRemove, onAddChild, child, label, drag, onCopy, copied }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(item.name);
   const [note, setNote] = useState(item.note || "");
@@ -125,10 +125,15 @@ function ErrorRow({ item, usedCount, showSetup, rank, canUp, canDown, onMove, on
       const imgs = (images || []).filter((x) => x && (x.link || x.image));
       const next = { ...item, name: v, note: note.trim() };
       if (imgs.length) next.images = imgs; else delete next.images;
-      onSave(next);
+      const was = (item.images || []).filter((x) => x && (x.link || x.image));
+      if (v !== item.name || next.note !== (item.note || "") || JSON.stringify(imgs) !== JSON.stringify(was)) onSave(next);
     }
     setEditing(false);
   };
+  // Đang sửa mà bấm sang setup khác hay trang khác thì lưu luôn, như mọi ô khác trong app. Bấm Huỷ thì thôi.
+  const onLeave = useRef(null);
+  onLeave.current = editing ? save : null;
+  useEffect(() => () => { if (onLeave.current) onLeave.current(); }, []);
 
   if (editing) {
     return (
@@ -197,7 +202,7 @@ function ErrorRow({ item, usedCount, showSetup, rank, canUp, canDown, onMove, on
               aria-label="Copy lỗi">{copied ? <Check size={13} /> : <Copy size={13} />}</button>
           ) : null}
           <button type="button" className="row-btn" onClick={start} title="Sửa tên, mô tả, ảnh minh hoạ" aria-label="Sửa"><Pencil size={13} /></button>
-          <ConfirmButton onConfirm={() => onRemove(item)} />
+          <ConfirmButton onConfirm={() => onRemove(item)} warn={inUse ? `Xoá và gỡ khỏi ${inUse} lệnh` : ""} />
         </span>
       </div>
       {showShots && shots.length ? <div className={`err-shots ${child ? "err-child-shots" : ""}`}><ShotGallery shots={shots} compact /></div> : null}
@@ -253,6 +258,11 @@ function CatalogTab({ errors, trades, resources, setup, onSetup, onChange, onMov
     (trades || []).forEach((t) => (t.setupErrors || []).forEach((id) => { map[id] = (map[id] || 0) + 1; }));
     return map;
   }, [trades]);
+  // Xoá mục cha là xoá cả mục con, nên đếm mọi lệnh dính một trong các mục đó.
+  const inUseOf = (e) => {
+    const ids = new Set([e.id, ...all.filter((x) => x.parentId === e.id).map((x) => x.id)]);
+    return (trades || []).filter((t) => [...(t.setupErrors || []), ...(t.noGoHits || [])].some((id) => ids.has(id))).length;
+  };
   // Xếp theo "hay mắc" / "lỗ nhiều" thì lấy đúng con số của tab Thống kê, không đếm lại một kiểu khác.
   const perf = useMemo(() => {
     const rows = setupErrorStats(trades, errors, showAll || setup === SHARED ? "" : target, resources).rows;
@@ -289,7 +299,13 @@ function CatalogTab({ errors, trades, resources, setup, onSetup, onChange, onMov
     onChange([...(errors || []), { ...emptySetupError(target), id: uid(), name: v, order: nextOrder(group) }]);
     setDraft("");
   };
-  const save = (item) => onChange((errors || []).map((e) => (e.id === item.id ? item : e)));
+  // Đọc danh sách MỚI NHẤT: dòng đang sửa bị gỡ khỏi trang (vì vừa xoá mục cha) cũng gọi vào đây, danh sách cũ sẽ làm nó sống lại.
+  const latest = useRef(errors);
+  latest.current = errors;
+  const save = (item) => {
+    const list = latest.current || [];
+    if (list.some((e) => e.id === item.id)) onChange(list.map((e) => (e.id === item.id ? item : e)));
+  };
 
   const [clip, setClipState] = useState(readClip);
   const [undo, setUndo] = useState(null);
@@ -316,10 +332,11 @@ function CatalogTab({ errors, trades, resources, setup, onSetup, onChange, onMov
   const paste = () => {
     if (!clip) return;
     const r = pasteErrors(all, target, clip);
-    if (r.added) { setUndo({ target, before: all }); onChange(r.items); } else setUndo(null);
+    const had = new Set(all.map((e) => e.id)); // hoàn tác chỉ bỏ các lỗi vừa dán: lỗi thêm tay hay thêm ở máy khác sau đó vẫn còn
+    if (r.added) { setUndo({ target, ids: new Set(r.items.map((e) => e.id).filter((id) => !had.has(id))) }); onChange(r.items); } else setUndo(null);
     setClipMsg(r.added ? `Đã dán ${r.added} lỗi vào ${targetLabel}${r.skipped ? ` · bỏ ${r.skipped} lỗi trùng tên đã có` : ""}.` : `Không thêm gì — ${targetLabel} đã có đủ các lỗi này.`);
   };
-  const doUndo = () => { if (undo) { onChange(undo.before); setUndo(null); setClipMsg("Đã hoàn tác lần dán."); } };
+  const doUndo = () => { if (undo) { onChange(all.filter((e) => !undo.ids.has(e.id) && !undo.ids.has(e.parentId))); setUndo(null); setClipMsg("Đã hoàn tác lần dán."); } };
   const modeDef = SORT_MODES.find((m) => m.id === mode) || SORT_MODES[0];
 
   return (
@@ -363,7 +380,7 @@ function CatalogTab({ errors, trades, resources, setup, onSetup, onChange, onMov
             const kids = mode === "manual" ? kidsOf(e.id) : [];
             return (
               <div key={e.id} className="err-tree">
-                <ErrorRow item={e} usedCount={usage[e.id] || 0} showSetup={showAll && !grouped}
+                <ErrorRow item={e} usedCount={usage[e.id] || 0} inUse={inUseOf(e)} showSetup={showAll && !grouped}
                   rank={`${i + 1}.`} label={mode === "manual" ? null : errorLabel(all, e)}
                   canUp={i > 0} canDown={i < sec.items.length - 1}
                   onMove={mode === "manual" ? onMove : null}
@@ -407,7 +424,7 @@ function CatalogTab({ errors, trades, resources, setup, onSetup, onChange, onMov
 function perfSub(p) {
   const parts = [];
   parts.push(p.winRate === null ? "chưa có lệnh đóng" : `Winrate ${p.winRate.toFixed(0)}%`);
-  if (p.avgRR !== null) parts.push(`RR TB ${fmtR(p.avgRR)}`);
+  if (p.avgRR !== null) parts.push(`mỗi lệnh ${fmtR(p.avgRR)}`);
   return parts.join(" · ");
 }
 
@@ -459,7 +476,7 @@ function StatsTab({ errors, trades, resources, setup, onSetup }) {
                     <th>Số lệnh</th>
                     <th>Tỷ trọng</th>
                     <th>Winrate</th>
-                    <th>RR trung bình</th>
+                    <th>R mỗi lệnh</th>
                     <th>Lãi/lỗ (USD)</th>
                   </tr>
                 </thead>
@@ -492,7 +509,7 @@ function StatsTab({ errors, trades, resources, setup, onSetup }) {
   );
 }
 
-export function SetupErrorsPage({ errors, trades, resources, onChange, onTradesChange }) {
+export function SetupErrorsPage({ errors, trades, resources, onChange, onTradesChange, onUndoable }) {
   const [tab, setTab] = useNavTab("setupErrorsTab", "catalog");
   // Setup đang chọn dùng chung cho cả hai tab: xem thống kê của DD rồi bấm sang "Bộ lỗi"
   // là sửa đúng bộ lỗi của DD, không phải mò chọn lại.
@@ -505,6 +522,10 @@ export function SetupErrorsPage({ errors, trades, resources, onChange, onTradesC
     let changed = false;
     gone.forEach((id) => { const r = stripSetupError(list, id); if (r.changed) { list = r.items; changed = true; } });
     if (changed) onTradesChange(list);
+    // Nhớ vị trí lỗi trong danh sách và các ô tick cũ để hoàn tác được trong 10 giây.
+    const ticks = trades.filter((t, i) => t !== list[i]).map((t) => ({ id: t.id, setupErrors: t.setupErrors || [], noGoHits: t.noGoHits || [] }));
+    onUndoable?.({ errors: (errors || []).flatMap((e, at) => (gone.has(e.id) ? [{ e, at }] : [])), ticks },
+      `Đã xoá lỗi "${item.name}"${ticks.length ? `, gỡ khỏi ${ticks.length} lệnh` : ""}`);
   };
   const moveError = (id, delta) => {
     const r = moveSetupError(errors, id, delta);

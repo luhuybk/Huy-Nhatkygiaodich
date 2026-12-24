@@ -7,7 +7,7 @@ import { RBars, SignedBar, TradeList, Verdict } from "./GroupPerf.jsx";
 import { useTradeTags } from "./TypeTags.jsx";
 import { useAssetFilter } from "../lib/assetGroups.js";
 import { GRADE_OPTIONS } from "../lib/constants.js";
-import { closedOf, closedOfUSD, dateKey, expandAccountFilter, fmtR, inRange, toFilterList } from "../lib/helpers.js";
+import { gradeOf, byCloseOrder, closedOf, closedOfUSD, dateKey, expandAccountFilter, fmtR, inRange, toFilterList } from "../lib/helpers.js";
 import { addLuck, hasR, perfRows, verdictOf } from "../lib/groupPerf.js";
 import { PILLARS } from "../lib/tradeTypes.js";
 
@@ -116,7 +116,7 @@ function PillarTable({ closed, onPick }) {
         <thead><tr><th>Trụ</th><th>Trung bình</th><th>Đã chấm thế nào</th><th>R mỗi lệnh khi 5★</th><th>R mỗi lệnh khi dưới 5★</th><th>Đáng tin chưa?</th></tr></thead>
         <tbody>
           {list.map((p) => (
-            <tr key={p.key} onClick={p.low ? () => onPick(`${p.label} dưới 5★`, p.low.items) : undefined} style={p.low ? undefined : { cursor: "default" }}>
+            <tr data-open={p.low ? "" : undefined} key={p.key} onClick={p.low ? () => onPick(`${p.label} dưới 5★`, p.low.items) : undefined} style={p.low ? undefined : { cursor: "default" }}>
               <td className="perf-name">{p.low ? <button type="button" onClick={(e) => { e.stopPropagation(); onPick(`${p.label} dưới 5★`, p.low.items); }}>{p.label}</button> : <b>{p.label}</b>}</td>
               <td className="mono">{p.avg === null ? "—" : `${p.avg.toFixed(2)} ★`}</td>
               <td>
@@ -155,7 +155,7 @@ function ChoiceTable({ groups, onPick }) {
               </td>
             </tr>,
             ...g.others.map((r) => (
-              <tr key={`${g.key}|${r.key}`} onClick={() => onPick(`${g.label}: ${r.key}`, r.items)} className={r.verdict === "few" || r.verdict === "noR" ? "perf-dim" : ""}>
+              <tr data-open key={`${g.key}|${r.key}`} onClick={() => onPick(`${g.label}: ${r.key}`, r.items)} className={r.verdict === "few" || r.verdict === "noR" ? "perf-dim" : ""}>
                 <td className="perf-name score-name"><button type="button" onClick={(e) => { e.stopPropagation(); onPick(`${g.label}: ${r.key}`, r.items); }}>{r.key}</button></td>
                 <td><SignedBar value={r.totalR} min={min} max={max} /></td>
                 <td className="mono">{r.n}</td>
@@ -180,7 +180,7 @@ const GRADE_NOTE = {
 };
 const GRADE_TONE = { "tot-thang": "win", "tot-thua": "", "toi-thang": "warn", "toi-thua": "loss" };
 function GradeGrid({ closed, onPick }) {
-  const by = useMemo(() => new Map(perfRows(closed, (t) => (GRADE_NOTE[t.tradeGrade] ? t.tradeGrade : null)).map((r) => [r.key, r])), [closed]);
+  const by = useMemo(() => new Map(perfRows(closed, (t) => (GRADE_NOTE[gradeOf(t)] ? gradeOf(t) : null)).map((r) => [r.key, r])), [closed]);
   const total = [...by.values()].reduce((s, r) => s + r.n, 0);
   if (!total) return <p className="empty-note">Chưa lệnh nào được xếp Giao dịch Tốt / Tồi.</p>;
   return (
@@ -229,7 +229,7 @@ export function TradeAnalysisPage({ trades, resources, onViewTrade }) {
     setPick({ title, ids: new Set(items.map((x) => x.t.id)) });
     setTimeout(() => { if (listRef.current) listRef.current.scrollIntoView({ behavior: "smooth", block: "start" }); }, 60);
   };
-  const shown = useMemo(() => (pick ? closed.filter((x) => pick.ids.has(x.t.id)).map((x) => x.t).sort((a, b) => dateKey(b).localeCompare(dateKey(a))) : []), [pick, closed]);
+  const shown = useMemo(() => (pick ? closed.filter((x) => pick.ids.has(x.t.id)).map((x) => x.t).sort((a, b) => byCloseOrder(b, a)) : []), [pick, closed]);
   const scopeBar = (
     <DashboardFilters asset={asset} multi resources={resources} account={scope} onAccount={setScope} range={range} onRange={setRange}
       rangeFrom={rangeFrom} rangeTo={rangeTo} onRangeFrom={setRangeFrom} onRangeTo={setRangeTo} />

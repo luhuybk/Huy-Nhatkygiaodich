@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { accountColor, buildTWRCurve, closedOf, computeResult, fmtMoney, fmtR, periodAccountReport, shiftDate } from "../lib/helpers.js";
+import { accountColor, buildTWRCurve, byCloseOrder, closedOf, computeResult, fmtMoney, fmtR, periodAccountReport, shiftDate } from "../lib/helpers.js";
 import { ASSET_GROUPS, assetGroupOf } from "../lib/assetGroups.js";
 import { fmtDateVN, weekdayVN } from "../lib/printTrades.js";
 
@@ -149,7 +149,7 @@ export function EquityPage({ title, from, to, monthly, trades, resources, ledger
   const closed = useMemo(() => (trades || [])
     .filter((t) => t && t.exitDate && t.exitDate >= from && t.exitDate <= to && computeResult(t).status === "closed")
     .map((t) => ({ t, r: computeResult(t) }))
-    .sort((a, b) => `${a.t.exitDate} ${a.t.exitTime || ""}`.localeCompare(`${b.t.exitDate} ${b.t.exitTime || ""}`)), [trades, from, to]);
+    .sort((a, b) => byCloseOrder(a.t, b.t)), [trades, from, to]);
 
   const names = rep.rows.map((r) => r.account);
   const rOf = (x) => (x.r.rr !== null && Number.isFinite(x.r.rr) ? x.r.rr : 0);

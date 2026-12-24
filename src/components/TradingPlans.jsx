@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronLeft, Map as MapIcon, Pencil, Plus } from "lucide-react";
 import { ConfirmButton, DangerConfirmButton, Field, FormModal, NoteText, clickOrDouble, editOnDouble } from "./ui.jsx";
 import { emptyPlan, emptyPlanItem, groupByPlanLevel, lessonLevel, moveWithinLevel, planItemLevelMeta, planItemLine, planLevelMeta, PLAN_ITEM_LEVELS, PLAN_LEVELS, uid } from "../lib/helpers.js";
+import { useFormDraft } from "../lib/formDraft.js";
+import { usePutItem } from "../lib/putItem.js";
 
 // Kế hoạch là thứ ĐỌC TRƯỚC khi vào lệnh, không phải nhật ký ghi lại sau. Nên ở đây không có
 // ngày tháng, không có tick "đã làm": một danh sách đầy dấu tick cũ là danh sách không ai đọc
@@ -11,10 +13,10 @@ function levelClass(level) {
   return level ? `plan-item-lv${level}` : "plan-item-lv0";
 }
 
-function PlanItemForm({ form, setForm, onSave, onRemove, onClose, error }) {
+function PlanItemForm({ form, setForm, onSave, onRemove, onClose, error, draft }) {
   const setF = (k) => (v) => setForm((p) => ({ ...p, [k]: v }));
   return (
-    <FormModal title={form.id ? "Sửa mục kế hoạch" : "Thêm mục vào kế hoạch"} onClose={onClose}>
+    <FormModal title={form.id ? "Sửa mục kế hoạch" : "Thêm mục vào kế hoạch"} onClose={onClose} draft={draft}>
       <Field label="Khi / Nếu" hint="Điều kiện để mục này được áp dụng. Để trống nếu đây là quy tắc luôn đúng, VD: mỗi lệnh không quá 2% vốn.">
         <textarea className="input textarea" style={{ minHeight: 60 }} value={form.when}
           onChange={(e) => setF("when")(e.target.value)} placeholder="VD: Thị trường chỉnh hơn 5% từ đỉnh..." />
@@ -58,12 +60,13 @@ function PlanDetail({ plan, onChange, onBack, onRemovePlan, onEditPlan }) {
   const openEdit = (it) => { setForm({ ...emptyPlanItem(), ...it }); setError(""); };
   const close = () => { setForm(null); setError(""); };
   const setItems = (next) => onChange({ ...plan, items: next });
+  const draft = useFormDraft(`plan-item:${(form && form.id) || `new:${plan.id}`}`, form, setForm, !!form);
+  const put = usePutItem(items, form && form.id);
 
   const save = () => {
     if (!String(form.then || "").trim()) { setError("Nhập phần \"thì làm gì\" trước đã."); return; }
     const payload = { ...form, id: form.id || uid() };
-    const exists = items.some((it) => it.id === payload.id);
-    setItems(exists ? items.map((it) => (it.id === payload.id ? payload : it)) : [...items, payload]);
+    draft.saved(setItems(put(payload)));
     close();
   };
   const remove = (id) => { setItems(items.filter((it) => it.id !== id)); if (form && form.id === id) close(); };
@@ -92,7 +95,7 @@ function PlanDetail({ plan, onChange, onBack, onRemovePlan, onEditPlan }) {
       {plan.note ? <p className="plan-detail-note"><NoteText text={plan.note} /></p> : null}
 
       {form ? (
-        <PlanItemForm form={form} setForm={setForm} onSave={save} onRemove={() => remove(form.id)} onClose={close} error={error} />
+        <PlanItemForm form={form} setForm={setForm} onSave={save} onRemove={() => remove(form.id)} onClose={close} error={error} draft={draft} />
       ) : null}
 
       {items.length === 0 ? (
@@ -159,14 +162,15 @@ export function TradingPlanSection({ items, onChange }) {
   const planGroups = useMemo(() => groupByPlanLevel(plans), [plans]);
 
   const setF = (k) => (v) => setForm((p) => ({ ...p, [k]: v }));
+  const draft = useFormDraft(`plan:${(form && form.id) || "new"}`, form, setForm, !!form);
+  const put = usePutItem(plans, form && form.id);
   const openNew = () => { setForm(emptyPlan()); setError(""); };
   const openEdit = (p) => { setForm({ ...emptyPlan(), ...p }); setError(""); };
   const close = () => { setForm(null); setError(""); };
   const save = () => {
     if (!String(form.name || "").trim()) { setError("Đặt tên cho kế hoạch trước đã."); return; }
     const payload = { ...form, id: form.id || uid(), items: form.items || [] };
-    const exists = plans.some((p) => p.id === payload.id);
-    onChange(exists ? plans.map((p) => (p.id === payload.id ? payload : p)) : [...plans, payload]);
+    draft.saved(onChange(put(payload)));
     close();
     setOpenId(payload.id);
   };
@@ -177,7 +181,7 @@ export function TradingPlanSection({ items, onChange }) {
   const toggleActive = (p) => updatePlan({ ...p, active: p.active === false });
 
   const planForm = form ? (
-    <FormModal title={form.id ? "Sửa kế hoạch" : "Kế hoạch mới"} onClose={close}>
+    <FormModal title={form.id ? "Sửa kế hoạch" : "Kế hoạch mới"} onClose={close} draft={draft}>
       <Field label="Tên kế hoạch" required>
         <input className="input" data-autocap value={form.name} onChange={(e) => setF("name")(e.target.value)}
           placeholder="VD: Kế hoạch đi vốn — VN Stock" />

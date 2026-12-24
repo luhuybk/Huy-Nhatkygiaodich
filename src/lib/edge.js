@@ -2,8 +2,9 @@
 //   kỳ vọng mỗi lệnh = tỉ lệ thắng × R thắng TB − tỉ lệ thua × |R thua TB|.
 // Trang "Kỳ vọng & R" (components/EdgeAnalysis.jsx) dùng các hàm ở đây: phân phối R, hệ thống dựa vào mấy lệnh lớn
 // tới đâu (bỏ 10% lệnh tốt nhất còn lãi không), dời SL sớm giữ lại bao nhiêu R, và cách chia vốn đã giúp hay hại.
-// Mọi con số tính theo R của từng lệnh (computeResult: lãi lỗ sau phí ÷ Rủi ro (tiền)) — không phụ thuộc tiền tệ.
-import { computeResult, dateKey } from "./helpers.js";
+// Mọi con số tính theo R của từng lệnh (computeResult: lãi lỗ sau phí ÷ Rủi ro (tiền)) — không phụ thuộc tiền tệ. Riêng phần chia
+// vốn tính bằng tiền, xem onePct.
+import { byCloseOrder, computeResult, toUSD, tradeCurrency } from "./helpers.js";
 import { activeStates, marketRegimesOf, regimeGroupsOf, stateRiskBand, tradeRegime, tradeRiskBand, tradeState } from "./marketRegime.js";
 
 // Dưới mức này kỳ vọng nhảy mạnh chỉ vì thêm một lệnh lớn — bảng tách nhóm làm mờ dòng ít lệnh.
@@ -21,7 +22,7 @@ export function closedR(trades) {
     .map((t) => ({ t, rr: computeResult(t).rr, status: computeResult(t).status }))
     .filter((x) => x.status === "closed" && x.rr !== null && Number.isFinite(x.rr))
     .map(({ t, rr }) => ({ t, rr }))
-    .sort((a, b) => `${dateKey(a.t) || ""} ${a.t.exitTime || ""}`.localeCompare(`${dateKey(b.t) || ""} ${b.t.exitTime || ""}`));
+    .sort((a, b) => byCloseOrder(a.t, b.t));
 }
 
 const sum = (a) => a.reduce((x, y) => x + y, 0);
@@ -81,6 +82,20 @@ export function tailDependence(list) {
   };
 }
 
+// Lãi có dựa hết vào vài lệnh không: phải bỏ mấy lệnh lớn nhất thì tổng R hết dương (tối đa xét 3 lệnh). Trả null khi đang lỗ,
+// hoặc bỏ 3 lệnh vẫn lãi. Kỳ vọng +0,03R nhờ đúng một lệnh +13R thì đọc là "chưa chắc", không phải "đang lãi".
+export function leanOn(list) {
+  const total = sum(list.map((x) => x.rr));
+  if (!(total > 0) || list.length < 10) return null;
+  const top = [...list].sort((a, b) => b.rr - a.rr).slice(0, 3);
+  let left = total;
+  for (let i = 0; i < top.length; i++) {
+    left -= top[i].rr;
+    if (left <= 0) return { n: i + 1, first: top[0], left };
+  }
+  return null;
+}
+
 // Cách thua: thua đủ 1R, lỗ ít hơn (dời SL / cắt sớm), hoà. "Giữ lại" = so với nếu mọi lệnh thua đều mất đủ 1R.
 export function lossShape(list) {
   const losses = list.filter((x) => x.rr < 0);
@@ -96,7 +111,7 @@ export function lossShape(list) {
 
 export function maxLossStreak(list) {
   let s = 0, best = 0;
-  for (const x of list) { s = x.rr < 0 ? s + 1 : 0; best = Math.max(best, s); }
+  for (const x of list) { if (x.rr) s = x.rr < 0 ? s + 1 : 0; best = Math.max(best, s); } // hoà không làm đứt chuỗi
   return best;
 }
 
@@ -110,15 +125,26 @@ export function groupEdge(list, keyFn) {
   return [...m].map(([key, l]) => ({ key, ...edgeStats(l) })).sort((a, b) => b.n - a.n || String(a.key).localeCompare(String(b.key)));
 }
 
-// Cách chia vốn đã giúp hay hại: % tài khoản thực tế (Σ R × % rủi ro) so với cùng các lệnh đó nhưng đi đều mức vốn
-// trung bình. Dương = những lệnh bạn đi vốn to thường là lệnh tốt hơn.
-export function sizingImpact(list) {
+// Tiền (quy USD) của 1% rổ vốn lúc vào lệnh = Rủi ro (tiền) ÷ % rủi ro. Rổ mỗi lúc một cỡ, cùng một tài khoản có lúc 3.000 có lúc
+// 12.500, nên % của hai lệnh không cộng thẳng được: nhân với số này ra tiền rồi mới cộng.
+const onePct = (t, resources) => toUSD(computeResult(t).riskAmount / pctOf(t), tradeCurrency(t, resources), resources && resources.fxRates);
+
+// Cùng các lệnh đó, mỗi lệnh đi đúng `pct` của nó so với lệnh nào cũng đi mức trung bình. Mức trung bình chia theo tiền để hai bên
+// cùng một tổng tiền rủi ro, chỉ còn khác nhau ở chỗ lệnh nào to lệnh nào nhỏ.
+function compareSizing(rows) {
+  const meanRisk = sum(rows.map((x) => x.pct * x.one)) / sum(rows.map((x) => x.one));
+  const actual = sum(rows.map((x) => x.rr * x.pct * x.one));
+  const flat = sum(rows.map((x) => x.rr * x.one)) * meanRisk;
+  return { n: rows.length, meanRisk, actual, flat, diff: actual - flat };
+}
+
+// Cách chia vốn đã giúp hay hại: tiền thật so với cùng các lệnh đó nhưng đi đều. Dương = những lệnh bạn đi vốn to thường là
+// lệnh tốt hơn.
+export function sizingImpact(list, resources) {
   const w = list.filter((x) => pctOf(x.t) !== null);
   if (!w.length) return null;
-  const meanRisk = avg(w.map((x) => pctOf(x.t)));
-  const actual = sum(w.map((x) => x.rr * pctOf(x.t)));
-  const flat = sum(w.map((x) => x.rr)) * meanRisk;
-  return { n: w.length, meanRisk, actual, flat, diff: actual - flat };
+  // avgPct chia đều theo lệnh, cùng cách với trang Chất lượng hệ thống.
+  return { ...compareSizing(w.map((x) => ({ rr: x.rr, pct: pctOf(x.t), one: onePct(x.t, resources) }))), avgPct: avg(w.map((x) => pctOf(x.t))) };
 }
 
 // Nhãn trạng thái thị trường chung của lệnh (theo nhóm Tích cực / Trung tính / Tiêu cực) — "" khi chưa tick
@@ -144,15 +170,13 @@ export function regimeSizing(list, resources) {
     const st = tradeState(x.t, reg);
     const band = st && stateRiskBand(st) ? tradeRiskBand(x.t, st) : null;
     if (!band) { untagged += 1; continue; }
+    if (pctOf(x.t) === null) continue; // không ghi % thì không biết rổ vốn cỡ nào
     const plan = band.max === 0 ? 0 : band.min !== null && band.max !== null ? (band.min + band.max) / 2 : band.max !== null ? band.max : band.min;
-    rows.push({ ...x, plan, tone: st.tone || "neutral" });
+    rows.push({ ...x, pct: plan, one: onePct(x.t, resources), tone: st.tone || "neutral" });
   }
   if (!rows.length) return { n: 0, untagged };
-  const meanPlan = avg(rows.map((r) => r.plan));
   return {
-    n: rows.length, untagged, meanPlan,
-    plan: sum(rows.map((r) => r.rr * r.plan)),
-    flat: sum(rows.map((r) => r.rr)) * meanPlan,
+    ...compareSizing(rows), untagged,
     byTone: ["good", "neutral", "bad"].map((tone) => ({ tone, ...edgeStats(rows.filter((r) => r.tone === tone)) })),
   };
 }

@@ -2,22 +2,17 @@ import { useMemo, useState } from "react";
 import { CalendarRange, ChevronLeft, ChevronRight, Printer } from "lucide-react";
 import { PrintTrades } from "./PrintTrades.jsx";
 import { AssetFilter } from "./Dashboard.jsx";
+import { PeriodMistakes } from "./MistakeCost.jsx";
 import { ResponsiveContainer, BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip } from "recharts";
 import { AccountTag, ChartCard, StatCard, FxWarning } from "./ui.jsx";
 import { GRID, LOSS, MUTED, WIN, tooltipCursor, tooltipItemStyle, tooltipLabelStyle, tooltipStyle } from "../lib/constants.js";
-import { fmt, fmtR, periodAccountReport, periodEnd, periodLabel, periodOf, periodRTrend, periodStart, PERIODS, readLocalUi, shiftDate, shiftPeriod, todayStr, weekLabel, weeksOfMonth, weekStart, writeLocalUi } from "../lib/helpers.js";
+import { accountRTotals, fmt, fmtR, periodAccountReport, periodEnd, periodLabel, periodOf, periodRTrend, periodStart, PERIODS, readLocalUi, shiftDate, shiftPeriod, todayStr, weekLabel, weeksOfMonth, weekStart, writeLocalUi } from "../lib/helpers.js";
 import { useAssetFilter } from "../lib/assetGroups.js";
 
 const MODES = [PERIODS.week, PERIODS.month];
 
 function rTone(v) {
   return v > 0 ? "text-win" : v < 0 ? "text-loss" : "";
-}
-
-// "+2R (thắng 3R | lỗ 1R)" — đúng dạng đọc một phát là hiểu, dùng lại ở cả bảng lẫn thẻ.
-function rBreakdown(row) {
-  if (!row.rCount) return "chưa lệnh nào ghi rủi ro";
-  return `thắng ${row.rWin.toFixed(2)}R · lỗ ${Math.abs(row.rLoss).toFixed(2)}R`;
 }
 
 // Tháng dương nhờ đánh đều hay nhờ đúng một tuần gánh? Chỉ nhìn con số tháng thì không biết,
@@ -61,7 +56,7 @@ function MonthWeeks({ trades, resources, monthStart, onPickWeek }) {
   );
 }
 
-export function WeeklyReportPage({ trades: allTrades, resources, ledger, journeyLog, setupErrors, skills, onOpenBinder }) {
+export function WeeklyReportPage({ trades: allTrades, resources, ledger, journeyLog, setupErrors, skills, onOpenBinder, onOpenTrade }) {
   // Hàng hóa đánh chung tài khoản với FX: lọc theo nhóm tài sản thì cả bảng, xu hướng, từng tuần
   // trong tháng lẫn bản in đều chỉ còn nhóm đó.
   const asset = useAssetFilter(allTrades, resources);
@@ -101,9 +96,14 @@ export function WeeklyReportPage({ trades: allTrades, resources, ledger, journey
   const delta = report.total.rNet - prev.total.rNet;
   const prevByAccount = useMemo(() => {
     const m = {};
-    prev.rows.forEach((r) => { m[r.account] = r.rNet; });
+    prev.rows.forEach((r) => { if (r.rCount) m[r.account] = r.rNet; });
     return m;
   }, [prev]);
+  // Kỳ trước có lệnh mà kỳ này không có thì vẫn cho một dòng "0 lệnh", không thì cột so với kỳ trước cộng lại không ra dòng Tổng.
+  const rows = useMemo(() => {
+    const now = new Set(report.rows.map((r) => r.account));
+    return [...report.rows, ...prev.rows.filter((r) => !now.has(r.account)).map((r) => ({ account: r.account, currency: r.currency, ...accountRTotals([]) }))];
+  }, [report, prev]);
 
   return (
     <div>
@@ -173,49 +173,42 @@ export function WeeklyReportPage({ trades: allTrades, resources, ledger, journey
             <table className="table">
               <thead>
                 <tr>
-                  <th>Tài khoản</th><th>Lệnh</th><th>Winrate</th>
-                  <th>R thắng</th><th>R lỗ</th><th>R ròng</th><th>So {meta.noun} trước</th><th>Lãi/lỗ</th>
+                  <th>Tài khoản</th><th>R ròng</th><th>Lãi/lỗ</th><th>Lệnh</th><th>Winrate</th>
+                  <th>R thắng</th><th>R lỗ</th><th>So {meta.noun} trước</th>
                 </tr>
               </thead>
               <tbody>
-                {report.rows.map((r) => {
-                  const d = r.rNet - (prevByAccount[r.account] || 0);
+                {rows.map((r) => {
+                  const before = prevByAccount[r.account];
+                  const d = r.rCount || before !== undefined ? r.rNet - (before || 0) : null;
                   return (
                     <tr key={r.account}>
                       <td><AccountTag name={r.account} accounts={resources.accounts} /></td>
-                      <td>{r.count} <span className="err-note">({r.wins} thắng / {r.losses} thua{r.be ? ` / ${r.be} hòa` : ""})</span></td>
-                      <td>{r.winRate === null ? "—" : `${r.winRate.toFixed(0)}%`}</td>
-                      <td className="text-win">{r.rCount ? fmtR(r.rWin) : "—"}</td>
-                      <td className="text-loss">{r.rCount ? fmtR(r.rLoss) : "—"}</td>
                       <td className={rTone(r.rNet)}><b>{r.rCount ? fmtR(r.rNet) : "—"}</b></td>
-                      <td className={rTone(d)}>{r.rCount ? fmtR(d) : "—"}</td>
-                      <td className={rTone(r.profit)}>{fmt(r.profit)} {r.currency}</td>
+                      <td className={rTone(r.profit)}>{r.count ? `${fmt(r.profit)} ${r.currency}` : "—"}</td>
+                      <td>{r.count ? <>{r.count} <span className="err-note">({r.wins} thắng / {r.losses} thua{r.be ? ` / ${r.be} hòa` : ""})</span></> : <span className="err-note">0 lệnh</span>}</td>
+                      <td>{r.winRate === null ? "—" : `${r.winRate.toFixed(0)}%`}</td>
+                      <td className={r.rCount ? "text-win" : ""}>{r.rCount ? fmtR(r.rWin) : "—"}</td>
+                      <td className={r.rCount ? "text-loss" : ""}>{r.rCount ? fmtR(r.rLoss) : "—"}</td>
+                      <td className={rTone(d)}>{fmtR(d)}</td>
                     </tr>
                   );
                 })}
                 <tr className="week-total-row">
                   <td><b>Tổng</b></td>
+                  <td className={rTone(report.total.rNet)}><b>{fmtR(report.total.rNet)}</b></td>
+                  <td className={rTone(report.total.profit)}>{fmt(report.total.profit)} USD</td>
                   <td>{report.total.count}</td>
                   <td>{report.total.winRate === null ? "—" : `${report.total.winRate.toFixed(0)}%`}</td>
                   <td className="text-win">{fmtR(report.total.rWin)}</td>
                   <td className="text-loss">{fmtR(report.total.rLoss)}</td>
-                  <td className={rTone(report.total.rNet)}><b>{fmtR(report.total.rNet)}</b></td>
                   <td className={rTone(delta)}>{fmtR(delta)}</td>
-                  <td className={rTone(report.total.profit)}>{fmt(report.total.profit)} USD</td>
                 </tr>
               </tbody>
             </table>
           </div>
 
-          <div className="week-lines">
-            {report.rows.map((r) => (
-              <div key={r.account} className="week-line">
-                <span className="week-line-name"><AccountTag name={r.account} accounts={resources.accounts} /></span>
-                <b className={rTone(r.rNet)}>{r.rCount ? fmtR(r.rNet) : "—"}</b>
-                <span className="err-note">({rBreakdown(r)})</span>
-              </div>
-            ))}
-          </div>
+          <PeriodMistakes key={`${mode}${anchor}${asset.asset}`} trades={trades} resources={resources} mode={mode} from={anchor} onOpenTrade={onOpenTrade} />
         </>
       )}
 

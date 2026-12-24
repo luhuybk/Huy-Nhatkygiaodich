@@ -1,8 +1,10 @@
 import { useState, useMemo, useEffect, useRef } from "react";
 import { useNavTab } from "../lib/useBackNav.js";
-import { BookOpen, X, Pencil, ChevronRight, ChevronLeft, ChevronDown, Check, CalendarDays, FileSpreadsheet, Filter, StickyNote, Copy, AlertCircle, ArrowUpDown, Download, Bookmark, BookmarkPlus, GitCompare, Columns3, SlidersHorizontal, Landmark } from "lucide-react";
-import { AccountTag, CompletionBar, ShotGallery, ImagePreviewStrip as Strip, ConfirmButton, DangerConfirmButton, DetailGroup, DetailRow, FxWarning, MultiFilterSelect, RiskAlertBanner, StarRating, NoteText } from "./ui.jsx";
+import { BookOpen, X, Pencil, ChevronRight, ChevronLeft, ChevronDown, Check, CalendarDays, FileSpreadsheet, Filter, Copy, AlertCircle, Download, Bookmark, BookmarkPlus, GitCompare, Columns3, SlidersHorizontal, Landmark } from "lucide-react";
+import { AccountTag, CompletionBar, ShotGallery, ConfirmButton, DangerConfirmButton, DetailGroup, DetailRow, FxWarning, MultiFilterSelect, RiskAlertBanner, StarRating, NoteText } from "./ui.jsx";
 import { SlHistoryGroup } from "./EaSl.jsx";
+import { JOURNAL_COLUMN_IDS, JOURNAL_COLUMNS, JournalTable, normalizeJournalColumns, setResultFirst, useResultFirst, withHiddenMarks } from "./JournalTable.jsx";
+import { ShotPaste } from "./ShotPaste.jsx";
 import { TypeTags, useTradeTags } from "./TypeTags.jsx";
 import { logRangeLabel, logsForTrade, moodMeta } from "../lib/journeyLog.js";
 import { gateRule, groupOf, marketRegimesOf, regimeGroupsOf, riskBandText, riskFit, stateName, stateRiskBand, tradeMacro, tradeRegime, tradeRiskBand, tradeState } from "../lib/marketRegime.js";
@@ -11,20 +13,17 @@ import { scoreText } from "../lib/fxAuto.js";
 import { BrokerReconcile } from "./BrokerReconcile.jsx";
 import { DnseImport } from "./DnseImport.jsx";
 import { FilterCompare } from "./FilterCompare.jsx";
-import { assetGroupInfo, assetGroupOf, assetGroupOptions } from "../lib/assetGroups.js";
-import { chaseOf, entryTypeLabel, fmtSlip, fmtSpreadPct, slipOf, slipText, spreadPctOf, spreadTone, spreadToneClass } from "../lib/spreadLog.js";
+import { assetGroupOptions } from "../lib/assetGroups.js";
+import { entryTypeLabel, fmtSpreadPct, slipOf, slipText, spreadPctOf } from "../lib/spreadLog.js";
 import { GRADE_OPTIONS, RESULT_FILTERS } from "../lib/constants.js";
 import { fmtDateVN } from "../lib/printTrades.js";
 import { binderInfo, tradeUnits } from "../lib/binder.js";
 import { CHECKLIST_FILTERS, COMPLETION_FILTERS, describeFilters, ERROR_FILTERS, GRADE_FILTERS, ISSUE_FILTERS, HOMERUN_FILTERS, LESSON_FILTERS, MISTAKE_FILTERS, VARIANT_FILTERS, REVIEW_FILTERS, SCORE_FILTERS, SKILL_FILTERS, TYPE_FILTERS } from "../lib/filterLabels.js";
-import { applyFilters, errorLabel, accountOptions, awaitingJournal, avgPillarScore, brokerPending, openTradeIssues, tradeIssues, issueStatusLabel, cleanFilters, sortedByOrder, countActiveFilters, filterFingerprint, fmtR, saveFilterPreset, tradeSetSummary, computeResult, computeRiskAlerts, dateKey, reviewState, fmt, fmtHold, fmtMoney, heatColor, holdHours, missingCompletionFields, normalizeSort, partialExitR, partialExitShareR, partialExitsOf, partialExitStats, sortTrades, tradeCompletion, skillLabel, tradeCurrency, tradeErrorState, tradeImageShots, tradeProfitUSD, tradesToCsv, yearKey } from "../lib/helpers.js";
+import { HEALTH_RR_TOLERANCE, gradeOf, isExiting, applyFilters, emptyReviewEntry, fmtMoney, migrateReviewFields, errorLabel, accountOptions, awaitingJournal, freshFromBroker, avgPillarScore, tradeIssues, issueStatusLabel, cleanFilters, sortedByOrder, countActiveFilters, filterFingerprint, fmtR, saveFilterPreset, tradeSetSummary, computeResult, computeRiskAlerts, dateKey, reviewState, fmt, fmtHold, heatColor, holdHours, missingCompletionFields, normalizeSort, partialExitR, partialExitShareR, partialExitsOf, partialExitStats, sortTrades, tradeCompletion, skillLabel, tradeCurrency, tradeErrorState, tradeImageShots, tradeProfitUSD, tradesToCsv, yearKey, todayStr, sessionOf } from "../lib/helpers.js";
 
 // Bốn khoảng RR hay phải soi lại: thua quá mức đã định, thua trong mức, cắt non, và lệnh ăn đậm.
-// Ô trống trước đây là dấu gạch ngang đậm ngang chữ thật; giờ lùi hẳn ra sau để mắt bỏ qua.
-const EMPTY = <span className="cell-empty">·</span>;
-
 const RR_PRESETS = [
-  { label: "Thua quá -1R", from: "", to: "-1" },
+  { label: "Thua quá -1R", from: "", to: String(-1 - HEALTH_RR_TOLERANCE) },
   { label: "-1R → -0.7R", from: "-1", to: "-0.7" },
   { label: "Cắt non (-0.7R → 0)", from: "-0.7", to: "0" },
   { label: "Thắng từ 2R", from: "2", to: "" },
@@ -262,14 +261,14 @@ function FilteredSummary({ list, total, resources, selected }) {
     <div>
       <FxWarning resources={resources} trades={list} what="Ô Lãi/lỗ (USD)" />
       <div className="filter-summary">
-      <SummaryItem label="Lệnh" value={`${s.total} / ${total}`} />
+      <SummaryItem label="Lệnh" value={s.total === total ? total : `${s.total} / ${total}`} />
       {selected ? <SummaryItem label="Đã chọn" value={selected} /> : null}
       {s.open ? <SummaryItem label="Đang mở" value={s.open} /> : null}
       {s.closed ? (
         <SummaryItem label="Winrate" value={`${s.winRate.toFixed(0)}% · ${s.win} thắng / ${s.loss} thua${s.be ? ` / ${s.be} hòa` : ""}`} />
       ) : null}
       {s.rCount ? <SummaryItem label="Tổng R" value={fmtR(s.totalR)} tone={rTone(s.totalR)} /> : null}
-      {s.rCount ? <SummaryItem label="RR trung bình" value={fmtR(s.avgR)} tone={rTone(s.avgR)} /> : null}
+      {s.rCount ? <SummaryItem label="R mỗi lệnh" value={fmtR(s.avgR)} tone={rTone(s.avgR)} /> : null}
       {s.closed ? <SummaryItem label="Lãi/lỗ (USD)" value={fmt(s.profit)} tone={rTone(s.profit)} /> : null}
       {s.rCount && s.rCount < s.closed ? (
         <SummaryItem label="Chưa ghi risk" value={`${s.closed - s.rCount} lệnh`} />
@@ -291,8 +290,41 @@ function binderText(t, binder, setupErrors, accounts) {
   }).join(" · ");
 }
 
-export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setupErrors, skills, binder, onClose, onEdit, onDelete, onUpdate }) {
+// "22/12 09:01 → 22/12 16:02 · giữ 7 giờ"
+const shortDay = (d, h) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}${h ? ` ${h.slice(0, 5)}` : ""}` : "");
+function tradeSpan(t) {
+  const hold = holdHours(t);
+  return [[shortDay(t.entryDate, t.entryTime), shortDay(t.exitDate, t.exitTime)].filter(Boolean).join(" → "), hold !== null && t.exitDate ? `giữ ${fmtHold(hold)}` : ""].filter(Boolean).join(" · ");
+}
+
+// Lệnh đang đánh dấu "cần nhìn lại": xem ngay ở đây, ghi một câu (hoặc thôi) rồi bấm là xong, khỏi mở form.
+function ReviewNow({ reason, last, onDone }) {
+  const [note, setNote] = useState("");
+  return (
+    <form className="td-review" onSubmit={(e) => { e.preventDefault(); onDone(note.trim()); }}>
+      <span>📌 <b>Cần nhìn lại</b>{reason ? `: ${reason}` : ""}</span>
+      <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Giờ nhìn lại thấy gì? (bỏ trống cũng được)" />
+      <button type="submit" className="btn btn-primary">{last ? "Đã nhìn lại" : "Đã nhìn lại, sang lệnh kế"}</button>
+    </form>
+  );
+}
+
+// `nav` = { at, total, go(±1) }: danh sách mà lệnh này được mở ra từ đó, theo đúng bộ lọc và thứ tự đang xem.
+export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setupErrors, skills, binder, nav, onClose, onEdit, onDelete, onDuplicate, onUpdate }) {
   const tagsOf = useTradeTags();
+  const keys = useRef(null);
+  keys.current = (e) => {
+    const el = document.activeElement;
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || document.querySelector(".shot-lightbox")) return;
+    if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) { if (e.key === "Escape") el.blur(); return; }
+    if (e.key === "Escape") onClose();
+    else if (nav && (e.key === "ArrowLeft" || e.key === "ArrowRight")) { e.preventDefault(); nav.go(e.key === "ArrowLeft" ? -1 : 1); }
+  };
+  useEffect(() => {
+    const onKey = (e) => keys.current(e);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   if (!trade) return null;
   const t = trade;
   const tags = tagsOf(t);
@@ -302,7 +334,7 @@ export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setu
   const partial = partialExitStats(t);
   const partialRows = partialExitsOf(t);
   const score = avgPillarScore(t);
-  const grade = GRADE_OPTIONS.find((g) => g.id === t.tradeGrade);
+  const grade = GRADE_OPTIONS.find((g) => g.id === gradeOf(t));
   const rv = reviewState(t);
   const logs = journeyLog ? logsForTrade(journeyLog, t.id) : [];
   // Chỉ hiện mục ĐÃ tick. Mục checklist bị gỡ khỏi Tài nguyên vẫn nằm lại trong lệnh cũ, và
@@ -326,12 +358,46 @@ export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setu
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <h3 style={{ margin: 0 }}>Chi tiết giao dịch</h3>
-          <button type="button" className="row-btn" onClick={onClose}><X size={18} /></button>
+        <div className="modal-header td-head">
+          <div className="td-id">
+            <h3>{t.symbol || "Chưa có mã"} <span className={`dir-pill ${t.direction}`}>{t.direction === "buy" ? "Buy" : "Sell"}</span> <small className="mono">{t.code}</small></h3>
+            <div className="td-res">
+              {status === "open" ? <span className="status-pill open">Đang mở</span> : (
+                <>
+                  {rr === null ? null : <b className={`mono ${rr > 0 ? "text-win" : rr < 0 ? "text-loss" : ""}`}>{fmtR(rr)}</b>}
+                  {profit === null ? null : <span className={`mono ${profit > 0 ? "text-win" : profit < 0 ? "text-loss" : ""}`}>{fmtMoney(profit, tradeCurrency(t, resources))}</span>}
+                  <span className={`status-pill ${outcome}`}>{outcome === "win" ? "Thắng" : outcome === "loss" ? "Thua" : "Hòa"}</span>
+                </>
+              )}
+              <span className="td-when">{tradeSpan(t)}</span>
+            </div>
+          </div>
+          {nav ? (
+            <div className="td-nav">
+              <button type="button" className="topbar-icon" onClick={() => nav.go(-1)} disabled={nav.at <= 0} title="Lệnh trước (phím ←)" aria-label="Lệnh trước"><ChevronLeft size={17} /></button>
+              <span className="mono">{nav.at + 1}/{nav.total}</span>
+              <button type="button" className="topbar-icon" onClick={() => nav.go(1)} disabled={nav.at >= nav.total - 1} title="Lệnh sau (phím →)" aria-label="Lệnh sau"><ChevronRight size={17} /></button>
+            </div>
+          ) : null}
+          <button type="button" className="row-btn" onClick={onClose} title="Đóng (Esc)" aria-label="Đóng"><X size={18} /></button>
         </div>
-        <div className="modal-body">
-          <CompletionBar done={completion.done} total={completion.total} percent={completion.percent} missing={missingCompletionFields(t)} />
+        <div className="modal-body" key={t.id}>
+          {rv && rv.marked && onUpdate ? (
+            <ReviewNow reason={rv.reason} last={!nav || nav.at >= nav.total - 1} onDone={(note) => {
+              const m = migrateReviewFields(t);
+              onUpdate({ ...m, needsReview: false, reviewLog: [...m.reviewLog, { ...emptyReviewEntry(), note: note || "Đã nhìn lại." }] });
+              if (nav && nav.at < nav.total - 1) nav.go(1);
+            }} />
+          ) : null}
+          {shots.length ? <div className={`td-shots n${Math.min(shots.length, 3)}`}><ShotGallery shots={shots} /></div> : null}
+          {t.hasLesson ? (
+            <DetailGroup title="📌 Bài học cần ghi nhớ" className="detail-group-lesson">
+              <p style={{ margin: 0, fontSize: 13, lineHeight: 1.5, whiteSpace: "pre-wrap" }}>
+                {t.lessonNote ? <NoteText text={t.lessonNote} onChange={editNote("lessonNote")} /> : <span className="field-hint">Chưa ghi nội dung bài học.</span>}
+              </p>
+            </DetailGroup>
+          ) : null}
+          {completion.percent < 100 ? <CompletionBar label={isExiting(t) ? undefined : "Phần vào lệnh"} done={completion.done} total={completion.total} percent={completion.percent} missing={missingCompletionFields(t)} /> : null}
           <div className="chart-row">
             <DetailGroup title="Thông tin">
               {t.code ? <DetailRow label="Mã lệnh" value={<span className="mono trade-code">{t.code}{t.reentryOf ? " · vào lại" : ""}</span>} /> : null}
@@ -348,7 +414,7 @@ export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setu
               {t.ticket ? <DetailRow label="Ticket MT5" value={<span className="mono">#{t.ticket}</span>} /> : null}
               <DetailRow label="Hướng lệnh" value={t.direction === "buy" ? "Buy" : "Sell"} />
               <DetailRow label="Khung thời gian" value={t.timeframe} />
-              <DetailRow label="Phiên" value={t.session} />
+              <DetailRow label="Phiên" value={sessionOf(t)} />
               {regime ? (
                 <DetailRow label={`Thị trường chung (${regime.name})`}
                   value={regimeState ? <><b style={{ color: groupOf(regimeGroupsOf(resources), regimeState.tone || "neutral").color }}>{stateName(regimeState, regimeGroupsOf(resources))}</b> · {regimeState.label}</> : "Chưa ghi"} />
@@ -449,10 +515,10 @@ export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setu
 
           <DetailGroup title="Chấm điểm (4 trụ cột)">
             <div className="pillar-grid" style={{ marginBottom: 0 }}>
-              <div className="pillar-item"><span>Kiến thức</span><StarRating value={t.ratingKnowledge} onChange={() => {}} size={14} /></div>
-              <div className="pillar-item"><span>Kỹ năng</span><StarRating value={t.ratingSkill} onChange={() => {}} size={14} /></div>
-              <div className="pillar-item"><span>Quản trị vốn</span><StarRating value={t.ratingRisk} onChange={() => {}} size={14} /></div>
-              <div className="pillar-item"><span>Tâm lý</span><StarRating value={t.ratingPsychology} onChange={() => {}} size={14} /></div>
+              <div className="pillar-item"><span>Kiến thức</span><StarRating value={t.ratingKnowledge} size={14} /></div>
+              <div className="pillar-item"><span>Kỹ năng</span><StarRating value={t.ratingSkill} size={14} /></div>
+              <div className="pillar-item"><span>Quản trị vốn</span><StarRating value={t.ratingRisk} size={14} /></div>
+              <div className="pillar-item"><span>Tâm lý</span><StarRating value={t.ratingPsychology} size={14} /></div>
             </div>
             <div className="pillar-avg" style={{ marginTop: 10 }}>
               <span>Trung bình</span><strong>{score === null ? "—" : `${score.toFixed(1)} / 5 ★`}</strong>
@@ -489,24 +555,11 @@ export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setu
               </div>
             </DetailGroup>
           ) : null}
-
-          {shots.length > 0 ? (
-            <DetailGroup title="Hình ảnh">
-              <ShotGallery shots={shots} />
-            </DetailGroup>
-          ) : null}
-
-          {t.hasLesson ? (
-            <DetailGroup title="📌 Bài học cần ghi nhớ" className="detail-group-lesson">
-              <p style={{ margin: 0, fontSize: 13, lineHeight: 1.5, whiteSpace: "pre-wrap" }}>
-                {t.lessonNote ? <NoteText text={t.lessonNote} onChange={editNote("lessonNote")} /> : <span className="field-hint">Chưa ghi nội dung bài học.</span>}
-              </p>
-            </DetailGroup>
-          ) : null}
         </div>
         <div className="modal-footer">
           <button type="button" className="btn btn-ghost" onClick={onClose}>Đóng</button>
           <DangerConfirmButton label="Xóa" confirmLabel="Bấm lần nữa để xóa" onConfirm={() => { onDelete(t.id); onClose(); }} />
+          <button type="button" className="btn btn-ghost" onClick={() => { onDuplicate([t.id]); onClose(); }}>Nhân bản</button>
           <button type="button" className="btn btn-primary" onClick={() => { onEdit(t); onClose(); }}><Pencil size={14} /> Sửa</button>
         </div>
       </div>
@@ -514,63 +567,14 @@ export function TradeDetailModal({ trade, resources, journeyLog, onOpenLog, setu
   );
 }
 
-// Các cột có thể bấm để sắp xếp — key khớp với tradeSortValue() ở helpers.js.
-// `num` = căn phải + chữ số đều bề ngang để so sánh theo cột. `soft` = dữ liệu ngữ cảnh, làm mờ
-// đi. `strong` = kết quả của lệnh, thứ mắt phải bắt được đầu tiên.
-const JOURNAL_COLUMNS = [
-  { id: "code", key: "code", label: "Mã", soft: true },
-  { id: "entryDate", key: "entryDate", label: "Ngày" },
-  { id: "account", key: "account", label: "Tài khoản", soft: true },
-  { id: "symbol", key: "symbol", label: "Symbol" },
-  { id: "type", key: "type", label: "Loại lệnh" },
-  { id: "asset", key: "asset", label: "Loại tài sản", soft: true },
-  { id: "images", key: null, label: "Ảnh" },
-  { id: "direction", key: "direction", label: "Hướng" },
-  { id: "entryType", key: "entryType", label: "Vào bằng", soft: true },
-  { id: "setup", key: "setup", label: "Setup" },
-  { id: "timeframe", key: "timeframe", label: "TF", soft: true },
-  { id: "riskPercent", key: "riskPercent", label: "%Risk", num: true, soft: true },
-  { id: "spread", key: "spread", label: "Spread/SL", num: true, soft: true },
-  { id: "slip", key: "slip", label: "Trượt giá", num: true, soft: true },
-  { id: "profit", key: "profit", label: "Lãi/Lỗ", num: true, strong: true },
-  { id: "rr", key: "rr", label: "RR", num: true, strong: true },
-  { id: "status", key: "status", label: "Kết quả" },
-  { id: "score", key: "score", label: "Chấm điểm", num: true, soft: true },
-  { id: "review", key: "review", label: "Nhìn lại", soft: true },
-  { id: "grade", key: "grade", label: "Đánh giá" },
-  { id: "completion", key: "completion", label: "Tiến độ", num: true, soft: true },
-  { id: "hasLesson", key: "hasLesson", label: "Bài học", soft: true },
-];
-
-export const JOURNAL_COLUMN_IDS = JOURNAL_COLUMNS.map((c) => c.id);
-// Cột thêm sau này: bố cục cột đã lưu từ trước chưa có nó nên phải tự chèn vào, không thì không bao
-// giờ hiện. Tắt nó đi thì lưu kèm dấu "!id" để lần sau không bị chèn lại.
-const LATER_COLUMNS = ["asset", "code", "spread", "slip", "entryType", "type"];
-const withHiddenMarks = (ids) => [...ids, ...LATER_COLUMNS.filter((id) => !ids.includes(id)).map((id) => `!${id}`)];
 // Những cột trả lời được "lệnh gì, theo kịch bản nào, kết quả ra sao" — phần còn lại là ngữ cảnh.
 const JOURNAL_COMPACT = ["code", "entryDate", "symbol", "type", "setup", "profit", "rr", "status"];
-
-export function normalizeJournalColumns(value) {
-  if (!Array.isArray(value)) return JOURNAL_COLUMN_IDS;
-  // Cột Checklist đã thành cột Cần review. Đổi tên tại chỗ chứ không bỏ đi: bỏ đi thì bố cục
-  // cột đã lưu của bạn mất một cột, và cột mới không bao giờ tự hiện ra cho tới khi bạn vào
-  // trình chọn cột bật tay.
-  const known = value.map((id) => (id === "checklist" ? "review" : id))
-    .filter((id, i, arr) => JOURNAL_COLUMN_IDS.includes(id) && arr.indexOf(id) === i);
-  LATER_COLUMNS.forEach((id) => {
-    if (known.includes(id) || value.includes(`!${id}`) || !known.length) return;
-    // Chèn ngay sau cột đứng trước nó trong bảng gốc (cột Loại tài sản đứng sau Symbol).
-    const prev = JOURNAL_COLUMN_IDS.slice(0, JOURNAL_COLUMN_IDS.indexOf(id)).reverse().find((x) => known.includes(x));
-    known.splice(prev ? known.indexOf(prev) + 1 : 0, 0, id);
-  });
-  // Ẩn hết thì bảng thành một khối trống không cứu được bằng giao diện — quay về đủ cột.
-  return known.length ? known : JOURNAL_COLUMN_IDS;
-}
 
 function ColumnPicker({ value, onChange }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   const visible = normalizeJournalColumns(value);
+  const first = useResultFirst();
   useEffect(() => {
     if (!open) return;
     const away = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
@@ -582,7 +586,7 @@ function ColumnPicker({ value, onChange }) {
   // Giữ nguyên thứ tự gốc của bảng dù người dùng tick theo thứ tự nào.
   const toggle = (id) => onChange(withHiddenMarks(JOURNAL_COLUMN_IDS.filter((x) => (x === id ? !visible.includes(id) : visible.includes(x)))));
   return (
-    <div className="msel" ref={ref}>
+    <div className="msel col-picker" ref={ref}>
       <button type="button" className="btn btn-ghost" onClick={() => setOpen((v) => !v)}>
         <Columns3 size={13} /> Cột ({visible.length}/{JOURNAL_COLUMN_IDS.length})
       </button>
@@ -592,6 +596,11 @@ function ColumnPicker({ value, onChange }) {
             <button type="button" className="chip-btn" onClick={() => onChange(withHiddenMarks(JOURNAL_COMPACT))}>Gọn</button>
             <button type="button" className="chip-btn" onClick={() => onChange(JOURNAL_COLUMN_IDS)}>Đầy đủ</button>
           </div>
+          <button type="button" className={`msel-opt col-first ${first ? "msel-opt-on" : ""}`} onClick={() => setResultFirst(!first)}
+            title="Hướng, RR, Lãi/Lỗ, Kết quả nằm ngay sau tên mã nên mở bảng là thấy. Bỏ dấu này thì về thứ tự cũ.">
+            <span className="msel-box">{first ? <Check size={11} /> : null}</span>
+            <span className="msel-opt-label">Kết quả đứng đầu bảng</span>
+          </button>
           {JOURNAL_COLUMNS.map((c) => (
             <button key={c.id} type="button" className={`msel-opt ${visible.includes(c.id) ? "msel-opt-on" : ""}`}
               onClick={() => toggle(c.id)}>
@@ -637,235 +646,6 @@ function SortBar({ sort, onChange }) {
         </select>
       ) : null}
       <span className="field-hint sort-shift-hint" style={{ margin: 0 }}>Hoặc giữ Shift khi bấm tiêu đề cột.</span>
-    </div>
-  );
-}
-
-// Chừa một chút dưới đáy để bảng không dán sát mép, và một sàn tối thiểu để màn hình thấp
-// (hoặc bàn phím ảo che mất) không bóp bảng còn hai dòng.
-const TABLE_BOTTOM_GAP = 20;
-const MIN_TABLE_HEIGHT = 260;
-
-// Bảng dính tiêu đề phải tự cuộn dọc, nên chiều cao của nó quyết định mọi thứ: đặt cứng
-// bằng calc(100vh - 250px) là đoán mò — bộ lọc mở ra hay thanh "đã chọn N lệnh" hiện lên là
-// đáy bảng tụt xuống dưới màn hình, trang bắt đầu cuộn, và tiêu đề dính trôi đi mất cùng cả
-// bảng. Đo vị trí thật rồi kéo đáy bảng đúng tới mép dưới màn hình: trang hết chỗ để cuộn,
-// mọi thao tác cuộn rơi vào trong bảng, tiêu đề đứng yên.
-function useFitToViewport(ref, on) {
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || !on) return undefined;
-    const fit = () => {
-      el.style.maxHeight = `${Math.max(MIN_TABLE_HEIGHT, window.innerHeight - el.getBoundingClientRect().top - TABLE_BOTTOM_GAP)}px`;
-    };
-    fit();
-    window.addEventListener("resize", fit);
-    // Đổi chiều cao khối phía trên (mở bộ lọc, hiện thanh chọn) không sinh sự kiện nào —
-    // theo dõi chính khung cuộn của trang để tính lại.
-    const body = el.closest(".body");
-    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : null;
-    if (ro && body) ro.observe(body);
-    return () => { window.removeEventListener("resize", fit); if (ro) ro.disconnect(); };
-  });
-}
-
-// sticky: chỉ bật cho bảng nhật ký chính. Mấy bảng con vài dòng nằm trong thẻ biểu đồ thì
-// thêm một thanh cuộn nữa là thừa.
-// `onDelete`, `onEdit` / `onEditForm` đều tuỳ chọn: bảng con chỉ để xem thì đừng truyền — nút thùng rác /
-// bút chì tự ẩn và dòng không bấm được. Truyền hàm rỗng là nút vẫn hiện, bấm xác nhận xong không xoá gì.
-export function JournalTable({ trades, resources, onEdit, onEditForm, onDelete, selected, onToggleOne, onToggleAll, sort, onSortChange, columns, sticky }) {
-  const res = resources || { checklistItems: [] };
-  const tagsOf = useTradeTags();
-  const wrapRef = useRef(null);
-  useFitToViewport(wrapRef, sticky && trades.length > 0);
-  // Bấm một lần = xem chi tiết, bấm đúp = vào thẳng form sửa. Phải đợi một nhịp mới mở chi tiết:
-  // mở ngay thì cú bấm thứ hai rơi vào nền mờ của hộp chi tiết và đóng nó lại.
-  const clickTimer = useRef(null);
-  useEffect(() => () => clearTimeout(clickTimer.current), []);
-  const canOpen = !!(onEdit || onEditForm);
-  const rowClick = (t, e) => {
-    clearTimeout(clickTimer.current);
-    if (!onEdit) { if (onEditForm && e.detail >= 2) onEditForm(t); return; }
-    if (!onEditForm) { onEdit(t); return; }
-    if (e.detail >= 2) {
-      if (window.getSelection) window.getSelection().removeAllRanges();
-      onEditForm(t);
-      return;
-    }
-    clickTimer.current = setTimeout(() => onEdit(t), 250);
-  };
-  if (trades.length === 0) return <p className="empty-note" style={{ padding: "24px 0" }}>Không có giao dịch nào khớp bộ lọc.</p>;
-  const selectable = !!selected && !!onToggleOne;
-  const allSelected = selectable && trades.length > 0 && trades.every((t) => selected.has(t.id));
-  const sortable = !!onSortChange;
-  const levels = sort || [];
-  // Bấm thường: chỉ sắp xếp theo cột đó (bấm lại để đảo chiều).
-  // Giữ Shift: thêm cột đó thành cấp phụ, để vừa gom theo tài khoản vừa xếp theo ngày.
-  const clickHeader = (key, shiftKey) => {
-    if (!sortable || !key) return;
-    const at = levels.findIndex((l) => l.key === key);
-    const flipped = at >= 0 ? { key, dir: levels[at].dir === "desc" ? "asc" : "desc" } : { key, dir: "desc" };
-    if (!shiftKey) {
-      onSortChange([at === 0 && levels.length === 1 ? flipped : { key, dir: at >= 0 ? levels[at].dir : "desc" }]);
-      return;
-    }
-    onSortChange(at >= 0 ? levels.map((l, i) => (i === at ? flipped : l)) : [...levels, { key, dir: "desc" }]);
-  };
-  const visible = normalizeJournalColumns(columns);
-  const shown = JOURNAL_COLUMNS.filter((c) => visible.includes(c.id));
-  return (
-    <div ref={wrapRef} className={`table-wrap ${sticky ? "table-wrap-sticky" : ""}`}>
-      <table className="table">
-        <thead>
-          <tr>
-            {selectable ? (
-              <th style={{ width: 30 }}>
-                <input type="checkbox" checked={allSelected} onChange={() => onToggleAll(trades.map((t) => t.id))} aria-label="Chọn tất cả" />
-              </th>
-            ) : null}
-            {shown.map((col) => {
-              const at = sortable && col.key ? levels.findIndex((l) => l.key === col.key) : -1;
-              return (
-                <th key={col.id}
-                  className={`${sortable && col.key ? `th-sortable ${at >= 0 ? "th-sorted" : ""}` : ""} ${col.num ? "cell-num" : ""}`}
-                  onClick={(e) => clickHeader(col.key, e.shiftKey)}
-                  title={sortable && col.key ? `Sắp xếp theo ${col.label} — giữ Shift để thêm làm cấp phụ` : undefined}>
-                  {col.label}
-                  {at >= 0 ? (
-                    <>
-                      <ArrowUpDown size={11} className={levels[at].dir === "asc" ? "th-sort-asc" : ""} style={{ marginLeft: 4, verticalAlign: -1 }} />
-                      {levels.length > 1 ? <span className="th-sort-order">{at + 1}</span> : null}
-                    </>
-                  ) : null}
-                </th>
-              );
-            })}
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          {trades.map((t) => {
-            const { rr, outcome, status, profit: cellProfit, partialProfit, partialCount, partialFilled } = computeResult(t);
-            // Lệnh chưa đóng hẳn nhưng đã chốt bớt thì vẫn cho thấy số tiền đã bỏ túi,
-            // để mờ đi vì nó chưa phải kết quả cuối của lệnh.
-            const settled = cellProfit !== null;
-            const banked = settled ? cellProfit : (partialFilled ? partialProfit : null);
-            const rv = reviewState(t);
-            const completion = tradeCompletion(t);
-            const shots = tradeImageShots(t);
-            const score = avgPillarScore(t);
-            const tags = tagsOf(t);
-            const td = (col, inner, extra = {}) => (
-              <td key={col.id} {...extra}
-                className={`${extra.className || ""} ${col.num ? "cell-num" : ""} ${col.soft ? "cell-soft" : ""} ${col.strong ? "cell-strong" : ""}`.trim()}>
-                {inner}
-              </td>
-            );
-            const C = Object.fromEntries(JOURNAL_COLUMNS.map((c) => [c.id, c]));
-            const cells = {
-              spread: td(C.spread, (() => {
-                const v = spreadPctOf(t);
-                if (v === null) return EMPTY;
-                const tn = spreadTone(v, assetGroupOf(t, res) === "us");
-                const sp = t.spreadInfo;
-                return <span className={tn === "win" ? "" : spreadToneClass(tn)} title={sp ? `Spread ${sp.spread} lúc bấm nút ${sp.broker === "think" ? "ThinkTrader" : "Exness"}${sp.pend ? " (lệnh chờ)" : ""} — chiếm ${fmtSpreadPct(v)} khoảng entry→SL ≈ mất ${fmtSpreadPct(v)} R` : t.spreadSrc === "ea" ? "EA đo lúc lệnh khớp (lệnh không qua nút điền lệnh): spread ÷ khoảng giá khớp→SL" : "Spread chiếm % khoảng entry→SL"}>{fmtSpreadPct(v)}</span>;
-              })(), { className: "mono" }),
-              entryType: td(C.entryType, t.entryType
-                ? <span title={`${entryTypeLabel(t.entryType)}${t.entryTypeAuto ? " — tự ghi từ nút điền lệnh" : ""}`}>{entryTypeLabel(t.entryType, true)}</span> : EMPTY),
-              slip: td(C.slip, (() => {
-                const s = slipOf(t);
-                if (!s) { const c = chaseOf(t); return c === null ? EMPTY : <span className="text-dim" title={`Chưa có giá khớp. So với entry kế hoạch: ${c > 0.05 ? "đuổi giá" : c < -0.05 ? "vào tốt hơn kế hoạch" : "đúng kế hoạch"} ${fmtSlip(c)}`}>…</span>; }
-                return <span className={s.odd ? "text-dim" : s.pctR > 5 ? "text-loss" : s.pctR < -0.05 ? "text-win" : ""} title={slipText(t)}>
-                  {fmtSlip(s.pctR)}{s.odd ? " ?" : s.via === "press" ? " ~" : ""}
-                </span>;
-              })(), { className: "mono" }),
-              code: td(C.code, t.code ? <span className={`trade-code ${t.reentryOf ? "is-re" : ""}`} title={t.reentryOf ? "Lệnh vào lại (re-entry)" : "Mã lệnh"}>{t.code}</span> : EMPTY, { className: "mono" }),
-              entryDate: td(C.entryDate, t.entryDate || EMPTY, { className: "mono" }),
-              account: td(C.account, t.account ? <AccountTag name={t.account} accounts={res.accounts} />
-                : t.mt5Login ? <span className="text-warn mono" title={`Lệnh đi từ MT5 #${t.mt5Login}${t.mt5Name ? ` (${t.mt5Name})` : ""} — số này chưa khai ở tài khoản nào. Điền "Số MT5" = ${t.mt5Login} cho đúng tài khoản ở trang Tài khoản thì lệnh tự nhận, hoặc mở lệnh chọn tài khoản tay.`}>MT5 #{t.mt5Login}</span>
-                : EMPTY),
-              symbol: td(C.symbol, <>{t.symbol}{t.homeRun ? <span className="homerun-tag" title={t.homeRunNote || "Lệnh home-run"}>🚀</span> : null}</>, { style: { fontWeight: 600 } }),
-              type: td(C.type, tags.length ? <TypeTags tags={tags} /> : EMPTY),
-              asset: td(C.asset, (() => {
-                const g = assetGroupInfo(assetGroupOf(t, res));
-                return <span className="asset-tag" style={{ "--ag": g.color }}>{g.label}</span>;
-              })()),
-              images: td(C.images, <Strip items={shots} empty={false} />, { onClick: (e) => e.stopPropagation() }),
-              direction: td(C.direction, <span className={`dir-pill ${t.direction}`}>{t.direction === "buy" ? "Buy" : "Sell"}</span>),
-              setup: td(C.setup, t.setup || t.setupVariant ? (
-                <>{t.setup || EMPTY}{t.setupVariant ? <span className="variant-tag" title={t.setupVariantNote || "Biến thể của setup"}>biến thể</span> : null}</>
-              ) : EMPTY),
-              timeframe: td(C.timeframe, t.timeframe || EMPTY, { className: "mono" }),
-              riskPercent: td(C.riskPercent, t.riskPercent === "" || t.riskPercent === null || t.riskPercent === undefined ? EMPTY : `${t.riskPercent}%`, { className: "mono" }),
-              profit: td(C.profit, (
-                <>
-                  {banked === null ? EMPTY : fmtMoney(banked, tradeCurrency(t, res))}
-                  {partialCount ? <span className="partial-badge" title={`Đã chốt bớt ${partialCount} lần`}>×{partialCount}</span> : null}
-                </>
-              ), {
-                className: `mono ${banked === null ? "" : settled ? (banked > 0 ? "text-win" : banked < 0 ? "text-loss" : "") : "partial-pending"}`,
-                title: banked === null ? "" : settled ? `Quy đổi: ${fmtMoney(tradeProfitUSD(t, res), "USD")}` : "Đã chốt bớt một phần — lệnh chưa đóng hẳn",
-              }),
-              rr: td(C.rr, rr === null ? EMPTY : `${rr > 0 ? "+" : ""}${rr.toFixed(2)}R`,
-                { className: `mono ${rr > 0 ? "text-win" : rr < 0 ? "text-loss" : ""}` }),
-              status: td(C.status, (
-                <>
-                  {status === "open"
-                    ? <span className="status-pill open">Đang mở</span>
-                    : <span className={`status-pill ${outcome}`}>{outcome === "win" ? "Thắng" : outcome === "loss" ? "Thua" : "Hòa"}</span>}
-                  {openTradeIssues(t).length ? (
-                    <span className="issue-flag" title={openTradeIssues(t).map((x) => `${x.type || "Vấn đề"}: ${x.what || "chưa ghi"}`).join("\n")}>⚠ {openTradeIssues(t).length}</span>
-                  ) : null}
-                  {brokerPending(t) ? (
-                    <span className="broker-dot" title="Kết quả do file sàn điền hộ, bạn chưa mở lệnh ra soát — phần đánh giá còn trống">sàn</span>
-                  ) : null}
-                </>
-              )),
-              score: td(C.score, score === null ? EMPTY : `${score.toFixed(1)}★`,
-                { className: `mono ${score === null ? "" : score >= 4 ? "text-win" : score <= 2 ? "text-loss" : ""}` }),
-              review: td(C.review, !rv ? EMPTY : (
-                <span className={`review-tag ${rv.marked ? (rv.count ? "review-tag-marked" : "review-tag-due") : ""}`}
-                  title={`${rv.marked ? "Đang đánh dấu cần nhìn lại" : "Đã gỡ dấu"}${rv.count ? ` · ${rv.count} lần, gần nhất ${rv.lastDate || "—"}` : " · chưa nhìn lần nào"}${rv.reason ? `\n${rv.reason}` : ""}`}>
-                  {rv.marked ? "📌 " : ""}{rv.count ? `${rv.count} lần` : "chưa xem"}
-                </span>
-              )),
-              grade: td(C.grade, t.tradeGrade
-                ? <span className="grade-tag">{GRADE_OPTIONS.find((g) => g.id === t.tradeGrade)?.tone === "win" ? "\ud83d\udc4d" : "\u2620\ufe0f"}</span>
-                : EMPTY),
-              completion: td(C.completion, (
-                <>
-                  {completion.percent < 100 ? <AlertCircle size={11} style={{ verticalAlign: -1, marginRight: 3 }} color="var(--loss)" /> : null}
-                  {completion.percent}%
-                </>
-              ), {
-                className: `mono ${completion.percent >= 80 ? "text-win" : completion.percent < 40 ? "text-loss" : ""}`,
-                title: completion.percent < 100
-                  ? `${completion.done}/${completion.total} mục — Còn thiếu: ${missingCompletionFields(t).join(", ")}`
-                  : `${completion.done}/${completion.total} mục — Đã hoàn thành đủ`,
-              }),
-              hasLesson: td(C.hasLesson, t.hasLesson ? <StickyNote size={16} className="lesson-icon" /> : EMPTY, { title: t.lessonNote || "" }),
-            };
-            return (
-              <tr key={t.id} onClick={canOpen ? (e) => rowClick(t, e) : undefined} className={t.hasLesson ? "row-has-lesson" : ""}
-                style={canOpen ? undefined : { cursor: "default" }}
-                title={onEditForm && onEdit ? "Bấm để xem chi tiết · bấm đúp để sửa" : undefined}>
-                {selectable ? (
-                  <td onClick={(e) => e.stopPropagation()}>
-                    <input type="checkbox" checked={selected.has(t.id)} onChange={() => onToggleOne(t.id)} aria-label="Chọn lệnh" />
-                  </td>
-                ) : null}
-                {shown.map((col) => cells[col.id])}
-                <td onClick={(e) => e.stopPropagation()}>
-                  <div style={{ display: "flex", gap: 2 }}>
-                    {canOpen ? <button type="button" className="row-btn" onClick={() => (onEditForm || onEdit)(t)} title={onEditForm ? "Sửa lệnh" : "Xem lệnh"}><Pencil size={13} /></button> : null}
-                    {onDelete ? <ConfirmButton onConfirm={() => onDelete(t.id)} /> : null}
-                  </div>
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
     </div>
   );
 }
@@ -946,7 +726,37 @@ export function TradingCalendar({ trades, resources, onEdit, onEditForm, columns
 }
 
 
-export function JournalSection({ trades, resources, setupErrors, skills, ledger, filterPresets, onFilterPresetsChange, onEdit, onEditForm, onCreate, onUpdate, onDelete, onBulkDelete, onDuplicate, onAddTrades, uiSettings, onUiSettingsChange }) {
+const daysSince = (d) => { const ms = Date.parse(`${d}T00:00:00`); return Number.isFinite(ms) ? Math.max(0, Math.round((Date.parse(`${todayStr()}T00:00:00`) - ms) / 86400000)) : 0; };
+
+// Lệnh đã đóng chưa ghi xong: chỉ giữ cột trả lời "lệnh nào, để bao lâu rồi, còn thiếu gì" để điện thoại cũng xem được.
+function AwaitingTable({ trades, onOpen }) {
+  return (
+    <div className="table-wrap">
+      <table className="table wait-table">
+        <thead><tr><th>Lệnh</th><th>Đóng</th><th className="cell-num">Kết quả</th><th>Còn thiếu</th></tr></thead>
+        <tbody>
+          {trades.map((t) => {
+            const miss = missingCompletionFields(t);
+            const r = computeResult(t);
+            const days = daysSince(dateKey(t));
+            const has = r.rr !== null && Number.isFinite(r.rr);
+            return (
+              <tr data-open key={t.id} className="wait-row" tabIndex={0} onClick={() => onOpen(t)}
+                onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) onOpen(t); }}>
+                <td><b>{t.symbol || "—"}</b> <span className={`dir-pill ${t.direction}`}>{t.direction === "buy" ? "Buy" : "Sell"}</span><small className="wait-code mono">{t.code}</small></td>
+                <td>{dateKey(t).slice(8, 10)}/{dateKey(t).slice(5, 7)}<small>{days ? `${days} ngày trước` : "hôm nay"}</small></td>
+                <td className={`cell-num mono ${r.outcome === "win" ? "text-win" : r.outcome === "loss" ? "text-loss" : ""}`}>{has ? fmtR(r.rr) : "—"}</td>
+                <td><b>{miss.length} mục</b><small>{miss.slice(0, 3).join(", ")}{miss.length > 3 ? "…" : ""}</small></td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function JournalSection({ trades, resources, setupErrors, skills, ledger, filterPresets, onFilterPresetsChange, onEdit, onEditForm, onCreate, onUpdate, onDelete, onBulkDelete, onDuplicate, onAddTrades, onAttachShot, uiSettings, onUiSettingsChange, pick, onPickClear, onWriteQueue }) {
   // useNavTab nhớ tab qua lần rời trang: sửa một lệnh từ tab đối chiếu Exness/DNSE là sang trang form
   // rồi lưu quay về — không nhớ thì bị đá về Danh sách, phải bấm lại tab và soát tiếp từ đầu.
   const [tab, setTab] = useNavTab("journalTab", "list");
@@ -956,29 +766,36 @@ export function JournalSection({ trades, resources, setupErrors, skills, ledger,
   // useEffect bên dưới thấy dependency đổi nên gọi setSelected liên tục -> render vô tận.
   // Khoá theo chính journalFilters (không phải cả uiSettings) để đổi sắp xếp hay đổi cột
   // không bị coi là đổi bộ lọc, kẻo mất luôn danh sách đang tick.
+  // pick = danh sách lệnh trang khác gửi sang ({ ids, short }): lọc thêm gì thì chỉ lọc tạm trong đó, bộ lọc đã lưu để yên.
   const savedFilters = uiSettings && uiSettings.journalFilters;
-  const filters = useMemo(() => savedFilters || {}, [savedFilters]);
+  const [pickFilters, setPickFilters] = useState({});
+  const filters = useMemo(() => (pick ? pickFilters : savedFilters) || {}, [pick, pickFilters, savedFilters]);
   const sort = useMemo(() => {
     const levels = normalizeSort(uiSettings && uiSettings.journalSort);
     return levels.length ? levels : [{ key: "entryDate", dir: "desc" }];
   }, [uiSettings]);
   const setFilters = (updater) => {
     const next = typeof updater === "function" ? updater(filters) : updater;
-    onUiSettingsChange({ ...uiSettings, journalFilters: next });
+    if (pick) setPickFilters(next); else onUiSettingsChange({ ...uiSettings, journalFilters: next });
   };
   const setSort = (next) => onUiSettingsChange({ ...uiSettings, journalSort: next });
   const setColumns = (next) => onUiSettingsChange({ ...uiSettings, journalColumns: next });
   const tagsOf = useTradeTags();
+  const picked = useMemo(() => (pick ? trades.filter((t) => pick.ids.includes(t.id)) : trades), [trades, pick]);
   const filtered = useMemo(
-    () => sortTrades(applyFilters(trades, filters, resources, tagsOf), sort, resources, tagsOf),
-    [trades, filters, resources, sort, tagsOf]
+    () => sortTrades(applyFilters(picked, filters, resources, tagsOf), sort, resources, tagsOf),
+    [picked, filters, resources, sort, tagsOf]
   );
   const riskAlerts = useMemo(() => computeRiskAlerts(resources, trades, ledger), [resources, trades, ledger]);
   // Không theo bộ lọc phía trên: bộ lọc "đang mở" hay dùng sẽ làm lệnh vừa được sàn đóng hộ
   // biến mất khỏi bảng trong khi phần đánh giá còn trống.
-  const awaiting = useMemo(() => sortTrades(trades.filter(awaitingJournal), sort, resources, tagsOf), [trades, sort, resources, tagsOf]);
+  const awaiting = useMemo(() => trades.filter(awaitingJournal).sort((a, b) => dateKey(a).localeCompare(dateKey(b))), [trades]);
+  const fresh = useMemo(() => trades.filter(freshFromBroker).length, [trades]);
 
-  useEffect(() => { setSelected(new Set()); }, [filters]);
+  useEffect(() => { setSelected(new Set()); }, [filters, pick]);
+
+  const awaitingRef = useRef(null);
+  const listKey = useMemo(() => JSON.stringify([filters, sort, pick && pick.ids]), [filters, sort, pick]); // đổi bộ lọc / sắp xếp thì bảng về đầu
 
   const exportCsv = () => {
     const blob = new Blob([tradesToCsv(filtered, tagsOf)], { type: "text/csv;charset=utf-8;" });
@@ -1030,11 +847,28 @@ export function JournalSection({ trades, resources, setupErrors, skills, ledger,
       ) : null}
       {tab === "list" ? (
         <div>
-          <JournalFilters trades={trades} resources={resources} setupErrors={setupErrors} skills={skills} filters={filters} setFilters={setFilters}
+          {pick ? (
+            <div className="wait-strip">
+              <Filter size={16} />
+              <span className="wait-strip-text"><b>Đang xem: {picked.length} lệnh {pick.short}</b></span>
+              <button type="button" className="btn btn-ghost" onClick={onPickClear}><X size={13} /> Bỏ, xem lại cả nhật ký</button>
+            </div>
+          ) : fresh || awaiting.length ? (
+            <div className="wait-strip">
+              <AlertCircle size={16} />
+              <span className="wait-strip-text">
+                <b>{[fresh ? `${fresh} lệnh mới vào chưa điền` : "", awaiting.length ? `${awaiting.length} lệnh đã đóng chưa ghi xong` : ""].filter(Boolean).join(", ")}</b>
+                {awaiting.length && daysSince(dateKey(awaiting[0])) > 0 ? <span> · lâu nhất {daysSince(dateKey(awaiting[0]))} ngày</span> : null}
+              </span>
+              {awaiting.length ? <button type="button" className="btn btn-ghost" onClick={() => awaitingRef.current && awaitingRef.current.scrollIntoView({ block: "start" })}>Xem danh sách</button> : null}
+              <button type="button" className="btn btn-primary" onClick={onWriteQueue} title="Mở lần lượt từng lệnh: lệnh mới vào trước, rồi tới lệnh đóng lâu nhất. Lưu xong là sang lệnh kế.">Ghi lần lượt</button>
+            </div>
+          ) : null}
+          <JournalFilters key={pick ? "pick" : "all"} trades={picked} resources={resources} setupErrors={setupErrors} skills={skills} filters={filters} setFilters={setFilters}
             presets={filterPresets} onPresetsChange={onFilterPresetsChange} />
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, margin: "0 0 10px" }}>
+          <div className="journal-tools">
             <FilteredSummary list={filtered} total={trades.length} resources={resources} selected={selected.size} />
-            <div style={{ display: "flex", gap: 8 }}>
+            <div className="journal-tools-btns">
               {selected.size > 0 ? (
                 <>
                   <button type="button" className="btn btn-ghost" onClick={() => { onDuplicate(Array.from(selected)); setSelected(new Set()); }}>
@@ -1044,25 +878,27 @@ export function JournalSection({ trades, resources, setupErrors, skills, ledger,
                 </>
               ) : null}
               <ColumnPicker value={uiSettings && uiSettings.journalColumns} onChange={setColumns} />
-              <button type="button" className="btn btn-ghost" onClick={exportCsv} disabled={filtered.length === 0}
+              <button type="button" className="btn btn-ghost csv-btn" onClick={exportCsv} disabled={filtered.length === 0}
                 title="Xuất đúng những lệnh đang hiển thị theo bộ lọc và thứ tự hiện tại">
-                <Download size={13} /> Xuất CSV ({filtered.length})
+                <Download size={13} /> <span className="btn-text">Xuất CSV ({filtered.length})</span>
               </button>
             </div>
           </div>
-          <SortBar sort={sort} onChange={setSort} />
-          <JournalTable trades={filtered} resources={resources} onEdit={onEdit} onEditForm={onEditForm} onDelete={onDelete} selected={selected} onToggleOne={toggleOne} onToggleAll={toggleAll} sort={sort} onSortChange={setSort} columns={uiSettings && uiSettings.journalColumns} sticky />
-          {awaiting.length ? (
-            <section className="awaiting-journal">
+          <div className="shot-bar">
+            <SortBar sort={sort} onChange={setSort} />
+            <ShotPaste trades={trades} resources={resources} onAttach={onAttachShot} />
+          </div>
+          <JournalTable trades={filtered} resources={resources} onEdit={onEdit} onEditForm={onEditForm} onDelete={onDelete} selected={selected} onToggleOne={toggleOne} onToggleAll={toggleAll} sort={sort} onSortChange={setSort} columns={uiSettings && uiSettings.journalColumns} sticky resetKey={listKey} />
+          {awaiting.length && !pick ? (
+            <section className="awaiting-journal" ref={awaitingRef}>
               <h3 className="awaiting-journal-title">
                 <AlertCircle size={15} /> Lệnh đã đóng — chưa ghi xong <span className="awaiting-journal-count">{awaiting.length}</span>
               </h3>
               <p className="field-hint">
                 Lợi nhuận, ngày giờ thoát do MT5 (hoặc file sàn) điền hộ, phần đánh giá còn thiếu. Bảng này không theo bộ lọc phía trên;
-                lệnh rời khỏi đây khi điền đủ 100%. Bấm đúp một dòng để mở form.
+                lệnh rời khỏi đây khi điền đủ 100%. Bấm một dòng để mở form.
               </p>
-              <JournalTable trades={awaiting} resources={resources} onEdit={onEdit} onEditForm={onEditForm} onDelete={onDelete}
-                sort={sort} onSortChange={setSort} columns={uiSettings && uiSettings.journalColumns} />
+              <AwaitingTable trades={awaiting} onOpen={onEditForm} />
             </section>
           ) : null}
         </div>

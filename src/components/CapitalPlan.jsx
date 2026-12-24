@@ -1,15 +1,16 @@
-import { useMemo, useRef, useState } from "react";
-import { Bell, CalendarClock, Check, ChevronLeft, ChevronRight, CornerDownRight, Gauge, Pencil, Plus, Scale, Send, Settings2, Shield, Split, TrendingUp, Wallet, X } from "lucide-react";
-import { ConfirmButton, Field, MoneyInput, parseMoney as parseAmount, useAutoFocus, useStickyTab } from "./ui.jsx";
+import { Fragment, useMemo, useRef, useState } from "react";
+import { Bell, CalendarClock, Check, ChevronDown, ChevronLeft, ChevronRight, CornerDownRight, Pencil, Plus, Scale, Send, Shield, Split, TrendingUp, Wallet, X } from "lucide-react";
+import { BlurInput, ConfirmButton, Field, MoneyInput, parseMoney as parseAmount, useAutoFocus, useStickyTab } from "./ui.jsx";
 import { CURRENCIES } from "../lib/constants.js";
 import { emptyCapitalPickReminder, fmtMoney, formatVN, todayStr, uid, WEEKDAY_CODES } from "../lib/helpers.js";
 import { ASSET_GROUPS } from "../lib/assetGroups.js";
+import { mergeValue } from "../lib/tradeSync.js";
 import {
-  capitalScale, claimedAssetGroups, emptyCapitalMarket, marketDisplayOrder, marketFamilies, splitMarketByAssets, fmtPctVN, fmtRVN, isWeekend, MARKET_COLORS, marketColor, marketColorStyle, marketDrawdown, marketRStats, marketsMissingNextPick,
+  capitalScale, claimedAssetGroups, emptyCapitalMarket, marketDisplayOrder, marketFamilies, splitMarketByAssets, fmtPctVN, fmtRVN, isStockMarket, isWeekend, MARKET_COLORS, marketColor, marketColorStyle, marketDrawdown, marketRStats, marketsMissingNextPick,
   marketTierList, moveMarket, nextWeekKey, normalizeRRule, pickedTier, R_RULE_DEFAULT, R_WINDOWS, rWindowRanges, safestTier, setPick,
   sortTiers, suggestNextTier, thisWeekKey, tierMoney, tierShareOfTotal,
   ladderOn, ladderState, LADDER_DOWN_DEFAULT, LADDER_STEP_DEFAULT,
-  depositIn, requiredMonthlyR, simulateRoadmap, snapshotPlanAt, ymAdd, ymDiff,
+  depositIn, requiredMonthlyR, simulateRoadmap, snapshotPlanAt, ymAdd, ymDiff, RISK_SLACK,
 } from "../lib/capital.js";
 
 const DD_LABEL = { ok: "Ổn", warn: "Cảnh báo", cut: "Giảm risk" };
@@ -173,6 +174,7 @@ function LadderEditor({ m, setM, startDate }) {
 
 function MarketEditor({ market, accounts, startDate, onSave, onCancel, onDelete }) {
   const [m, setM] = useState(market);
+  const [opened] = useState(market); // mảng lúc mở hộp: trong lúc sửa mà app lên bậc, hay máy khác ghi két, thì chỉ đắp ô vừa sửa
   // Mảng vừa bấm Thêm: tên còn trống nên con trỏ nằm sẵn ở ô Tên mảng.
   const boxRef = useRef(null);
   useAutoFocus(boxRef);
@@ -185,7 +187,7 @@ function MarketEditor({ market, accounts, startDate, onSave, onCancel, onDelete 
   const toggleGroup = (key) => set("assetGroups")(groups.includes(key) ? groups.filter((x) => x !== key) : [...groups, key]);
   const save = () => {
     const defaultTier = tiers.includes(Number(m.defaultTier)) ? Number(m.defaultTier) : tiers[Math.floor((tiers.length - 1) / 2)];
-    onSave({
+    onSave(mergeValue(opened, {
       ...m, name: m.name.trim() || "Mảng chưa đặt tên", tiers, defaultTier,
       holdTier: numOr(holdText, 0) > 0 ? numOr(holdText, 0) : null,
       rate: m.currency === "USD" ? 1 : numOr(m.rate, 1) || 1,
@@ -197,7 +199,7 @@ function MarketEditor({ market, accounts, startDate, onSave, onCancel, onDelete 
         downPct: Math.max(0, numOr(m.ladder.downPct, LADDER_DOWN_DEFAULT)),
         deposits: (m.ladder.deposits || []).map((d) => ({ ...d, amount: numOr(d.amount, 0) })).filter((d) => d.date && d.amount),
       } : null,
-    });
+    }, market));
   };
   return (
     <div className="cap-editor" ref={boxRef}>
@@ -662,6 +664,7 @@ function LadderRoadmap({ market, st, today, onSave }) {
   const lad = market.ladder;
   const c = roadmapCalc(market, st, today);
   const { rp, pct, target, monthlyR, main, reachYm, needR, progress } = c;
+  const nowRisk = (st.base * pct) / 100; // 1 lệnh bây giờ, để thấy ngay mục tiêu gõ thừa số 0
   const save = (patch) => onSave({ ...market, ladder: { ...lad, plan: { ...rp, ...patch } } });
   const tiers = (market.tiers || []).filter((x) => x > 0);
   const tradesFor = (rWeek) => (st.perTrade && st.perTrade > 0 ? rWeek / st.perTrade : null);
@@ -705,7 +708,9 @@ function LadderRoadmap({ market, st, today, onSave }) {
     <section className="cap-road" id={`roadmap-${market.id}`}>
       {modeBar}
       <div className="cap-road-in">
-        <label>1 lệnh đạt ($)<AmountInput value={target} commitOnBlur onChange={(n) => save({ targetRisk: Math.max(0, n) })} /></label>
+        <label>1 lệnh đạt ($)<AmountInput value={target} commitOnBlur onChange={(n) => save({ targetRisk: Math.max(0, n) })} />
+          {nowRisk > 0 && target > nowRisk * 50 ? <span className="cap-road-odd">Gấp {formatVN(Math.round(target / nowRisk))} lần bây giờ ({fmtUsd(nowRisk)}). Gõ thừa số 0?</span> : null}
+        </label>
         <label>Ở mức
           <select className="input" value={pct} onChange={(e) => save({ pct: Number(e.target.value) })}>
             {[...new Set([...tiers, pct])].sort((a, b) => a - b).map((x) => <option key={x} value={x}>{fmtPctVN(x)}</option>)}
@@ -1109,6 +1114,8 @@ function MoneyTab({ plan, ladders, accounts, today, focusId, setFocusId, onSave 
   );
 }
 
+const cardId = (id) => `cap-mk-${id}`;
+
 function MarketCard({ plan, market, dd, ladder, weeks, accounts, onPick, onSave, onDelete, onMove, onSplit, startEditing, scope }) {
   const [editing, setEditing] = useState(!!startEditing);
   const [splitting, setSplitting] = useState(false);
@@ -1122,14 +1129,14 @@ function MarketCard({ plan, market, dd, ladder, weeks, accounts, onPick, onSave,
   const mk = marketColor(market, accounts);
   if (editing) {
     return (
-      <div className="cap-card">
+      <div className="cap-card" id={cardId(market.id)}>
         <MarketEditor market={market} accounts={accounts} startDate={plan.startDate} onCancel={() => (startEditing ? onDelete() : setEditing(false))}
           onSave={(m) => { onSave(m); setEditing(false); }} onDelete={startEditing ? null : onDelete} />
       </div>
     );
   }
   return (
-    <div className={`cap-card cap-card-${dd.level} ${mk ? "has-mk" : ""}`} style={marketColorStyle(market, accounts)}>
+    <div id={cardId(market.id)} className={`cap-card cap-card-${dd.level} ${mk ? "has-mk" : ""}`} style={marketColorStyle(market, accounts)}>
       <div className="cap-card-head">
         <b className="cap-card-name">{mk ? <span className="cap-mk-dot" /> : null}{market.name}</b>
         <span className="cap-card-sub mono">
@@ -1198,7 +1205,7 @@ function MarketCard({ plan, market, dd, ladder, weeks, accounts, onPick, onSave,
   );
 }
 
-// ——— Phong độ R → gợi ý mức tuần sau ———
+// ——— Luật gợi ý mức tuần sau, mỗi mảng một bộ ———
 const RULE_LABELS = [
   ["downW1", "Hạ 1 bậc khi 1 tuần ≤", "R"],
   ["downW2", "Hạ 1 bậc khi 2 tuần ≤", "R"],
@@ -1242,118 +1249,190 @@ function RuleEditor({ market, onSave, onCopyAll }) {
   );
 }
 
-function RPerformancePanel({ plan, trades, resources, dds, today, weeks, onChange }) {
-  const [openRule, setOpenRule] = useState(null);
-  const accounts = resources.accounts || [];
-  const ranges = rWindowRanges(today);
-  const rows = useMemo(() => marketDisplayOrder(plan, accounts).map(({ m, parentId }) => {
-    const stats = marketRStats(m, trades, accounts, today, plan);
-    return { m, parentId, stats, s: suggestNextTier(plan, m, stats, dds[m.id], today), next: pickedTier(plan, m.id, weeks.next) };
-  }), [plan, trades, accounts, dds, today, weeks.next]);
-  const pending = rows.filter((r) => r.s && r.s.action !== "none" && !(r.next.explicit && r.next.pct === r.s.pct));
-  const count = (a) => rows.filter((r) => r.s && r.s.action === a).length;
+// Phần này đặt một lần rồi ít khi đụng tới nên gập sẵn; việc chọn mức hằng tuần nằm ở bảng đầu trang.
+const ruleText = (r) => (r.weekly
+  ? { down: "tuần lỗ", hold: "cả tuần không có lệnh", up: "tuần lãi" }
+  : {
+    down: `1 tuần ≤ ${fmtRVN(r.downW1)} hoặc 2 tuần ≤ ${fmtRVN(r.downW2)}`,
+    hold: `4 tuần ≤ ${fmtRVN(r.holdM)}`,
+    up: `1 tuần ≥ ${fmtRVN(r.upW1)}, 4 tuần ≥ ${fmtRVN(r.upM)}${r.minUp > 1 ? `, từ ${r.minUp} lệnh` : ""}`,
+  });
+
+function RulesFold({ plan, accounts, onChange }) {
+  const [open, setOpen] = useState(false);
+  const [editId, setEditId] = useState("");
   const saveMarket = (m) => onChange({ ...plan, markets: plan.markets.map((x) => (x.id === m.id ? m : x)) });
   const copyAll = (rule) => onChange({ ...plan, markets: plan.markets.map((x) => ({ ...x, rRule: { ...rule } })) });
-  const applyAll = () => onChange(pending.reduce((p, r) => setPick(p, weeks.next, r.m.id, r.s.pct), plan));
+  return (
+    <div className="ov-fold">
+      <button type="button" className="ov-fold-btn" onClick={() => setOpen(!open)} aria-expanded={open}>
+        {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}<b>Luật gợi ý của từng mảng</b><span>khi nào lên mức, khi nào hạ mức</span>
+      </button>
+      {open ? (
+        <>
+          <p className="field-hint cap-rules-note">
+            Sụt vốn tới {fmtPctVN(plan.ddCutPct || 12, 1)} thì mảng nào cũng về cầm chừng. Đang cảnh báo sụt vốn thì không tăng.
+          </p>
+          <div className="table-wrap perf-wrap">
+            <table className="table perf-table cap-rows">
+              <thead><tr><th>Mảng</th><th>Hạ 1 bậc khi</th><th>Về cầm chừng khi</th><th>Tăng 1 bậc khi</th><th /></tr></thead>
+              <tbody>
+                {marketDisplayOrder(plan, accounts).map(({ m, parentId }) => {
+                  const t = ruleText(normalizeRRule(m.rRule));
+                  const editing = editId === m.id;
+                  return (
+                    <Fragment key={m.id}>
+                      <tr>
+                        <td className="perf-name"><MarketName m={m} parentId={parentId} accounts={accounts} /></td>
+                        <td data-l="Hạ 1 bậc khi">{t.down}</td>
+                        <td data-l="Về cầm chừng khi">{t.hold}</td>
+                        <td data-l="Tăng 1 bậc khi">{t.up}</td>
+                        <td className="cap-rows-act">
+                          <button type="button" className="btn btn-ghost" aria-expanded={editing} onClick={() => setEditId(editing ? "" : m.id)}>{editing ? "Đóng" : "Sửa luật"}</button>
+                        </td>
+                      </tr>
+                      {editing ? <tr><td colSpan={5} className="cap-rows-edit"><RuleEditor market={m} onSave={saveMarket} onCopyAll={copyAll} /></td></tr> : null}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function MarketName({ m, parentId, accounts }) {
+  return (
+    <>
+      {parentId ? <CornerDownRight size={12} className="cap-child-mark" /> : <i className="acct-dot" style={{ background: marketColor(m, accounts) || undefined }} />}
+      {m.name || "Mảng chưa đặt tên"}
+    </>
+  );
+}
+
+// ——— Việc hằng tuần: chọn mức cho tuần sau ———
+// Mỗi mảng một dòng, bấm mức ngay trong dòng. Gợi ý chỉ để tham khảo: không bấm thì không lưu gì.
+function NextWeekTable({ plan, trades, resources, dds, weeks, onChange, onOpenMarket }) {
+  const accounts = resources.accounts || [];
+  const rows = useMemo(() => marketDisplayOrder(plan, accounts).map(({ m, parentId }) => {
+    const stats = marketRStats(m, trades, accounts, weeks.today, plan);
+    return {
+      m, parentId, stats, tiers: marketTierList(m),
+      now: pickedTier(plan, m.id, weeks.now), next: pickedTier(plan, m.id, weeks.next),
+      sug: suggestNextTier(plan, m, stats, dds[m.id], weeks.today),
+    };
+  }), [plan, trades, accounts, dds, weeks.today, weeks.now, weeks.next]);
+  const weeklyOff = useMemo(() => plan.markets.filter((m) => !normalizeRRule(m.rRule).weekly && isStockMarket(plan, m, trades, accounts)), [plan, trades, accounts]);
+  if (!rows.length) return null;
+
+  const usable = (r) => r.sug && r.sug.action !== "none";
+  const missing = new Set(marketsMissingNextPick(plan, weeks.today).map((m) => m.id));
+  // Chỉ điền cho mảng chưa chọn, mảng đã chọn tay thì để yên.
+  const ready = rows.filter((r) => missing.has(r.m.id) && usable(r));
+  const mains = rows.filter((r) => !r.m.side).length;
+  const differ = rows.filter((r) => r.next.explicit && usable(r) && r.next.pct !== r.sug.pct).length;
+  const lastWeek = Object.keys(plan.picks || {}).filter((k) => k <= weeks.now).sort().pop();
+  const applyAll = () => onChange(ready.reduce((p, r) => setPick(p, weeks.next, r.m.id, r.sug.pct), plan));
+  const weeklyOn = () => onChange({ ...plan, markets: plan.markets.map((m) => (weeklyOff.includes(m) ? { ...m, rRule: { ...normalizeRRule(m.rRule), weekly: true } } : m)) });
 
   return (
-    <div className="cap-rp">
-      <div className="cap-rp-head">
-        <h3 className="block-title" style={{ margin: 0 }}><Gauge size={15} style={{ verticalAlign: -2, marginRight: 6 }} />Phong độ R → gợi ý mức tuần sau</h3>
-        <span className="cap-rp-counts">
-          {count("down") ? <span className="cap-rp-count cap-rp-count-down">▼ {count("down")} nên hạ</span> : null}
-          {count("up") ? <span className="cap-rp-count cap-rp-count-up">▲ {count("up")} nên tăng</span> : null}
-          {count("same") ? <span className="cap-rp-count">= {count("same")} giữ</span> : null}
-        </span>
-        {pending.length ? (
-          <button type="button" className="btn btn-ghost cap-suggest-btn cap-rp-applyall" onClick={applyAll}>
-            <Check size={13} /> Áp dụng {pending.length} gợi ý cho tuần {weekLabel(weeks.next)}
+    <section className="cap-next">
+      <div className="cap-next-head">
+        <div>
+          <h3 className="block-title">Chọn mức cho tuần sau ({weekLabel(weeks.next)})</h3>
+          <p className="field-hint">
+            {missing.size ? (
+              <>
+                <span className={weeks.nudge ? "cap-next-due" : ""}>Còn <b>{missing.size} mảng</b> chưa chọn.</span>
+                {!lastWeek ? " Chưa chọn lần nào, đang đi mức mặc định." : lastWeek < weeks.now ? ` Lần chọn gần nhất: tuần ${ddmm(lastWeek)}.` : ""}
+              </>
+            ) : mains ? <span className="cap-next-done"><Check size={14} /> Đã chọn xong cả {mains} mảng.</span> : "Tài khoản phụ không cần chọn mỗi tuần."}
+            {differ ? ` ${differ} mảng đang chọn khác gợi ý.` : ""}
+            {weeks.nudge ? "" : " Tuần này chưa xong nên gợi ý còn đổi."}
+          </p>
+        </div>
+        {ready.length ? (
+          <button type="button" className="btn btn-primary" onClick={applyAll}>
+            Áp dụng {ready.length > 1 && ready.length === missing.size ? "cả " : ""}{ready.length} gợi ý
           </button>
         ) : null}
       </div>
-      <p className="field-hint cap-rp-hint">
-        R cộng dồn theo ngày đóng lệnh: 1 tuần {ddmm(ranges[0].from)}–{ddmm(ranges[0].to)} · 2 tuần từ {ddmm(ranges[1].from)} · 4 tuần từ {ddmm(ranges[2].from)}
-        {weeks.nudge ? "." : " — tuần này chưa xong nên gợi ý còn đổi."} Dưới mỗi ô: ▼ ngưỡng hạ, ▲ ngưỡng tăng, <Shield size={10} style={{ verticalAlign: -1 }} /> ngưỡng về cầm chừng — ô có viền màu là khung đã chạm ngưỡng.
-      </p>
-
-      <div className="cap-rp-grid">
-        {rows.map(({ m, parentId, stats, s, next }) => {
-          const applied = s && next.explicit && next.pct === s.pct;
-          const action = s ? s.action : "none";
-          const rule = s ? s.rule : normalizeRRule(m.rRule);
-          const verdict = !s ? "Chưa có mức" : action === "none" ? "Chưa gắn tài khoản"
-            : action === "up" ? "Tăng 1 bậc" : action === "down" ? (rule.weekly && !stats.active ? "Thử nước lại" : s.hold && !rule.weekly ? "Về cầm chừng" : `Hạ ${s.steps || 1} bậc`) : "Giữ mức";
-          // Ngưỡng viết tắt cho gọn thẻ; rê chuột vào ô có đủ chữ.
-          const thresholds = rule.weekly ? { w1: <>▼ lỗ · ▲ lãi</>, w2: <>—</>, w4: <>—</> } : {
-            w1: <>▼{fmtRVN(rule.downW1)} ▲{fmtRVN(rule.upW1)}</>,
-            w2: <>▼{fmtRVN(rule.downW2)}</>,
-            w4: <><Shield size={9} style={{ verticalAlign: -1 }} />{fmtRVN(rule.holdM)}</>,
-          };
-          const thresholdTip = rule.weekly ? {
-            w1: "Luật theo tuần: tuần lãi lên 1 mốc, tuần lỗ xuống 1 mốc, cả tuần không có lệnh thì về mốc thấp nhất",
-            w2: "Luật theo tuần không xét khung 2 tuần",
-            w4: "Luật theo tuần không xét khung 4 tuần",
-          } : {
-            w1: `Hạ 1 bậc khi ≤ ${fmtRVN(rule.downW1)}; tăng 1 bậc khi ≥ ${fmtRVN(rule.upW1)} (kèm 4 tuần ≥ ${fmtRVN(rule.upM)}, tối thiểu ${rule.minUp} lệnh)`,
-            w2: `Hạ 1 bậc khi ≤ ${fmtRVN(rule.downW2)}`,
-            w4: `Về cầm chừng khi ≤ ${fmtRVN(rule.holdM)}`,
-          };
-          return (
-            <div key={m.id} className={`cap-rp-card cap-rp-act-${action} ${marketColor(m, accounts) ? "has-mk" : ""}`} style={marketColorStyle(m, accounts)}>
-              <div className="cap-rp-card-head">
-                <b className="cap-rp-card-name">{parentId ? <CornerDownRight size={12} className="cap-child-mark" /> : null}{marketColor(m, accounts) ? <span className="cap-mk-dot" /> : null}{m.name}</b>
-                {m.side ? <small className="cap-side-tag">phụ</small> : null}
-                {rule.weekly ? <small className="cap-side-tag" title="Luật theo tuần: lãi lên 1 mốc, lỗ xuống 1 mốc">theo tuần</small> : null}
-                <span className="cap-rp-verdict">{verdict}</span>
-                <button type="button" className={`row-btn ${openRule === m.id ? "row-btn-on" : ""}`} title="Luật gợi ý của mảng này"
-                  onClick={() => setOpenRule(openRule === m.id ? null : m.id)}><Settings2 size={13} /></button>
-              </div>
-
-              <div className="cap-rp-wins">
-                {R_WINDOWS.map((w) => {
-                  const x = stats.windows[w.key];
-                  const hit = s && s.hits ? s.hits[w.key] : null;
-                  const tip = `${ddmm(x.from)}–${ddmm(x.to)}: ${x.n} lệnh có R` + (x.n ? ` · thắng ${Math.round((x.wins / x.n) * 100)}% · TB ${fmtRVN(x.avg)}/lệnh` : "")
-                    + (x.missing ? ` · ${x.missing} lệnh đã đóng thiếu tiền rủi ro nên không tính` : "") + `\n${thresholdTip[w.key]}`;
-                  return (
-                    <div key={w.key} className={`cap-rp-box ${x.n ? (x.r > 0 ? "cap-rp-box-pos" : x.r < 0 ? "cap-rp-box-neg" : "") : "cap-rp-box-empty"} ${hit ? `cap-rp-box-hit cap-rp-box-hit-${hit}` : ""}`} title={tip}>
-                      <span className="cap-rp-box-label">{w.label}</span>
-                      <b className="mono">{x.n ? fmtRVN(x.r) : "—"}</b>
-                      <small>{x.n ? `${x.wins}/${x.n} thắng` : "chưa có lệnh"}{x.missing ? ` · ${x.missing} thiếu R` : ""}</small>
-                      <small className="cap-rp-box-thr">{thresholds[w.key]}</small>
+      <div className="table-wrap perf-wrap">
+        <table className="table perf-table cap-rows cap-next-table">
+          <thead>
+            <tr>
+              <th>Mảng</th><th>Tuần này</th>
+              <th title={`Đầy thanh là ${fmtPctVN(plan.ddCutPct || 12, 1)}, mức phải giảm risk hẳn`}>Sụt từ đỉnh</th>
+              {rWindowRanges(weeks.today).map((w) => <th key={w.key} className="cell-num" title={`R của các lệnh đóng từ ${ddmm(w.from)} tới ${ddmm(w.to)}`}>{w.label}</th>)}
+              <th>Tuần sau nên</th><th>Bấm để chọn</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ m, parentId, stats, tiers, now, next, sug }) => {
+              const dd = dds[m.id];
+              const act = sug ? sug.action : "";
+              const noR = stats.windows.w4.missing;
+              return (
+                <tr key={m.id}>
+                  <td className="perf-name">
+                    <button type="button" title="Mở thẻ chi tiết của mảng" onClick={() => onOpenMarket(m.id)}><MarketName m={m} parentId={parentId} accounts={accounts} /></button>
+                    {m.side ? <small className="cap-side-tag">phụ</small> : null}
+                  </td>
+                  <td className="mono cap-next-now" data-l="Tuần này"><b>{fmtPctVN(now.pct)}</b> <span>{now.pct === null ? "" : fmtMoney(tierMoney(m, now.pct), m.currency)}</span></td>
+                  <td className="cap-next-dd" data-l="Sụt từ đỉnh">
+                    {dd.linked ? <span className={`ov-dd ov-dd-${dd.level}`}><i><b style={{ width: `${Math.min(100, (dd.pct / (plan.ddCutPct || 12)) * 100)}%` }} /></i><span className="mono">{fmtPctVN(dd.pct, 1)}</span></span> : <span className="ov-none">—</span>}
+                  </td>
+                  {R_WINDOWS.map((w) => {
+                    const x = stats.windows[w.key];
+                    const flat = Math.abs(x.r) < 0.05; // làm tròn ra 0 thì ghi 0R, đừng ghi "+0R" / "−0R"
+                    return (
+                      <td key={w.key} data-l={`R ${w.label}`} className={`mono cell-num cap-next-r ${!x.n || flat ? "ov-none" : x.r > 0 ? "text-win" : "text-loss"}`}
+                        title={x.n ? `${x.n} lệnh có R, thắng ${x.wins}, trung bình ${fmtRVN(x.avg)} một lệnh` : "Không có lệnh đóng"}>
+                        {!x.n ? "—" : flat ? "0R" : fmtRVN(x.r)}
+                      </td>
+                    );
+                  })}
+                  <td className="cap-next-sug">
+                    <b className={act === "up" ? "text-win" : act === "down" ? "text-loss" : "ov-none"}>
+                      {!sug ? "Chưa có mức nào" : act === "none" ? "Chưa gợi ý được" : `${act === "up" ? "Lên" : act === "down" ? "Hạ còn" : "Giữ"} ${fmtPctVN(sug.pct)}`}
+                    </b>
+                    <small>{sug ? sug.reasons.join(" · ") : "Bấm tên mảng để thêm mức rủi ro"}{noR ? ` · ${noR} lệnh chưa ghi tiền rủi ro, không tính vào R` : ""}</small>
+                  </td>
+                  <td className="cap-rows-act">
+                    <div className="cap-next-pick" role="group" aria-label={`Mức tuần sau của ${m.name}`}>
+                      {tiers.map(({ pct, hold }) => {
+                        const on = next.explicit && next.pct === pct;
+                        const hint = usable({ sug }) && sug.pct === pct;
+                        return (
+                          <button key={pct} type="button" aria-pressed={on} className={`${on ? "is-on" : ""} ${hint ? "is-hint" : ""}`}
+                            title={`${fmtMoney(tierMoney(m, pct), m.currency)} mỗi lệnh${hold ? ", mốc cầm chừng" : ""}${hint ? ", mức gợi ý" : ""}`}
+                            onClick={() => { if (!on) onChange(setPick(plan, weeks.next, m.id, pct)); }}>{fmtPctVN(pct)}</button>
+                        );
+                      })}
                     </div>
-                  );
-                })}
-              </div>
-
-              {s && action !== "none" ? (
-                <div className="cap-rp-move">
-                  <span className="cap-rp-move-cell"><small>Tuần này</small><b className="mono">{fmtPctVN(s.base)}</b></span>
-                  <span className="cap-rp-move-arrow">→</span>
-                  <span className="cap-rp-move-cell cap-rp-move-to">
-                    <small>Gợi ý tuần sau</small>
-                    <b className="mono">{fmtPctVN(s.pct)}{s.hold ? <small className="cap-hold-tag"><Shield size={10} /> cầm chừng</small> : null}</b>
-                  </span>
-                  {applied ? (
-                    <span className="cap-rp-applied"><Check size={12} /> Đã chọn</span>
-                  ) : (
-                    <button type="button" className={`btn ${action === "same" ? "btn-ghost" : "btn-primary"} cap-rp-apply`}
-                      onClick={() => onChange(setPick(plan, weeks.next, m.id, s.pct))}>
-                      {action === "same" ? `Giữ ${fmtPctVN(s.pct)}` : "Áp dụng"}
-                    </button>
-                  )}
-                </div>
-              ) : null}
-              <small className="cap-rp-why">
-                {s ? s.reasons.join(" · ") : "Chưa có mức rủi ro"}
-                {s && next.explicit && !applied ? <span className="cap-rp-why-note"> · tuần sau đang chọn {fmtPctVN(next.pct)}</span> : null}
-              </small>
-              {openRule === m.id ? <RuleEditor market={m} onSave={saveMarket} onCopyAll={copyAll} /> : null}
-            </div>
-          );
-        })}
+                    {next.explicit && !tiers.some((x) => x.pct === next.pct) ? <small>Đang chọn {fmtPctVN(next.pct)}, mức này đã bỏ</small> : null}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
-    </div>
+      {weeklyOff.length ? (
+        <div className="wait-strip cap-next-weekly">
+          <span className="wait-strip-text">Luật mốc theo tuần chưa bật cho <b>{weeklyOff.map((m) => m.name || "mảng chưa đặt tên").join(", ")}</b>.</span>
+          <button type="button" className="btn btn-ghost" onClick={weeklyOn} title="Tuần lãi lên 1 mốc, tuần lỗ xuống 1 mốc, cả tuần không có lệnh thì về mốc thấp nhất">
+            {weeklyOff.length > 1 ? `Bật cho ${weeklyOff.length} mảng` : "Bật cho mảng này"}
+          </button>
+        </div>
+      ) : null}
+      <p className="field-hint cap-next-foot">
+        <i className="cap-next-key is-hint" /> mức gợi ý <i className="cap-next-key is-on" /> mức đã chọn. Chưa chọn thì tuần sau giữ mức của tuần này. Bấm tên mảng để xem chi tiết và đổi mức của tuần này.
+      </p>
+    </section>
   );
 }
 
@@ -1382,7 +1461,7 @@ function PickReminderCard({ settings, onChange }) {
           <input type="time" className="input" value={cfg.time || "20:00"} onChange={(e) => setCfg({ time: e.target.value })} />
         </Field>
         <Field label="Topic (Thread ID)" hint="Bỏ trống nếu gửi vào chat chính">
-          <input className="input mono" defaultValue={cfg.threadId || ""} placeholder="Thread ID" onBlur={(e) => setCfg({ threadId: e.target.value.trim() })} />
+          <BlurInput className="input mono" value={cfg.threadId} placeholder="Thread ID" onSave={(v) => setCfg({ threadId: v.trim() })} />
         </Field>
       </div>
     </div>
@@ -1403,7 +1482,6 @@ export function CapitalPlanPage({ plan, onChange, trades, resources, slReminderS
   const scale = capitalScale(plan);
   const dds = useMemo(() => Object.fromEntries(plan.markets.map((m) => [m.id, marketDrawdown(plan, m, trades, resources)])), [plan, trades, resources]);
   const ladders = useMemo(() => Object.fromEntries(plan.markets.filter(ladderOn).map((m) => [m.id, ladderState(plan, m, trades, resources, today)])), [plan, trades, resources, today]);
-  const missing = weeks.nudge ? marketsMissingNextPick(plan, today) : [];
 
   const patch = (p) => onChange({ ...plan, ...p });
   const saveMarket = (m) => { patch({ markets: plan.markets.map((x) => (x.id === m.id ? m : x)) }); if (m.id === newId) setNewId(null); };
@@ -1443,6 +1521,15 @@ export function CapitalPlanPage({ plan, onChange, trades, resources, slReminderS
     );
   };
 
+  // Bấm tên mảng ở bảng đầu trang: đưa tới thẻ của mảng rồi nháy viền cho khỏi lạc.
+  const openMarket = (id) => {
+    const el = document.getElementById(cardId(id));
+    if (!el) return;
+    el.scrollIntoView({ block: "start" });
+    el.classList.add("form-flash");
+    setTimeout(() => el.classList.remove("form-flash"), 1600);
+  };
+
   const roadCount = plan.markets.filter((m) => ladders[m.id]).length;
   const tabs = (
     <div className="subtabs">
@@ -1477,6 +1564,8 @@ export function CapitalPlanPage({ plan, onChange, trades, resources, slReminderS
   return (
     <div>
       {tabs}
+      <NextWeekTable plan={plan} trades={trades} resources={resources} dds={dds} weeks={weeks} onChange={onChange} onOpenMarket={openMarket} />
+
       <div className="cap-head">
         <div className="cap-total">
           <Field label="Vốn tổng (USD)"><BlurNumber value={plan.totalCapital} min="0" onCommit={(n) => patch({ totalCapital: n })} /></Field>
@@ -1490,13 +1579,6 @@ export function CapitalPlanPage({ plan, onChange, trades, resources, slReminderS
           <Field label="Giảm risk hẳn khi sụt (%)"><BlurNumber value={plan.ddCutPct} min="0" onCommit={(n) => patch({ ddCutPct: n })} /></Field>
         </div>
       </div>
-
-      {missing.length ? (
-        <div className="cap-nudge">
-          <CalendarClock size={16} />
-          <span>Cuối tuần rồi — chọn mức đi vốn cho tuần {weekLabel(weeks.next)}: còn <b>{missing.map((m) => m.name).join(", ")}</b>.</span>
-        </div>
-      ) : null}
 
       {fam.families.map((f) => {
         const taken = f.children.flatMap((c) => c.assetGroups);
@@ -1533,7 +1615,7 @@ export function CapitalPlanPage({ plan, onChange, trades, resources, slReminderS
         <button type="button" className="cap-add cap-add-side" onClick={() => addMarket(true)}><Plus size={16} /> Thêm tài khoản phụ</button>
       </div>
 
-      <RPerformancePanel plan={plan} trades={trades} resources={resources} dds={dds} today={today} weeks={weeks} onChange={onChange} />
+      <RulesFold plan={plan} accounts={accounts} onChange={onChange} />
 
       <p className="field-hint" style={{ marginTop: 12 }}>
         <Scale size={12} style={{ verticalAlign: -2, marginRight: 4 }} />
@@ -1618,8 +1700,10 @@ export function RiskTierChips({ options, dd, plan, riskAmount, onPick }) {
   const { market, picked, currency, tiers } = options;
   const allowed = picked.pct === null ? null : tierMoney(market, picked.pct);
   const amt = Number(riskAmount);
-  const over = allowed !== null && Number.isFinite(amt) && amt > allowed * 1.001 && String(riskAmount).trim() !== "";
-  const selected = tiers.find((x) => Number.isFinite(amt) && Math.abs(x.money - amt) < 0.005 * Math.max(1, x.money));
+  const typed = Number.isFinite(amt) && String(riskAmount).trim() !== "";
+  const over = allowed !== null && typed && amt > allowed * (1 + RISK_SLACK);
+  const gap = (x) => Math.abs(x.money - amt) / Math.max(x.money, 1e-9);
+  const selected = typed ? tiers.filter((x) => gap(x) <= RISK_SLACK).sort((a, b) => gap(a) - gap(b))[0] : null;
   // Sụt vượt ngưỡng cảnh báo hoặc đang thua liên tiếp: làm nổi mốc cầm chừng để nhớ tới nó.
   const rough = !!dd && (dd.level !== "ok" || dd.lossStreak >= 2);
   const hold = tiers.find((x) => x.hold);
@@ -1648,7 +1732,7 @@ export function RiskTierChips({ options, dd, plan, riskAmount, onPick }) {
         <span className="cap-chips-hold-note">Setup hợp lệ mà thấy không ổn? Cân nhắc mốc cầm chừng {fmtPctVN(hold.pct)} ({fmtMoney(hold.money, currency)}).</span>
       ) : null}
       {over ? (
-        <span className="cap-chips-over"><X size={12} /> Vượt mức tuần này ({fmtMoney(allowed, currency)}{plan && plan.totalCapital ? ` · ${fmtPctVN(tierShareOfTotal(plan, market, picked.pct))} vốn tổng` : ""}).</span>
+        <span className="cap-chips-over"><X size={12} /> Vượt mức tuần này: {fmtMoney(amt, currency)} so với {fmtMoney(allowed, currency)} (gấp {fmtPctVN(amt / allowed, 1).replace("%", "")} lần{plan && plan.totalCapital ? `; mức này là ${fmtPctVN(tierShareOfTotal(plan, market, picked.pct))} vốn tổng` : ""}).</span>
       ) : null}
     </div>
   );

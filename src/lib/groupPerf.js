@@ -5,7 +5,7 @@
 //   3. khác mặt bằng chung thật, hay bốc đại cùng số lệnh cũng ra như vậy (addLuck).
 // Đầu vào luôn là danh sách của closedOf / closedOfUSD: [{ t, r }].
 import { structureScoreNumber } from "./constants.js";
-import { dateKey, symbolGroupKey, symbolStatKey } from "./helpers.js";
+import { byCloseOrder, closeKey, dateKey, symbolGroupKey, symbolStatKey } from "./helpers.js";
 
 const MIN_TEST = 5; // dưới mức này không xét hên xui, ghi thẳng là ít lệnh
 export const MIN_SURE = 20; // chưa đủ số này thì cao nhất chỉ là "có vẻ" — cùng mốc với trang Kỳ vọng & R
@@ -14,8 +14,7 @@ const TRIES = 6000;
 
 const sum = (a) => a.reduce((x, y) => x + y, 0);
 export const hasR = (x) => x.r.rr !== null && Number.isFinite(x.r.rr);
-const closeKey = (x) => `${dateKey(x.t) || ""} ${x.t.exitTime || ""}`;
-const byCloseTime = (list) => [...(list || [])].sort((a, b) => closeKey(a).localeCompare(closeKey(b)));
+const byCloseTime = (list) => [...(list || [])].sort((a, b) => byCloseOrder(a.t, b.t));
 
 function perfRow(key, items) {
   const withR = items.filter(hasR);
@@ -30,6 +29,13 @@ function perfRow(key, items) {
     top, rest: top ? totalR - top.r.rr : 0,
     recent: withR.slice(-RECENT),
   };
+}
+
+// Bỏ k lệnh lớn nhất ra thì còn bao nhiêu: nhóm chỉ sống nhờ vài lệnh thì chưa gọi là có lợi thế được. Bỏ xong mà còn quá ít
+// lệnh thì con số đó không nói lên gì, trả null.
+export function withoutTop(row, k = 3) {
+  const rs = row.items.filter(hasR).map((x) => x.r.rr).sort((a, b) => b - a).slice(k);
+  return rs.length >= MIN_TEST ? { totalR: sum(rs), avgR: sum(rs) / rs.length } : null;
 }
 
 // keysOf(t) trả một khoá, nhiều khoá (lệnh EUR/USD tính cho cả EUR lẫn USD) hoặc rỗng (bỏ qua lệnh này).
@@ -156,6 +162,30 @@ export function dayPartOf(t) {
   return h >= 22 || h < 6 ? DAY_PARTS[4] : h < 11 ? DAY_PARTS[0] : h < 14 ? DAY_PARTS[1] : h < 18 ? DAY_PARTS[2] : DAY_PARTS[3];
 }
 
+// Chuỗi đang có lúc bấm vào lệnh (bảng "Ngưỡng tâm lý" ở trang Chuỗi). Giữ nhiều lệnh cùng lúc thì lệnh đứng ngay trước trong sổ
+// thường đóng SAU khi lệnh này đã vào, lúc đó chưa ai biết nó thắng hay thua. Nên mỗi lệnh chỉ đếm những lệnh đã đóng trước phút
+// vào của nó. Lệnh không đủ giờ vào, giờ ra thì không xếp được: bỏ ra và trả kèm trong `skipped`.
+const RUN_CAP = 3; // từ 3 lệnh liền trở lên gom một dòng, tách nữa thì mỗi dòng quá ít lệnh
+const runLabel = (k) => (k ? `Sau ${Math.abs(k)}${Math.abs(k) >= RUN_CAP ? "+" : ""} lệnh ${k > 0 ? "thắng" : "thua"}` : "Lệnh mở đầu");
+export function entryRuns(closed) {
+  const done = byCloseTime(closed);
+  const enter = (x) => `${x.t.entryDate} ${x.t.entryTime}`;
+  const timed = done.filter((x) => x.t.entryDate && x.t.entryTime && x.t.exitDate && x.t.exitTime && closeKey(x.t) > enter(x));
+  const at = new Map();
+  let run = 0, i = 0;
+  [...timed].sort((a, b) => enter(a).localeCompare(enter(b))).forEach((x) => {
+    for (; i < done.length && closeKey(done[i].t) < enter(x); i += 1) {
+      const o = done[i].r.outcome;
+      if (o === "win") run = Math.max(run, 0) + 1; else if (o === "loss") run = Math.min(run, 0) - 1; // hoà không làm đứt chuỗi
+    }
+    at.set(x.t, Math.max(-RUN_CAP, Math.min(RUN_CAP, run)));
+  });
+  // Lúc đang thua lên đầu vì đó là câu hỏi của bảng, rồi tới lúc đang thắng.
+  const rank = (k) => (k < 0 ? -k : k ? 10 + k : 99);
+  const rows = addLuck(perfRows(timed, (t) => at.get(t))).map((r) => ({ ...r, verdict: verdictOf(r), label: runLabel(r.key) }));
+  return { rows: rows.sort((a, b) => rank(a.key) - rank(b.key)), skipped: done.filter((x) => !at.has(x.t)) };
+}
+
 const scoreOf = (t) => structureScoreNumber(t.structureScore);
 export const UNSCORED = "Chưa chấm";
 // Thang của chỉ báo Xu Hướng Tự Động · CS: số nguyên 0 → 6 (lệnh chấm theo thang cũ đã được tính lại, xem lib/fxAuto.js)
@@ -210,14 +240,24 @@ export function perfLines(rows) {
   })];
 }
 
-// Vạch tháng cho trục thời gian thật (khoảng trống giữa hai lệnh cách nhau 3 tuần phải dài hơn cách 1 ngày).
+// Vạch cho trục thời gian thật (khoảng trống giữa hai lệnh cách nhau 3 tuần phải dài hơn cách 1 ngày): đầu mỗi tháng.
+// Khoảng đang xem chưa có hai đầu tháng thì chia theo ngày, không thì trục chỉ ghi "T11 T11 T11".
 export function monthTicks(from, to) {
   const out = [];
   const d = new Date(from);
   d.setHours(0, 0, 0, 0);
+  const day = new Date(d);
   d.setDate(1);
   d.setMonth(d.getMonth() + 1);
   while (d.getTime() <= to) { out.push(d.getTime()); d.setMonth(d.getMonth() + 1); }
-  return out;
+  if (out.length > 1) return out;
+  const step = Math.max(1, Math.ceil((to - from) / 864e5 / 6));
+  const days = [];
+  for (; day.getTime() <= to; day.setDate(day.getDate() + step)) days.push(Math.max(from, day.getTime()));
+  return days;
 }
-export const monthTickLabel = (ts) => { const d = new Date(ts); return `T${d.getMonth() + 1}${d.getMonth() === 0 ? `/${String(d.getFullYear()).slice(2)}` : ""}`; };
+export const monthTickLabel = (ts) => {
+  const d = new Date(ts);
+  if (d.getDate() !== 1) return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`;
+  return `T${d.getMonth() + 1}${d.getMonth() === 0 ? `/${String(d.getFullYear()).slice(2)}` : ""}`;
+};

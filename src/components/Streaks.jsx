@@ -1,10 +1,12 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Activity } from "lucide-react";
 import { ResponsiveContainer, ComposedChart, Area, Bar, Cell, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceArea, ReferenceLine } from "recharts";
 import { DashboardFilters } from "./Dashboard.jsx";
+import { SignedBar, TradeList, Verdict } from "./GroupPerf.jsx"; // hai tệp dùng khuôn của nhau, chỉ gọi lúc vẽ nên không vướng vòng import
 import { ChartLegend, StatCard } from "./ui.jsx";
 import { ACCENT, GRID, LOSS, MUTED, WIN, tooltipStyle } from "../lib/constants.js";
-import { expandAccountFilter, toFilterList, buildRiskCurve, buildStreakCurve, closedOf, closedOfUSD, dateKey, fmt, fmtR, inRange, streakErrorBreakdown, streakExpectation, streakLadder } from "../lib/helpers.js";
+import { expandAccountFilter, toFilterList, buildRiskCurve, buildStreakCurve, byCloseOrder, closedOf, closedOfUSD, dateKey, fmt, fmtR, gradeMatches, inRange, streakErrorBreakdown, streakExpectation } from "../lib/helpers.js";
+import { entryRuns } from "../lib/groupPerf.js";
 import { useAssetFilter } from "../lib/assetGroups.js";
 
 const THRESHOLDS = [2, 3, 4, 5];
@@ -360,31 +362,93 @@ function StreakTable({ streaks, currency }) {
   );
 }
 
-function LadderTable({ rows }) {
-  if (!rows.length) return null;
+// Sao tâm lý trung bình và tỷ lệ giao dịch Tồi mà bạn tự chấm cho các lệnh đó.
+function selfScore(items) {
+  const stars = items.map((x) => Number(x.t.ratingPsychology) || 0).filter((v) => v > 0);
+  const graded = items.filter((x) => x.t.tradeGrade);
+  const bad = graded.filter((x) => gradeMatches(x.t.tradeGrade, "bad")).length;
+  return `${stars.length ? `${(stars.reduce((a, b) => a + b, 0) / stars.length).toFixed(1)}★` : "—"} · ${graded.length ? pct((bad / graded.length) * 100) : "—"}`;
+}
+
+// Lời khuyên đi theo nhãn "Đáng tin chưa?": chênh nhau cỡ may rủi thì nói thẳng là chưa thấy ngưỡng nào.
+function RunAdvice({ rows }) {
+  const low = (r) => r.label.toLowerCase();
+  const by = (verdict) => rows.filter((r) => r.key && r.verdict === verdict);
+  const sure = by("sureBad");
+  const bad = sure.length ? sure : by("leanBad");
+  const losing = rows.filter((r) => r.key < 0 && r.chance !== null);
+  const first = losing[0], last = losing[losing.length - 1];
+  const base = `Tính chung cả bảng là ${fmtR(rows[0].base)} mỗi lệnh.`;
+  if (bad.length) {
+    return (
+      <p className="streak-now-note perf-foot">
+        <b>{bad.map((r, i) => `${i ? low(r) : r.label} (${fmtR(r.avgR)} mỗi lệnh, thắng ${pct((r.wins / r.n) * 100)})`).join(" và ")} thì {sure.length ? "đánh tệ rõ" : "có vẻ đánh tệ hơn"}.</b>{" "}
+        {base} {sure.length ? "Chênh cỡ này khó mà do may rủi: gặp lúc đó thì nghỉ một nhịp rồi hãy vào tiếp." : "Chưa chắc hẳn, nhưng gặp lúc đó thì nên đi vốn nhỏ lại hoặc nghỉ một nhịp."}
+      </p>
+    );
+  }
+  if (!losing.length) return <p className="streak-now-note perf-foot"><b>Chưa đủ lệnh để nói.</b> Cần ít nhất 5 lệnh có ghi Rủi ro và vào đúng lúc đang thua thì mới so được.</p>;
   return (
-    <div className="table-wrap">
-      <table className="table">
-        <thead>
-          <tr><th>Trạng thái ngay trước lệnh</th><th>Số lệnh</th><th>Winrate</th><th>R trung bình</th><th>Tâm lý TB</th><th>% giao dịch Tồi</th></tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.key}>
-              <td><b className={r.key > 0 ? "text-win" : r.key < 0 ? "text-loss" : ""}>{r.label}</b></td>
-              <td>{r.count}</td>
-              <td>{r.winRate.toFixed(0)}%</td>
-              <td className={r.avgRR > 0 ? "text-win" : r.avgRR < 0 ? "text-loss" : ""}>{fmtR(r.avgRR)}</td>
-              <td>{r.avgPsych === null ? "—" : `${r.avgPsych.toFixed(1)} ★`}</td>
-              <td className={r.badRate >= 50 ? "text-loss" : ""}>
-                {r.badRate === null ? "—" : `${r.badRate.toFixed(0)}%`}
-                {r.gradedCount && r.gradedCount < r.count ? <span className="err-note"> ({r.gradedCount}/{r.count})</span> : null}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <p className="streak-now-note perf-foot">
+      <b>Chưa thấy ngưỡng nào.</b> {base} Các dòng có chênh so với mức đó, nhưng cỡ này thì bốc đại cũng hay ra.
+      {first !== last && last.avgR >= first.avgR ? ` Thua thêm cũng không tệ hơn: ${low(first)} là ${fmtR(first.avgR)}, ${low(last)} là ${fmtR(last.avgR)}.` : ""}
+      {" "}Muốn có luật dừng tay thì dựa vào mức sụt vốn ở trang Phân bổ vốn, đừng dựa vào bảng này.
+    </p>
+  );
+}
+
+// So bằng R MỖI LỆNH chứ không phải tổng R: số lệnh giữa các dòng chênh nhau cả chục lần.
+function EntryRuns({ closed, resources, onViewTrade }) {
+  const { rows, skipped } = useMemo(() => entryRuns(closed), [closed]);
+  const [pick, setPick] = useState(null);
+  const listRef = useRef(null);
+  const open = (key) => { setPick(key); setTimeout(() => { if (listRef.current) listRef.current.scrollIntoView({ behavior: "smooth", block: "start" }); }, 60); };
+  const picked = pick === "skipped" ? { label: "Thiếu giờ vào hoặc giờ ra", items: skipped } : rows.find((r) => r.key === pick);
+  const min = Math.min(0, ...rows.map((r) => r.avgR || 0));
+  const max = Math.max(0, ...rows.map((r) => r.avgR || 0));
+  return (
+    <>
+      <p className="field-hint" style={{ marginBottom: 10 }}>
+        Mỗi lệnh được xếp theo chuỗi đang có lúc bấm vào lệnh, chỉ đếm những lệnh đã đóng trước phút đó. Bấm một dòng để xem các lệnh đó.
+        {skipped.length ? <> Bỏ ra <button type="button" className="link-btn" onClick={() => open("skipped")}>{skipped.length} lệnh</button> thiếu giờ vào hoặc giờ ra (cộng lại {fmtR(skipped.reduce((s, x) => s + (x.r.rr || 0), 0))}), nên số ở bảng này khác số chung của trang.</> : null}
+      </p>
+      {rows.length ? (
+        <>
+          <div className="table-wrap perf-wrap">
+            <table className="table perf-table">
+              <thead><tr><th>Lúc vào lệnh</th><th>R mỗi lệnh</th><th>Số lệnh</th><th>Thắng</th><th>Sao tâm lý · % Tồi</th><th>Đáng tin chưa?</th></tr></thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr data-open key={r.key} onClick={() => open(r.key)} className={r.verdict === "few" || r.verdict === "noR" ? "perf-dim" : ""}>
+                    <td className="perf-name">
+                      <button type="button" onClick={(e) => { e.stopPropagation(); open(r.key); }}>{r.label}</button>
+                      {r.verdict === "oneBig" ? <small>bỏ lệnh lớn nhất ra: {fmtR(r.rest / (r.nR - 1))}</small> : null}
+                    </td>
+                    <td>{r.nR ? <SignedBar value={r.avgR} min={min} max={max} /> : "—"}</td>
+                    <td className="mono">{r.n}</td>
+                    <td className="mono">{pct((r.wins / r.n) * 100)}</td>
+                    <td className="mono">{selfScore(r.items)}</td>
+                    <td><Verdict row={r} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <RunAdvice rows={rows} />
+        </>
+      ) : <p className="empty-note">Chưa lệnh nào ghi đủ giờ vào, giờ ra nên chưa xếp được.</p>}
+      <div ref={listRef}>
+        {picked && picked.items.length ? (
+          <>
+            <h4 className="perf-h">
+              {picked.label} ({picked.items.length} lệnh)
+              <button type="button" className="chip-btn perf-sub" onClick={() => setPick(null)}>Đóng danh sách</button>
+            </h4>
+            <TradeList key={pick} trades={[...picked.items].sort((a, b) => byCloseOrder(b.t, a.t)).map((x) => x.t)} resources={resources} onOpen={onViewTrade} />
+          </>
+        ) : null}
+      </div>
+    </>
   );
 }
 
@@ -411,7 +475,7 @@ function ErrorInStreakTable({ data, minLen, hasCatalog }) {
         {top ? <> Nổi nhất: <b>{top.name}</b> — {pct(top.inShare)} trong chuỗi so với {pct(top.outShare)} ngoài chuỗi.</> : null}
       </p>
       <div className="table-wrap">
-        <table className="table">
+        <table className="table cot-dai">
           <thead>
             <tr><th>Lỗi</th><th>Setup</th><th>Trong chuỗi thua</th><th>Ngoài chuỗi</th><th>Chênh lệch</th></tr>
           </thead>
@@ -445,7 +509,7 @@ function ErrorInStreakTable({ data, minLen, hasCatalog }) {
   );
 }
 
-export function StreakPage({ trades, resources, setupErrors }) {
+export function StreakPage({ trades, resources, setupErrors, onViewTrade }) {
   const [scope, setScope] = useState("");
   const [range, setRange] = useState("");
   const [rangeFrom, setRangeFrom] = useState("");
@@ -461,7 +525,6 @@ export function StreakPage({ trades, resources, setupErrors }) {
   const singleAccount = picked.length === 1 ? resources.accounts.find((a) => a.name === picked[0]) : null;
   const closed = singleAccount ? closedOf(scoped) : closedOfUSD(scoped, resources);
   const curve = useMemo(() => buildStreakCurve(closed), [closed]);
-  const ladder = useMemo(() => streakLadder(closed), [closed]);
   const risk = useMemo(() => buildRiskCurve(closed), [closed]);
   const expect = useMemo(() => streakExpectation(curve), [curve]);
   const errorSplit = useMemo(() => streakErrorBreakdown(curve, setupErrors, minLen), [curve, setupErrors, minLen]);
@@ -537,12 +600,8 @@ export function StreakPage({ trades, resources, setupErrors }) {
       <h4 className="rec-title" style={{ marginTop: 18 }}>Chuỗi thua dài cỡ nào là bình thường?</h4>
       <ExpectTable data={expect} />
 
-      <h4 className="rec-title" style={{ marginTop: 18 }}>Ngưỡng tâm lý — chất lượng lệnh theo trạng thái trước đó</h4>
-      <p className="field-hint" style={{ marginBottom: 10 }}>
-        Mỗi lệnh được xếp theo chuỗi đang có NGAY TRƯỚC khi vào lệnh. Chỗ winrate và R tụt hẳn xuống
-        là ngưỡng nên dừng tay.
-      </p>
-      <LadderTable rows={ladder} />
+      <h4 className="rec-title" style={{ marginTop: 18 }}>Ngưỡng tâm lý: thua mấy lệnh thì nên dừng tay?</h4>
+      <EntryRuns closed={closed} resources={resources} onViewTrade={onViewTrade} />
 
       <h4 className="rec-title" style={{ marginTop: 18 }}>Lỗi setup trong chuỗi thua</h4>
       <ErrorInStreakTable data={errorSplit} minLen={minLen} hasCatalog={(setupErrors || []).some((e) => e && e.name)} />

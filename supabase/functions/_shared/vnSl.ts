@@ -15,6 +15,8 @@
 // Không bao giờ nới SL. Chỉ lệnh Mua (cổ phiếu cơ sở không bán khống).
 // Lệnh chưa ghi SL → dòng 🚨 trong cùng tin (mỗi ngày nhắc lại tới khi ghi).
 
+import { isVnd } from "./currency.ts";
+
 type Sb = { from: (t: string) => any };
 
 export const VN_POS_KEY = "vnSlPos";
@@ -92,7 +94,7 @@ export function countedCandles(c: VnBar[]) {
 
 // Lệnh cổ phiếu VN đang mở: tài khoản tiền VND, chưa có ngày thoát, lệnh Mua (web dùng chung)
 export function vnOpenTrades(trades: Record<string, unknown>[], accounts: { name?: string; currency?: string }[]) {
-  const vnd = new Set((accounts || []).filter((a) => a && String(a.currency || "").toUpperCase() === "VND").map((a) => a.name));
+  const vnd = new Set((accounts || []).filter((a) => a && isVnd(a.currency)).map((a) => a.name));
   return (trades || []).filter((t) => t && t.id && t.symbol && !t.exitDate && vnd.has(t.account as string) && t.direction !== "sell" && (!t.type || t.type === "trade"));
 }
 

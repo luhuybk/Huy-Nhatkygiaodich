@@ -2,20 +2,17 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { useNavTab } from "../lib/useBackNav.js";
 import { Globe2, Plus, Trash2, Settings2, ChevronUp, ChevronDown, Info, FlaskConical, Scale, Copy } from "lucide-react";
 import { DashboardFilters } from "./Dashboard.jsx";
-import { FxStatsPanel } from "./FxStrength.jsx";
+import { FEW_NOTE, fmtPct, FxStatsPanel, SideHero, StatCells, StatHead, statTone } from "./FxStrength.jsx";
 import { fxPairOf } from "../lib/fxStrength.js";
 import { buildDemoTrades } from "../lib/demoTrades.js";
 import { ConfirmButton, Field, NoteText } from "./ui.jsx";
 import { dateKey, expandAccountFilter, fmtR, inRange } from "../lib/helpers.js";
 import { useAssetFilter } from "../lib/assetGroups.js";
 import {
-  activeStates, cloneStates, emptyRegime, emptyState, GROUP_COLORS, groupOf, marketRegimesOf, REGIME_MIN_SAMPLE, REGIME_NONE, REGIME_TONES,
+  activeStates, cloneStates, emptyRegime, emptyState, GROUP_COLORS, groupOf, marketRegimesOf, REGIME_MIN_CELL, REGIME_NONE, REGIME_TONES,
   regimeForAccount, regimeGroupsOf, regimeStats, riskBandText, riskFit, sameDayState, stateName, stateRiskBand, toneVars, tradeRegime, tradeState,
   MACRO_KINDS, MACRO_LADDER, bandLevel, gateRule, macroGate, regimeMacro, tradeMacro, tradeRiskBand,
 } from "../lib/marketRegime.js";
-
-const fmtPct = (v) => (v === null || v === undefined ? "—" : `${v.toFixed(1)}%`);
-const toneR = (v) => (v > 0 ? "text-win" : v < 0 ? "text-loss" : "");
 
 // Nhãn nhóm: ký hiệu (▲ ● ▼) + tên nhóm, tô màu nhóm — hình + màu để không phải dựa hẳn vào màu.
 export function RegimeMark({ state, groups, short }) {
@@ -435,22 +432,6 @@ function RegimeSettings({ regimes, groups, accounts, onChange, onGroupsChange })
   );
 }
 
-function StatCells({ s }) {
-  return (
-    <>
-      <td className="mono">{s.count}</td>
-      <td className="mono">
-        <div className="regime-wr">
-          <span className="regime-wr-bar" style={{ width: `${s.winRate === null ? 0 : s.winRate}%` }} />
-          <span>{fmtPct(s.winRate)}</span>
-        </div>
-      </td>
-      <td className={`mono ${toneR(s.avgR)}`}>{fmtR(s.avgR)}</td>
-      <td className={`mono ${toneR(s.totalR)}`}>{s.rCount ? fmtR(s.totalR) : "—"}</td>
-    </>
-  );
-}
-
 // Kỷ luật đi vốn: lệnh đi đúng khung của trạng thái so với lệnh vượt / dưới khung. So bằng R nên
 // không bị cỡ lệnh làm lệch — câu hỏi là những lần "tay to" có thật sự là lệnh tốt hơn không.
 function RiskDiscipline({ st, groups, onOpenTrade }) {
@@ -473,12 +454,12 @@ function RiskDiscipline({ st, groups, onOpenTrade }) {
         <>
           <p className="field-hint">
             <b>{inFit.count}/{measured}</b> lệnh đi vốn đúng khung ({fmtPct((inFit.count / measured) * 100)}).
-            {over.count ? <> Vượt khung {over.count} lệnh, R TB <b className={toneR(over.avgR)}>{fmtR(over.avgR)}</b> so với đúng khung <b className={toneR(inFit.avgR)}>{fmtR(inFit.avgR)}</b>.</> : " Chưa lệnh nào vượt khung."}
+            {over.count ? <> Vượt khung {over.count} lệnh, mỗi lệnh <b className={statTone(over)}>{fmtR(over.avgR)}</b>, còn đúng khung là <b className={statTone(inFit)}>{fmtR(inFit.avgR)}</b>.</> : " Chưa lệnh nào vượt khung."}
             {st.noBand || st.noRisk ? ` Không tính ${st.noBand + st.noRisk} lệnh (${[st.noBand ? `${st.noBand} ở trạng thái chưa đặt khung` : "", st.noRisk ? `${st.noRisk} chưa ghi Rủi ro %` : ""].filter(Boolean).join(", ")}).` : ""}
           </p>
           <div className="table-wrap">
-            <table className="table">
-              <thead><tr><th>Đi vốn</th><th>Số lệnh</th><th>Winrate</th><th>R TB</th><th>Tổng R</th></tr></thead>
+            <table className="table regime-stats">
+              <thead><tr><th>Đi vốn</th><StatHead /></tr></thead>
               <tbody>
                 {st.fit.map((x) => (
                   <tr key={x.id} className={x.count ? "" : "regime-row-dim"}>
@@ -536,8 +517,8 @@ function MacroGrid({ st, regime }) {
       <div className="macro-cell-band mono">{finalText}</div>
       {c.count ? (
         <div className="macro-cell-stat mono">
-          <span>{c.count} lệnh · {fmtPct(c.winRate)}</span>
-          <b className={toneR(c.avgR)}>{fmtR(c.avgR)}</b>
+          <b className={statTone(c)}>{fmtR(c.avgR)}</b>
+          <span>{c.count} lệnh · thắng {fmtPct(c.winRate)}</span>
         </div>
       ) : <div className="macro-cell-stat field-hint">—</div>}
     </td>
@@ -662,9 +643,7 @@ export function MarketRegimePage({ trades: realTrades, resources, onResourcesCha
   }
 
   const recorded = st.states.reduce((n, s) => n + s.count, 0);
-  const small = st.good.count < REGIME_MIN_SAMPLE || st.rest.count < REGIME_MIN_SAMPLE;
-  const gapWr = st.good.winRate !== null && st.rest.winRate !== null ? st.good.winRate - st.rest.winRate : null;
-  const best = st.states.filter((s) => s.count >= 3 && s.winRate !== null).sort((a, b) => b.winRate - a.winRate)[0] || null;
+  const [best, second] = st.states.filter((s) => s.rCount >= REGIME_MIN_CELL).sort((a, b) => b.avgR - a.avgR);
 
   return (
     <div>
@@ -680,29 +659,10 @@ export function MarketRegimePage({ trades: realTrades, resources, onResourcesCha
         </div>
       ) : (
         <>
-          <div className={`mc-hero ${gapWr !== null && gapWr > 0 ? "mc-hero-ok" : "mc-hero-cost"}`}>
-            {st.good.count && st.rest.count ? (
-              <>
-                <span className="mc-hero-label">Khi {regime.name} {groups[0].label.toLowerCase()} so với các lúc khác</span>
-                <span className={`mc-hero-value ${gapWr > 0 ? "mc-hero-value-ok" : ""}`}>{fmtPct(st.good.winRate)} <small>so với</small> {fmtPct(st.rest.winRate)}</span>
-                <p className="mc-hero-why">
-                  Winrate {st.good.count} lệnh vào lúc nhóm "{groups[0].label}" so với {st.rest.count} lệnh vào lúc {groups[1].label} / {groups[2].label}.
-                  R trung bình <b>{fmtR(st.good.avgR)}</b> so với <b>{fmtR(st.rest.avgR)}</b>.
-                  {best ? <> Trạng thái winrate cao nhất (từ 3 lệnh): <b>{best.label}</b> ({stateName(best, groups)}) — {fmtPct(best.winRate)}.</> : null}
-                </p>
-              </>
-            ) : (
-              <>
-                <span className="mc-hero-label">Chưa đủ hai phía để so</span>
-                <p className="mc-hero-why">
-                  {st.good.count ? `Cả ${st.good.count} lệnh đã ghi đều vào lúc nhóm "${groups[0].label}"` : `Chưa có lệnh nào vào lúc nhóm "${groups[0].label}"`} — cần thêm lệnh ở phía còn lại.
-                </p>
-              </>
-            )}
-            {small && st.good.count && st.rest.count ? (
-              <p className="mc-hero-warn">Mẫu còn nhỏ ({st.good.count} và {st.rest.count} lệnh — nên có ít nhất {REGIME_MIN_SAMPLE} mỗi bên). Để tham khảo, chưa đủ kết luận.</p>
-            ) : null}
-          </div>
+          <SideHero label={`Khi ${regime.name} ${groups[0].label.toLowerCase()} so với các lúc khác`}
+            a={{ name: `Lệnh vào lúc ${groups[0].label.toLowerCase()}`, s: st.good }} b={{ name: "Lệnh vào các lúc khác", s: st.rest }}>
+            {second && best.avgR > 0 ? <> Trạng thái ăn tốt nhất (từ {REGIME_MIN_CELL} lệnh): <b>{best.label}</b> ({stateName(best, groups)}), {fmtR(best.avgR)} mỗi lệnh.</> : null}
+          </SideHero>
 
           <div className="regime-group-cards">
             {st.tones.map((x) => {
@@ -710,11 +670,10 @@ export function MarketRegimePage({ trades: realTrades, resources, onResourcesCha
               return (
                 <div key={x.id} className={`regime-group-card ${x.count ? "" : "regime-group-card-empty"}`} style={toneVars(g)}>
                   <div className="regime-group-card-head"><i>{g.icon}</i>{g.label}<small>{x.count} lệnh</small></div>
-                  <div className="regime-group-card-wr mono">{fmtPct(x.winRate)}</div>
-                  <div className="regime-group-card-bar"><span style={{ width: `${x.winRate || 0}%` }} /></div>
+                  <div className={`regime-group-card-wr mono ${statTone(x)}`}>{fmtR(x.avgR)}{x.rCount ? <small> mỗi lệnh</small> : null}</div>
                   <div className="regime-group-card-foot mono">
-                    <span>R TB <b className={toneR(x.avgR)}>{fmtR(x.avgR)}</b></span>
-                    <span>Tổng <b className={toneR(x.totalR)}>{x.rCount ? fmtR(x.totalR) : "—"}</b></span>
+                    <span>Thắng {fmtPct(x.winRate)}</span>
+                    <span>Tổng <b className={statTone(x)}>{x.rCount ? fmtR(x.totalR) : "—"}</b></span>
                   </div>
                 </div>
               );
@@ -722,9 +681,10 @@ export function MarketRegimePage({ trades: realTrades, resources, onResourcesCha
           </div>
 
           <h3 className="block-title" style={{ marginTop: 22 }}>Theo trạng thái</h3>
+          <p className="field-hint" style={{ marginTop: 4, marginBottom: 10 }}>{FEW_NOTE}</p>
           <div className="table-wrap">
-            <table className="table regime-state-table">
-              <thead><tr><th>Trạng thái</th><th>Số lệnh</th><th>Winrate</th><th>R TB</th><th>Tổng R</th></tr></thead>
+            <table className="table regime-stats">
+              <thead><tr><th>Trạng thái</th><StatHead /></tr></thead>
               <tbody>
                 {groups.map((g) => {
                   const rows = st.states.filter((s) => (s.tone || "neutral") === g.id);

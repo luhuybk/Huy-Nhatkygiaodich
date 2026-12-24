@@ -14,9 +14,10 @@
 //
 // Mỗi vị thế gắn với lệnh qua `dnsePos` = "<tiểu khoản>:<id vị thế>"; số lần bán đã ghi ở `dnseLegs`.
 // Id đã tạo / gắn nằm trong "dnseInboxSeen" (khoá riêng của app) — xoá lệnh tạo ra thì nó không quay lại.
-import { accountBalance, accountSyncsTime, accountTimeframes, emptyPartialExit, emptyTrade, partialExitsOf, todayStr } from "./helpers.js";
+import { accountBalance, accountSyncsTime, accountTimeframes, brokerId, emptyPartialExit, emptyTrade, partialExitsOf, todayStr } from "./helpers.js";
 import { marketForAccount, marketUnitBase } from "./capital.js";
 import { buildDnsePositions, buildDnseTrips, dnseOutcome } from "./dnseImport.js";
+import { isVnd, sameCurrency } from "../../supabase/functions/_shared/currency.ts";
 
 export const DNSE_INBOX_KEY = "dnseInbox";
 export const DNSE_SEEN_KEY = "dnseInboxSeen";
@@ -30,10 +31,11 @@ const filled = (v) => v !== "" && v !== null && v !== undefined;
 // Tài khoản chứng khoán VN trong app — cũng là cách Đối chiếu DNSE đoán sẵn tài khoản.
 export function guessVnAccount(accounts, trades) {
   const list = (accounts || []).filter((a) => a && a.name);
-  const byName = list.find((a) => /vn|stock|dnse|chứng khoán|co phieu|cổ phiếu/i.test(a.name));
-  if (byName) return byName.name;
-  const vnd = list.filter((a) => String(a.currency || "").toUpperCase() === "VND");
+  const vnd = list.filter((a) => isVnd(a.currency));
   if (vnd.length === 1) return vnd[0].name;
+  // "US Stock" cũng có chữ Stock: chỉ dò tên trong các tài khoản tiền VNĐ, không có thì mới tới tên ghi rõ VN / DNSE.
+  const named = vnd.find((a) => /vn|stock|dnse|chứng khoán|co phieu|cổ phiếu/i.test(a.name)) || list.find((a) => /\bvn\b|dnse|chứng khoán/i.test(a.name));
+  if (named) return named.name;
   const used = new Set((trades || []).map((t) => t.account));
   const vndUsed = vnd.filter((a) => used.has(a.name));
   return vndUsed.length === 1 ? vndUsed[0].name : "";
@@ -155,7 +157,7 @@ export function applyDnseInbox(inbox, seen, trades, resources) {
         } else if (pos.entryDate >= since) {
           const sym = symbols.find((s) => String(s).trim().toUpperCase() === pos.symbol) || pos.symbol;
           trade = {
-            ...emptyTrade(), account: acc.name, symbol: sym, direction: "buy",
+            ...emptyTrade(), id: brokerId(next, "dnse", accNo, pos.symbol, pos.entryAt), account: acc.name, symbol: sym, direction: "buy",
             timeframe: accountTimeframes(acc, trades).list[0] || "",
             entryDate: pos.entryDate, entryTime: accountSyncsTime(acc) ? pos.entryTime || "" : "",
             dnsePos: key, dnseLegs: 0,
@@ -206,7 +208,7 @@ export function vnRiskOf(trade, entry, sl, qty, ctx = {}, fee = 0) {
   if (acc) {
     const m = marketForAccount(ctx.capitalPlan, acc.name, accounts, trade.symbol, trade.assetGroup);
     const cur = acc.currency || "VND";
-    base = m && m.currency === cur ? marketUnitBase(m) : accountBalance(acc, ctx.ledger || [], ctx.trades || []);
+    base = m && sameCurrency(m.currency, cur) ? marketUnitBase(m) : accountBalance(acc, ctx.ledger || [], ctx.trades || []);
   }
   return { amount, cost, pct: base > 0 ? (amount / base) * 100 : null, base };
 }

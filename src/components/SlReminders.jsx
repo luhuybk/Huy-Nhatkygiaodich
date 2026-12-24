@@ -10,10 +10,11 @@ import { hotMatches } from "../../supabase/functions/_shared/hotSymbols.ts";
 import {
   NEWS_KEY, guardOf, newsEvents, newsTimeVn, newsWhen, parseNewsPaste, upcomingNews, TIER_ICON,
 } from "../../supabase/functions/_shared/newsCalendar.ts";
-import { ConfirmButton, DangerConfirmButton, Field, StatCard, Switch } from "./ui.jsx";
+import { BlurInput, ConfirmButton, DangerConfirmButton, Field, StatCard, Switch } from "./ui.jsx";
 import { AutoHoursPreview, CandleSessionsPanel, WatchHoursPreview } from "./CandleSessions.jsx";
 import { LifeHubExport } from "./Timeline.jsx";
-import { safeGet, safeSet } from "../lib/helpers.js";
+import { editRow, safeGet } from "../lib/helpers.js";
+import { mergeValue } from "../lib/tradeSync.js";
 import {
   daysSince, emptyIncompleteReminder, emptyMorningBrief, emptyMutedFillReminder, emptyReconcileReminder, emptyReminderSchedule, emptySymbolWatch,
   emptyTimeframeSchedule, emptyWeeklyBackup, emptyWeeklySummary, tradeInSchedule,
@@ -397,7 +398,7 @@ function PeriodicBody({ settings, onChange, remindersNode }) {
           onChange={(p) => onChange({ ...s, weeklySummary: { ...ws, ...p } })} />
         <JobRow label="Đối chiếu file sàn" hint="nhắc xuất CSV từ sàn để quét lệnh quên ghi" cfg={rec}
           onChange={(p) => onChange({ ...s, reconcileReminder: { ...rec, ...p } })} />
-        <JobRow label="Điền nốt lệnh chưa xong" hint="liệt kê lệnh có tiến độ dưới 100%" cfg={inc}
+        <JobRow label="Điền nốt lệnh chưa xong" hint="liệt kê lệnh đã đóng có tiến độ dưới 100%" cfg={inc}
           onChange={(p) => onChange({ ...s, incompleteReminder: { ...inc, ...p } })} />
         <JobRow label="Sao lưu tuần ra Telegram" hint="bot gửi file JSON toàn bộ dữ liệu vào chat — bản dự phòng nằm ngoài cơ sở dữ liệu; file không chứa mã bot" cfg={bk}
           onChange={(p) => onChange({ ...s, weeklyBackup: { ...bk, ...p } })} />
@@ -411,15 +412,19 @@ function PeriodicBody({ settings, onChange, remindersNode }) {
 // ───────────────────────── Tin lớn ─────────────────────────
 // Cảnh báo TradingView bắn trong khoảng X phút trước → Y phút sau tin lớn của đồng có trong mã thì bot thêm dòng
 // "⛔ SÁT TIN … KHÔNG VÀO LỆNH" (alert-relay). Lịch: có sẵn trong code (_shared/newsCalendar.ts) + bản dán ở
-// app_data.newsCalendar — việc tự chạy tối Chủ nhật ghi đè bản dán qua alert-relay ?news=1, ô dưới sửa tay được.
+// app_data.newsCalendar — việc tự chạy tối thứ 7 ghi đè bản dán qua alert-relay ?news=1, ô dưới sửa tay được.
 
 export function useNewsCalendar() {
   const [store, setStore] = useState(null);
   useEffect(() => { safeGet(NEWS_KEY, null).then((v) => setStore(v || {})); }, []);
+  // Trang mở từ trước lúc việc tự chạy tối thứ 7 dán lịch mới: chỉ đắp những dòng bạn vừa thêm / xoá lên bản mới đó.
   const save = async (text) => {
-    const next = { text, updatedAt: new Date().toISOString(), by: "web" };
-    if (await safeSet(NEWS_KEY, next)) { setStore(next); return true; }
-    return false;
+    const lines = (t) => String(t || "").split("\n"), opened = store ? store.text : "";
+    const r = await editRow(NEWS_KEY, (cur) => ({
+      text: mergeValue(lines(opened), lines(text), lines(cur && cur.text)).join("\n"), updatedAt: new Date().toISOString(), by: "web",
+    }));
+    if (r) setStore(r.value);
+    return !!r;
   };
   return { store, save };
 }
@@ -446,7 +451,7 @@ function NewsBody({ settings, onChange, news }) {
     if (ok) setDraft(null);
   };
   const by = store?.updatedAt
-    ? `Bản dán cập nhật ${new Date(store.updatedAt).toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" })}${store.by === "bot" ? " (tự động tối Chủ nhật)" : store.by === "web" ? " (sửa trên web)" : ""}`
+    ? `Bản dán cập nhật ${new Date(store.updatedAt).toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" })}${store.by === "bot" ? " (tự động tối thứ 7)" : store.by === "web" ? " (sửa trên web)" : ""}`
     : "Chưa có bản dán — đang dùng lịch có sẵn";
   return (
     <>
@@ -485,7 +490,7 @@ function NewsBody({ settings, onChange, news }) {
       ) : <p className="plan-hint">Không có tin lớn trong {NEWS_DAYS} ngày tới.</p>}
       <h4 className="plan-sub">Lịch dán (sửa khi họ dời lịch / thêm tin)</h4>
       <p className="plan-hint">
-        Lịch có sẵn chép từ chỉ báo Tránh Tin Lớn (FOMC, NFP, CPI, ECB, BoE, BoJ, BoC, RBA, RBNZ, SNB) tới 02/2028. Tối Chủ nhật việc tự chạy
+        Lịch có sẵn chép từ chỉ báo Tránh Tin Lớn (FOMC, NFP, CPI, ECB, BoE, BoJ, BoC, RBA, RBNZ, SNB) tới 02/2028. Tối thứ 7 việc tự chạy
         quét lịch chính thức 2 tuần tới và ghi đè ô này. Mỗi dòng <code>2026-11-06 20:30 USD NFP | ghi chú</code> (giờ VN, dòng # bỏ qua);
         tin trùng tin có sẵn (cùng đồng + tên, lệch ≤ 10 ngày) thì thay tin có sẵn. {by}.
       </p>
@@ -806,8 +811,7 @@ function WatchBody({ settings, watches, resources, trades, onWatchesChange }) {
               <div key={w.id} className={`acc-card ${w.enabled && remaining ? "" : "acc-card-off"}`}>
                 <div className="acc-row">
                   <Switch checked={!!w.enabled} onChange={(v) => updateWatch(w.id, { enabled: v })} />
-                  <input className="input input-inline acc-name-input" defaultValue={w.label || ""} placeholder="Tên nhóm"
-                    onBlur={(e) => updateWatch(w.id, { label: e.target.value.trim() })} />
+                  <BlurInput className="input input-inline acc-name-input" value={w.label} placeholder="Tên nhóm" onSave={(v) => updateWatch(w.id, { label: v.trim() })} />
                   <WatchTfSelect inline value={auto ? w.timeframe : ""} options={tfOptions} onChange={(tf) => updateWatch(w.id, { timeframe: tf })} />
                   {auto ? (
                     <span className="acc-hours acc-hours-auto mono" title="Giờ nhắc hôm nay">
@@ -834,8 +838,7 @@ function WatchBody({ settings, watches, resources, trades, onWatchesChange }) {
                   onToggle={(x) => toggleSymbol(w, x.id)} />
                 {auto && remaining ? <WatchHoursPreview settings={settings} watch={w} /> : null}
                 <div className="watch-group-foot">
-                  <input className="input input-inline watch-note" defaultValue={w.note || ""} placeholder="Ghi chú gửi kèm tin (tùy chọn)"
-                    onBlur={(e) => updateWatch(w.id, { note: e.target.value })} />
+                  <BlurInput className="input input-inline watch-note" value={w.note} placeholder="Ghi chú gửi kèm tin (tùy chọn)" onSave={(v) => updateWatch(w.id, { note: v })} />
                   <span className="field-hint" style={{ margin: 0 }}>
                     {symbols.length === 0 ? "chưa có mã — sẽ không gửi" : `${remaining}/${symbols.length} mã đang theo dõi`}
                   </span>

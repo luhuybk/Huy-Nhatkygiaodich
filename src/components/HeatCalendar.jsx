@@ -19,7 +19,7 @@ function capOf(values) {
   const v = values.map(Math.abs).filter(Boolean).sort((a, b) => a - b);
   return v.length ? v[Math.min(v.length - 1, Math.floor(v.length * 0.85))] : 1;
 }
-const tint = (v, cap) => (Math.abs(v) < 1e-9 ? undefined : `rgba(var(--${v > 0 ? "win" : "loss"}-rgb), ${(0.12 + 0.5 * Math.min(1, Math.abs(v) / cap)).toFixed(2)})`);
+const tint = (v, cap) => (Math.abs(v) < 1e-9 ? undefined : `rgba(var(--${v > 0 ? "win" : "loss"}-rgb), ${(0.12 + 0.38 * Math.min(1, Math.abs(v) / cap)).toFixed(2)})`);
 
 function bucket(list, keyOf) {
   const m = new Map();

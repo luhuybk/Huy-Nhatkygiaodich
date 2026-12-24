@@ -1,19 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, ArrowDown, Hash, ArrowDownRight, FileSpreadsheet, Save, StickyNote, AlertTriangle, AlertCircle, Check, Scissors, CheckCircle2, History, Plus, ChevronDown, Image as ImageIcon, ListChecks, X } from "lucide-react";
-import { ChipSelect, ConfirmButton, CompletionBar, Field, ImageOrLink, MoneyInput, MultiImageOrLink, ResourceSelect, RiskAlertBanner, Section, ShotGallery, StarRating, LinkScope, focusFirstField } from "./ui.jsx";
-import { clearDraft, draftKey, mergeDraft, pruneDrafts, readDraft, releaseActiveDraft, sameTradeContent, setActiveDraft, writeDraft } from "../lib/tradeDraft.js";
+import { ChipSelect, ConfirmButton, CompletionBar, Field, ImageOrLink, MoneyInput, MultiImageOrLink, ResourceSelect, RiskAlertBanner, Section, ShotGallery, StarRating, LinkScope, focusFirstField, useWrongShot } from "./ui.jsx";
+import { clearDraft, draftKey, markSent, mergeDraft, pruneDrafts, readDraft, releaseActiveDraft, sameTradeContent, setActiveDraft, writeDraft } from "../lib/tradeDraft.js";
 import { RiskTierChips } from "./CapitalPlan.jsx";
 import { SlMoveLog } from "./SlMoveLog.jsx";
 import { MarketCondPicker, RegimeRiskChip, RegimeRiskNote } from "./MarketRegime.jsx";
 import { FxCondPicker } from "./FxStrength.jsx";
 import { accountCodePrefix, parseTradeCode, previewTradeCode } from "../lib/tradeCode.js";
 import { fxPairOf, fxScore } from "../lib/fxStrength.js";
-import { fxAutoPatch, fxScoreNote } from "../lib/fxAuto.js";
+import { fxAutoPatch, fxAutoWaiting, fxScoreNote } from "../lib/fxAuto.js";
 import { marketDrawdown, riskTierOptions } from "../lib/capital.js";
 import { ASSET_GROUPS, assetGroupInfo, assetGroupOf } from "../lib/assetGroups.js";
 import { ENTRY_TYPES, fmtSlip, fmtSpreadPct, slipOf, slipText, spreadPctOf, spreadTone, spreadToneClass } from "../lib/spreadLog.js";
 import { GRADE_OPTIONS, sortStructureScores, STRUCTURE_SCORES, structureScoreNumber } from "../lib/constants.js";
-import { accountOpenRisk, accountTimeframes, openAccounts, emptyTradeIssue, ISSUE_MAX_IMAGES, ISSUE_STATUS, openTradeIssues, tradeIssues, avgPillarScore, clearBrokerFilled, computeResult, canonicalSymbol, looksTelexed, emptyReviewEntry, migrateReviewFields, REVIEW_MAX_IMAGES, REVIEW_TARGET_SHARE, reviewShare, MISTAKE_MAX_IMAGES, mistakeImages, todayStr, visibleFormSections, computeRiskAlerts, emptyPartialExit, emptyTrade, errorsForSetup, errorTree, errorLabel, setupErrorImages, fmt, IN_TRADE_MAX_IMAGES, isFieldMissing, isForexSymbol, PARTIAL_MAX, partialExitR, partialExitShareR, partialExitsOf, partialExitStats, sessionFromTime, setTradeClean, toggleTradeError, tradeCompletion, tradeSectionProgress, skillLabel, skillsForSetup, toggleTradeSkill, tradeImageShots } from "../lib/helpers.js";
+import { gradeId, gradeOf, isExiting, accountOpenRisk, accountTimeframes, openAccounts, emptyTradeIssue, ISSUE_MAX_IMAGES, ISSUE_STATUS, openTradeIssues, tradeIssues, avgPillarScore, clearBrokerFilled, computeResult, canonicalSymbol, looksTelexed, emptyReviewEntry, migrateReviewFields, REVIEW_MAX_IMAGES, REVIEW_TARGET_SHARE, reviewShare, MISTAKE_MAX_IMAGES, mistakeImages, todayStr, visibleFormSections, computeRiskAlerts, emptyPartialExit, emptyTrade, errorsForSetup, errorTree, errorLabel, setupErrorImages, fmt, IN_TRADE_MAX_IMAGES, isFieldMissing, isForexSymbol, PARTIAL_MAX, partialExitR, partialExitShareR, partialExitsOf, partialExitStats, sessionFromTime, setTradeClean, toggleTradeError, tradeCompletion, tradeSectionProgress, skillLabel, skillsForSetup, toggleTradeSkill, tradeImageShots } from "../lib/helpers.js";
+import { habitPatch, habitsOf, habitText } from "../lib/habitFill.js";
+import { entryRiskNote } from "../lib/openSl.js";
 
 // Mục lục dính bên phải form. Form nhập lệnh dài 11 mục, cuộn từ đầu tới cuối mất phương
 // hướng — cái này vừa là bản đồ vừa là danh sách việc còn thiếu, bấm là nhảy thẳng tới nơi.
@@ -104,7 +106,8 @@ const ENTRY_FLOW = [
   { key: "entryDate", done: (t) => /^(19|20)\d\d-/.test(t.entryDate || "") },
   { key: "account", done: (t) => filledStr(t.account) },
   { key: "timeframe", done: (t) => filledStr(t.timeframe) },
-  { key: "fxCond", when: (t) => !!fxPairOf(t.symbol), done: (t) => fxScore(t) !== null },
+  // Lệnh từ sàn thì máy tự điền bảng này sau vài phút: không bắt dừng lại ở đó.
+  { key: "fxCond", when: (t) => !!fxPairOf(t.symbol) && !fxAutoWaiting(t), done: (t) => fxScore(t) !== null },
   { key: "entryVisual", done: (t) => filledStr(t.entryLink) || filledStr(t.entryImage),
     jump: (p, t) => grewBy(p.entryLink, t.entryLink, 2) || (!p.entryImage && filledStr(t.entryImage)) },
   // Bấm một mốc rủi ro điền cả % lẫn $ một lượt; gõ tay từng ô thì chờ Enter.
@@ -265,7 +268,7 @@ function FormToc({ trade, sections, resources, onSlLog }) {
 // Màn hẹp (laptop nhỏ, điện thoại) không đủ chỗ cho cột mục lục bên phải — thay bằng thanh dính
 // đáy: mã + hướng, RR thực, số mục còn thiếu (bấm mở mục lục), ảnh chụp và nút Lưu. Màn rộng thì
 // CSS ẩn thanh này đi vì cột mục lục đã có đủ.
-function FormBottomBar({ trade, sections, onSave, resources, onSlLog }) {
+function FormBottomBar({ trade, sections, onSave, saveLabel, resources, onSlLog }) {
   const [panel, setPanel] = useState(null); // "toc" | "shots" | "sl" | null
   const ref = useRef(null);
   useEffect(() => {
@@ -349,7 +352,7 @@ function FormBottomBar({ trade, sections, onSave, resources, onSlLog }) {
           <History size={14} /> SL
         </button>
         <button type="button" className="btn btn-primary form-bbar-save" onClick={onSave} title={`Lưu giao dịch (${SAVE_KEY})`}>
-          <Save size={14} className="form-bbar-xs-hide" /> Lưu <kbd className="kbd-hint">{SAVE_KEY}</kbd>
+          <Save size={14} className="form-bbar-xs-hide" /> {saveLabel} <kbd className="kbd-hint">{SAVE_KEY}</kbd>
         </button>
       </div>
     </div>
@@ -734,7 +737,37 @@ function TradeCodeField({ t, setT, trades, accounts }) {
   );
 }
 
-export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills, trades, ledger, onSave, onCancel, onDirtyChange }) {
+// Nút trong thanh tiến độ: điền một lượt phần tự chấm mà lệnh nào cũng chọn giống nhau — xem lib/habitFill.js.
+function HabitButton({ trade, habits, setT }) {
+  const [done, setDone] = useState(null); // { old, next } của lần điền vừa rồi
+  const patch = habitPatch(habits, trade);
+  if (patch) {
+    const n = Object.keys(patch).length;
+    const fill = () => {
+      setDone({ old: Object.fromEntries(Object.keys(patch).map((k) => [k, trade[k]])), next: patch });
+      setT((prev) => ({ ...prev, ...patch }));
+    };
+    return (
+      <button type="button" className="completion-next habit-btn" onClick={fill} title={`Chỉ điền ô còn trống: ${habitText(patch)}`}>
+        <Check size={12} /> <span className="habit-q">Không có gì lạ:</span> điền {n} ô như mọi lần
+      </button>
+    );
+  }
+  if (!done) return null;
+  // Hoàn tác chỉ trả lại ô chưa bị sửa tiếp.
+  const undo = () => {
+    setT((prev) => ({ ...prev, ...Object.fromEntries(Object.keys(done.old).filter((k) => prev[k] === done.next[k]).map((k) => [k, done.old[k]])) }));
+    setDone(null);
+  };
+  return (
+    <span className="habit-done" title={habitText(done.next)}>
+      <Check size={12} /> <span className="habit-what">Đã điền <span className="cbar-wide">{habitText(done.next)}</span><span className="cbar-xs">{Object.keys(done.next).length} ô</span></span>
+      <button type="button" onClick={undo}>Hoàn tác</button>
+    </span>
+  );
+}
+
+export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills, trades, ledger, slLeft, onSave, onCancel, onDirtyChange, waitingLeft = 0, inQueue = false }) {
   const [t, setT] = useState(() => migrateReviewFields(initial || emptyTrade()));
   // Báo cho App biết form đã sửa gì chưa — để nút Back của chuột / trình duyệt hỏi lại trước khi
   // bỏ thay đổi. So từng trường theo tham chiếu: setT chỉ thay trường vừa sửa, khỏi stringify cả lệnh.
@@ -879,7 +912,7 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
   const applySymbol = (sym) => setT((prev) => {
     const next = { ...prev, symbol: sym };
     if (prev.entryTime && isForexSymbol(sym)) {
-      const guess = sessionFromTime(prev.entryTime);
+      const guess = sessionFromTime(prev.entryTime, prev.entryDate);
       if (guess && resources.sessions.includes(guess)) next.session = guess;
     }
     return next;
@@ -920,12 +953,15 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
   const steps = flowSteps(t);
   const stepsDone = steps.filter((st) => st.done(t)).length;
   const flowPrevRef = useRef(t);
+  const wrongShot = useWrongShot();
+  const keptShotRef = useRef(""); // ảnh của mã khác đã hỏi một lần, bấm Lưu lần nữa là giữ
+  const flowAtRef = useRef(""); // ô vừa nhảy tới. Ô chấm sao không giữ con trỏ, thiếu dấu này thì bấm "Ô tiếp" cứ quay về ô đầu.
   // Bước kế tiếp còn trống sau `fromKey` (không có thì từ đầu luồng); hết bước thì tới nút Lưu.
   const advanceFrom = (fromKey, cur) => {
     const list = flowSteps(cur);
     const at = list.findIndex((st) => st.key === fromKey);
     const next = list.slice(at + 1).find((st) => !st.done(cur)) || list.find((st) => !st.done(cur));
-    if (next) return focusFlowStep(next.key);
+    if (next) { flowAtRef.current = next.key; return focusFlowStep(next.key); }
     const save = document.querySelector('.trade-form [data-flow="save"]');
     if (save) { scrollGently(save); flashEl(save); if (canHover()) save.focus({ preventScroll: true }); }
     return true;
@@ -939,6 +975,7 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
     const justDone = flowSteps(t).filter((st) => st.done(t) && !st.done(prev) && (!st.jump || st.jump(prev, t)));
     if (!justDone.length) return;
     const from = justDone[justDone.length - 1].key;
+    if (from === "entryVisual" && wrongShot(t, startRef.current)) return; // dán nhầm ảnh của mã khác: đứng lại cho thấy câu báo đỏ
     const id = setTimeout(() => advanceFrom(from, t), 120);
     return () => clearTimeout(id);
   }, [t]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -973,7 +1010,7 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
     const prog = tradeSectionProgress(t);
     const ids = sections.map((sec) => sec.id);
     const miss = (id) => ((prog.get(id) || {}).missing || 0) > 0;
-    const target = miss("sec-1c") ? "sec-1c" : ids.slice(ids.indexOf("sec-1c") + 1).find(miss) || ids.find(miss);
+    const target = miss("sec-1c") || computeResult(t).status === "open" ? "sec-1c" : ids.slice(ids.indexOf("sec-1c") + 1).find(miss) || ids.find(miss);
     if (!target) return undefined;
     // Các mục phía trên còn cao thêm sau lần cuộn đầu (ảnh, khối gấp mở) làm mục đích trôi xuống —
     // căn lại một lần nữa, trừ khi bạn đã tự cuộn / gõ phím trong lúc đó.
@@ -1029,11 +1066,16 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
     [tierOptions, capitalPlan, trades, t.id, resources]
   );
   const existingOpenRisk = selectedAccount
-    ? accountOpenRisk(selectedAccount, ledger || [], (trades || []).filter((x) => x.id !== t.id))
+    ? accountOpenRisk(selectedAccount, ledger || [], (trades || []).filter((x) => x.id !== t.id), undefined, slLeft)
     : { pct: 0, count: 0 };
+  const entryRisk = entryRiskNote(existingOpenRisk, true);
   const riskAlerts = computeRiskAlerts(resources, (trades || []).filter((x) => x.id !== t.id), ledger || []);
 
-  const submit = () => {
+  // next = lưu xong mở luôn lệnh chờ ghi kế tiếp (App lo việc chọn lệnh).
+  const openedAt = useRef(Date.now());
+  const submit = (next) => {
+    // Đang ghi lần lượt mà bấm đúp Lưu: cú thứ hai rơi vào lệnh kế vừa mở, chưa kịp điền gì.
+    if (inQueue && Date.now() - openedAt.current < 600) return;
     if (!t.symbol.trim()) {
       setFormError("Vui lòng nhập Symbol trước khi lưu (đây là trường bắt buộc duy nhất, các mục khác điền được bao nhiêu tùy bạn).");
       // Lưu bằng phím tắt thì có thể đang ở cuối form — đưa thẳng về ô Symbol.
@@ -1041,25 +1083,38 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
       if (input) { input.scrollIntoView({ block: "center" }); input.focus(); }
       return;
     }
+    const odd = wrongShot(t, startRef.current);
+    if (odd && keptShotRef.current !== odd.key) {
+      keptShotRef.current = odd.key;
+      setFormError(`Ảnh "${odd.label}" đang là ảnh của ${odd.symbol}, lệnh ${odd.code}. Đúng là ảnh này thì bấm Lưu lần nữa.`);
+      setTimeout(() => { const el = document.querySelector(".trade-form .form-error"); if (el) scrollGently(el); }, 60);
+      return;
+    }
     setFormError("");
     draftRef.current.done = true;
     clearDraft(draftRef.current.key);
+    const dirty = isDirty(t);
     // Lưu một lần là coi như đã tự soát: gỡ dấu "kết quả lấy từ file sàn". Symbol dịch ngược
     // Chuẩn hoá thêm một lần ở đây, phòng khi lưu bằng phím tắt mà ô symbol chưa kịp rời focus.
     const { mt5Draft, ...saved } = t; // eslint-disable-line no-unused-vars
-    onSave(clearBrokerFilled({ ...saved, symbol: canonicalSymbol(t.symbol, knownSymbols), issues: tradeIssues(t) }));
+    const out = clearBrokerFilled({ ...saved, tradeGrade: gradeOf(t), symbol: canonicalSymbol(t.symbol, knownSymbols), issues: tradeIssues(t) });
+    if (dirty) markSent(out, startRef.current, draftRef.current.isNew);
+    onSave(out, next === true);
   };
+  // Đang ghi lần lượt (bấm "Ghi lần lượt" ở Nhật ký) thì ⌘S đi tiếp lệnh kế; mở lẻ một lệnh thì ⌘S về Nhật ký như cũ.
+  const goOn = inQueue && waitingLeft > 0;
+  const habits = useMemo(() => habitsOf(trades), [trades]);
 
   // ⌘S / Ctrl+S (hoặc ⌘Enter) lưu lệnh. Rời ô đang gõ trước để các ô chỉ chốt giá trị lúc rời
   // ô (Symbol chuẩn hoá, ô số) kịp cập nhật, rồi mới lưu ở nhịp sau.
-  const submitRef = useRef(submit);
-  submitRef.current = submit;
+  const submitRef = useRef(null);
+  submitRef.current = () => submit(goOn);
   // Lệnh mới đang theo luồng vào lệnh: ⌥↓ đi theo luồng (ô kế tiếp còn trống), không theo mọi ô thiếu.
   const flowJumpRef = useRef(() => false);
   flowJumpRef.current = () => {
     if (!flowActive || stepsDone >= steps.length) return false;
     const box = document.activeElement && document.activeElement.closest && document.activeElement.closest("[data-flow]");
-    return advanceFrom(box ? box.getAttribute("data-flow") : "", t);
+    return advanceFrom(box ? box.getAttribute("data-flow") : flowAtRef.current, t);
   };
   useEffect(() => {
     // ⌥↓ / Alt+↓: nhảy tới ô chưa điền tiếp theo, khỏi cầm chuột kéo.
@@ -1088,8 +1143,8 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
 
   return (
     <div className="trade-form-layout">
-      {/* Ô dán link báo khi link đã nằm ở lệnh / setup khác, hoặc hai ô trong lệnh này dán cùng một link. */}
-      <LinkScope owner={`trade:${t.id}`}>
+      {/* Ô dán link báo khi link đã nằm ở lệnh / setup khác; thuộc lệnh của mã khác thì báo đỏ. */}
+      <LinkScope owner={`trade:${t.id}`} symbol={t.symbol || ""}>
       <div className="trade-form" onKeyDown={onFlowKeyDown}>
       {pendingDraft ? (
         <div className="draft-banner">
@@ -1102,20 +1157,23 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
         </div>
       ) : null}
       <RiskAlertBanner alerts={riskAlerts} />
+      {/* Điện thoại: thanh đáy không đủ chỗ cho mã + RR nên hai thứ đó nằm ở đây, thay cho chữ "Tiến độ hoàn thành". */}
       <CompletionBar done={completion.done} total={completion.total} percent={completion.percent} sticky
+        label={<><span className="cbar-wide">{isExiting(t) ? "Tiến độ hoàn thành" : "Phần vào lệnh"}</span><span className="cbar-xs"><b>{canonicalSymbol(t.symbol) || "Chưa có mã"}</b> {t.direction === "buy" ? "Buy" : "Sell"} <span className="mono">{rrText(rr)}</span></span></>}
         action={entryMode ? (
           <span className="flow-ctl">
             {flowOn && stepsDone < steps.length ? (
               <button type="button" className="completion-next" onClick={() => flowJumpRef.current()} title={`Nhảy tới ô vào lệnh tiếp theo (${IS_MAC ? "⌥" : "Alt+"}↓)`}>
-                Ô vào lệnh tiếp · {stepsDone}/{steps.length} <ArrowDown size={12} />
+                Ô <span className="cbar-wide">vào lệnh </span>tiếp · {stepsDone}/{steps.length} <ArrowDown size={12} />
               </button>
             ) : flowOn ? <span className="flow-done"><Check size={12} /> Xong phần vào lệnh · {SAVE_KEY} để lưu</span> : null}
             <button type="button" className={`flow-toggle ${flowOn ? "on" : ""}`} onClick={toggleFlow}
               title={flowOn ? "Đang bật: điền xong ô nào tự nhảy sang ô vào lệnh kế tiếp. Bấm để tắt." : "Đang tắt — bấm để bật lại tự nhảy ô khi tạo lệnh mới."}>
-              Tự nhảy {flowOn ? "bật" : "tắt"}
+              Tự nhảy<span className="cbar-wide"> {flowOn ? "bật" : "tắt"}</span>
             </button>
+            <HabitButton trade={t} habits={habits} setT={setT} />
           </span>
-        ) : null} />
+        ) : <HabitButton trade={t} habits={habits} setT={setT} />} />
       {t.brokerFilled ? (
         <p className="broker-note">
           <FileSpreadsheet size={13} /> Lợi nhuận, ngày thoát và phí của lệnh này do <b>file sàn điền hộ</b> ngày {t.brokerFilled} —
@@ -1166,7 +1224,15 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
             </div>
           </Field>
           <Field label="Ngày entry" incomplete={missing("entryDate")} flow="entryDate">
-            <input type="date" className="input" value={t.entryDate} onChange={(e) => set("entryDate")(e.target.value)} />
+            <input type="date" className="input" value={t.entryDate} onChange={(e) => {
+              const entryDate = e.target.value;
+              // Phiên máy điền phụ thuộc cả ngày (London, New York đổi giờ theo mùa); bạn tự chọn phiên khác rồi thì để yên.
+              setT((prev) => {
+                const auto = prev.entryTime && isForexSymbol(prev.symbol) && prev.session === sessionFromTime(prev.entryTime, prev.entryDate);
+                const guess = auto ? sessionFromTime(prev.entryTime, entryDate) : "";
+                return { ...prev, entryDate, ...(guess && resources.sessions.includes(guess) ? { session: guess } : {}) };
+              });
+            }} />
           </Field>
           <Field label="Giờ entry" hint="Tùy chọn — với forex sẽ tự điền phiên giao dịch bên dưới, bạn vẫn chọn lại được">
             <input
@@ -1178,7 +1244,7 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
                 setT((prev) => {
                   const next = { ...prev, entryTime: time };
                   if (time && isForexSymbol(prev.symbol)) {
-                    const guess = sessionFromTime(time);
+                    const guess = sessionFromTime(time, prev.entryDate);
                     if (guess && resources.sessions.includes(guess)) next.session = guess;
                   }
                   return next;
@@ -1200,7 +1266,7 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
           </Field>
           <Field
             label="Phiên giao dịch"
-            hint={isForexSymbol(t.symbol) && t.entryTime ? `Đã tự điền từ giờ entry: ${sessionFromTime(t.entryTime)} — chọn lại nếu cần` : undefined}
+            hint={isForexSymbol(t.symbol) && t.entryTime ? `Đã tự điền từ giờ entry: ${sessionFromTime(t.entryTime, t.entryDate)} — chọn lại nếu cần` : undefined}
           >
             <ResourceSelect value={t.session} onChange={set("session")} options={resources.sessions} placeholder="Chọn phiên" />
           </Field>
@@ -1232,7 +1298,7 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
             <AlertTriangle size={13} />
             {existingOpenRisk.count === 0
               ? `Tài khoản "${selectedAccount.name}" hiện chưa có lệnh nào đang mở.`
-              : `Tài khoản "${selectedAccount.name}" đang mở ${existingOpenRisk.pct.toFixed(2)}% risk từ ${existingOpenRisk.count} lệnh khác. Cộng thêm rủi ro lệnh này để cân nhắc tổng risk.`}
+              : `Tài khoản "${selectedAccount.name}" đang treo ${existingOpenRisk.pct.toFixed(2)}% rủi ro ở ${existingOpenRisk.count} lệnh khác${entryRisk ? ` (${entryRisk})` : ""}. Cộng thêm rủi ro lệnh này để cân nhắc tổng.`}
           </div>
         ) : null}
         <div data-flow="risk">
@@ -1458,21 +1524,22 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
         <span className="field-hint">Có thể chỉnh lại từng sao ngay tại đây, không cần quay lại từng mục phía trên.</span>
       </Section>
 
-      <Section id="sec-7" num="7" title="Đánh giá giao dịch" subtitle="Tốt/Tồi kết hợp Thắng/Thua & review">
+      <Section id="sec-7" num="7" title="Đánh giá giao dịch" subtitle="Tốt hay Tồi & review">
         {missing("tradeGrade") ? <AlertCircle size={11} className="field-missing-icon" title="Chưa chọn — đang ảnh hưởng tiến độ hoàn thành" /> : null}
         <div className="grade-grid">
-          {GRADE_OPTIONS.map((g) => {
-            const disabled = outcome && g.matches !== outcome;
-            const active = t.tradeGrade === g.id;
+          {["tot", "toi"].map((side) => {
+            const id = gradeId(side, outcome);
+            const active = String(t.tradeGrade || "").startsWith(side);
+            const known = outcome === "win" || outcome === "loss";
             return (
-              <button type="button" key={g.id} disabled={disabled} onClick={() => set("tradeGrade")(active ? "" : g.id)}
-                className={`grade-btn ${g.tone} ${active ? "grade-active" : ""} ${disabled ? "grade-disabled" : ""}`}>
-                {g.tone === "win" ? "\ud83d\udc4d" : "\u2620\ufe0f"} {g.label}
+              <button type="button" key={side} onClick={() => set("tradeGrade")(active ? "" : id)} aria-pressed={active}
+                className={`grade-btn ${side === "tot" ? "win" : "loss"} ${active ? "grade-active" : ""}`}>
+                {side === "tot" ? "\ud83d\udc4d" : "\u2620\ufe0f"} {known ? GRADE_OPTIONS.find((g) => g.id === id).label : side === "tot" ? "Giao dịch Tốt" : "Giao dịch Tồi"}
               </button>
             );
           })}
         </div>
-        <span className="field-hint">2 lựa chọn khớp với Kết quả hiện tại (Thắng/Thua) sẽ bật lên, 2 lựa chọn còn lại tự mờ đi.</span>
+        <p className="field-hint grade-hint">Chấm cách bạn vào và giữ lệnh, không chấm lãi lỗ. Nửa Thắng / Thua máy tự ghép theo kết quả sau phí.</p>
         <Field label="Nhận xét / Review" hint="Viết ngay bây giờ, lúc còn nhớ rõ mình đã nghĩ gì">
           <textarea className="input textarea" value={t.reviewNote} onChange={(e) => set("reviewNote")(e.target.value)} placeholder="Ghi chú, bài học rút ra..." />
         </Field>
@@ -1613,11 +1680,17 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
           </span>
         ) : null}
         <button type="button" className="btn btn-ghost" onClick={cancel}>Hủy</button>
-        <button type="button" className="btn btn-primary" data-flow="save" onClick={submit} title={`Lưu giao dịch (${SAVE_KEY})`}>
-          <Save size={15} /> Lưu giao dịch <kbd className="kbd-hint">{SAVE_KEY}</kbd>
+        {waitingLeft > 0 ? (
+          <button type="button" className="btn btn-ghost" onClick={() => submit(!goOn)}
+            title={goOn ? "Lưu lệnh này rồi về Nhật ký" : "Lưu lệnh này rồi mở luôn lệnh đã đóng chưa ghi xong kế tiếp"}>
+            {goOn ? "Lưu rồi dừng" : `Lưu, sang lệnh chờ kế (${waitingLeft})`}
+          </button>
+        ) : null}
+        <button type="button" className="btn btn-primary" data-flow="save" onClick={() => submit(goOn)} title={`${goOn ? "Lưu và mở lệnh chờ kế tiếp" : "Lưu giao dịch"} (${SAVE_KEY})`}>
+          <Save size={15} /> {goOn ? `Lưu, lệnh kế (còn ${waitingLeft})` : "Lưu giao dịch"} <kbd className="kbd-hint">{SAVE_KEY}</kbd>
         </button>
       </div>
-      <FormBottomBar trade={t} sections={sections} onSave={submit} resources={resources} onSlLog={set("slLog")} />
+      <FormBottomBar trade={t} sections={sections} onSave={() => submit(goOn)} saveLabel={goOn ? `Lưu, còn ${waitingLeft}` : "Lưu"} resources={resources} onSlLog={set("slLog")} />
       </div>
       </LinkScope>
       <FormToc trade={t} sections={sections} resources={resources} onSlLog={set("slLog")} />

@@ -13,11 +13,12 @@ export function isInlineImage(v) {
   return typeof v === "string" && v.startsWith("data:image");
 }
 
-function describeError(error) {
+function describeError(error, what = "Tải ảnh lên") {
   const msg = String(error?.message || error || "");
   if (/bucket not found/i.test(msg) || /does not exist/i.test(msg)) return SETUP_HINT;
   if (/row-level security|not authorized|violates/i.test(msg)) return `Không có quyền ghi vào kho ảnh. ${SETUP_HINT}`;
-  return `Tải ảnh lên thất bại: ${msg}`;
+  if (/failed to fetch|load failed|network/i.test(msg)) return `${what} chưa được vì mạng đang lỗi. Thử lại sau.`; // Safari báo "Load failed"
+  return `${what} thất bại: ${msg}`;
 }
 
 async function put(file, ext) {
@@ -126,7 +127,7 @@ export async function listStoredImages() {
   for (let offset = 0; ; offset += LIST_PAGE) {
     const { data, error } = await supabase.storage.from(IMAGE_BUCKET)
       .list(userId, { limit: LIST_PAGE, offset, sortBy: { column: "created_at", order: "asc" } });
-    if (error) return { error: describeError(error) };
+    if (error) return { error: describeError(error, "Đọc kho ảnh") };
     if (!data || !data.length) break;
     data.forEach((f) => {
       if (!f || !f.name || f.id === null) return; // thư mục con, không phải file
@@ -155,6 +156,6 @@ export async function deleteStoredImages(paths) {
   const mine = list.filter((p) => p.startsWith(`${userId}/`));
   if (mine.length !== list.length) return { error: "Có đường dẫn không thuộc kho ảnh của bạn — đã dừng, không xóa gì." };
   const { error } = await supabase.storage.from(IMAGE_BUCKET).remove(mine);
-  if (error) return { error: describeError(error) };
+  if (error) return { error: describeError(error, "Xóa ảnh") };
   return { removed: mine.length };
 }

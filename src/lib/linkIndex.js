@@ -2,7 +2,7 @@
 // lại là ảnh vào lệnh, hay ảnh của lệnh hôm qua dán sang lệnh hôm nay. Gom mọi link ảnh trong app
 // thành một chỉ mục để form báo ngay lúc dán, và trang Kiểm tra liệt kê các chỗ trùng đã lưu.
 // Chỉ xét LINK (dán tay); ảnh tải lên mỗi lần là một file riêng nên không trùng được.
-import { lessonAttachments, lessonTitle, tradeImageShots } from "./helpers.js";
+import { lessonAttachments, lessonTitle, symbolStatKey, tradeImageShots } from "./helpers.js";
 
 // Cùng một ảnh TradingView có hai dạng link: trang chụp (tradingview.com/x/AbC/) và file PNG
 // (s3.tradingview.com/snapshots/a/AbC.png) — quy về mã ảnh. Mã có phân biệt hoa thường.
@@ -31,8 +31,9 @@ export function buildLinkIndex(data) {
   const d = data || {};
   (d.trades || []).forEach((t) => {
     if (!t) return;
-    const place = `Lệnh ${t.symbol || "—"} · ${ddmm(t.entryDate)}`;
-    tradeImageShots(t).forEach((s) => add(s.link, { owner: `trade:${t.id}`, place, part: s.label, tradeId: t.id }));
+    const code = t.code || ddmm(t.entryDate);
+    const place = `Lệnh ${t.code ? `${t.code} ` : ""}${t.symbol || "—"} · ${ddmm(t.entryDate)}`;
+    tradeImageShots(t).forEach((s) => add(s.link, { owner: `trade:${t.id}`, place, part: s.label, slot: s.key, tradeId: t.id, sym: symbolStatKey(t.symbol), symbol: t.symbol, code }));
   });
   const notes = [
     ["missed", d.missedSetups, (n) => `Setup miss ${n.symbol || "—"} · ${ddmm(n.missDate)}`],
@@ -70,14 +71,19 @@ export function linkUsedElsewhere(index, key, owners) {
   return (index.get(key) || []).filter((e) => !own.has(e.owner) && !(e.related && own.has(e.related)));
 }
 
-// Cho trang Kiểm tra: mọi link nằm ở từ hai chỗ trở lên. Lệnh lên đầu, nhiều chỗ trùng lên trước.
+// Một ảnh nằm ở hai lệnh khác mã thì gần như chắc dán nhầm (tên tắt "XAU" và "XAUUSD" vẫn là một mã).
+const wrongSymbol = (entries) => new Set(entries.map((e) => e.sym).filter(Boolean)).size > 1;
+// Ảnh vào cũng là ảnh thoát của chính lệnh đó: lệnh đóng trong ngày hay chụp một tấm cho cả hai, không phải nhầm.
+const sameTrade = (entries) => entries.every((e) => e.owner === entries[0].owner && (e.slot === "entry" || e.slot === "exit"));
+
+// Cho trang Kiểm tra: mọi link nằm ở từ hai chỗ trở lên (wrong = ảnh của mã khác). Lệnh lên đầu, nhiều chỗ trùng lên trước.
 export function linkDuplicates(index) {
   const out = [];
   (index || new Map()).forEach((entries, key) => {
     const owners = new Set(entries.map((e) => e.owner));
     const list = dropRelated(entries, owners);
-    if (list.length < 2) return;
-    out.push({ key, link: list[0].link, entries: list });
+    if (list.length < 2 || sameTrade(list)) return;
+    out.push({ key, link: list[0].link, entries: list, wrong: wrongSymbol(list) });
   });
   return out.sort((a, b) => {
     const ta = a.entries.some((e) => e.tradeId) ? 0 : 1;

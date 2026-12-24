@@ -3,6 +3,8 @@ import { useNavTab } from "../lib/useBackNav.js";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Dumbbell, Gauge, Pencil, Plus } from "lucide-react";
 import { ChecklistEditor, ConfirmButton, DangerConfirmButton, Field, FilterShell, FormModal, ImagePreviewStrip as Strip, MultiChipSelect, MultiImageOrLink, ResourceSelect, StatCard, NoteText, clickOrDouble } from "./ui.jsx";
 import { applySkillFilters, emptySkill, firstSkillDate, fmt, fmtR, moveSkill, nextOrder, skillAttachments, skillEffectiveness, skillLevel, skillStats, sortedByOrder, stripSkill, SKILL_LEVELS, SKILL_MAX_IMAGES, uid } from "../lib/helpers.js";
+import { useFormDraft } from "../lib/formDraft.js";
+import { usePutItem } from "../lib/putItem.js";
 
 function LevelBadge({ id }) {
   const lv = skillLevel(id);
@@ -41,6 +43,8 @@ export function SkillsSection({ items, resources, onChange }) {
     setForm({ ...emptySkill(), ...s, images: skillAttachments(s).length ? skillAttachments(s) : [{ link: "", image: "" }] });
     setError(""); setModalOpen(true);
   };
+  const draft = useFormDraft(`skill:${form.id || "new"}`, form, setForm, modalOpen);
+  const put = usePutItem(items, form.id);
   const closeModal = () => { setModalOpen(false); setForm(emptySkill()); setError(""); };
   const save = () => {
     if (!form.name.trim()) { setError("Đặt tên cho kỹ năng trước đã."); return; }
@@ -51,8 +55,7 @@ export function SkillsSection({ items, resources, onChange }) {
       id: form.id || uid(),
       images: (form.images || []).filter((it) => (it.link && it.link.trim()) || it.image),
     };
-    const exists = (items || []).some((s) => s.id === payload.id);
-    onChange(exists ? items.map((s) => (s.id === payload.id ? payload : s)) : [...(items || []), payload]);
+    draft.saved(onChange(put(payload)));
     closeModal();
   };
   const remove = (id) => { onChange((items || []).filter((s) => s.id !== id)); if (form.id === id) closeModal(); };
@@ -89,7 +92,7 @@ export function SkillsSection({ items, resources, onChange }) {
       ) : null}
 
       {modalOpen ? (
-        <FormModal title={form.id ? "Sửa kỹ năng" : "Thêm kỹ năng"} onClose={closeModal}>
+        <FormModal title={form.id ? "Sửa kỹ năng" : "Thêm kỹ năng"} onClose={closeModal} draft={draft}>
           <Field label="Tên kỹ năng" required hint="Viết cho đủ ý — đây là tên bạn đọc lại ở trang này">
             <input className="input" data-autocap value={form.name} autoFocus onChange={(e) => setF("name")(e.target.value)} placeholder="VD: Bóp StopLoss khi giá quét thanh khoản rồi đóng nến ngoài vùng" />
           </Field>
@@ -160,13 +163,13 @@ export function SkillsSection({ items, resources, onChange }) {
                   <ConfirmButton onConfirm={() => remove(s.id)} />
                 </span>
               </div>
-              <div className="note-head" style={{ marginTop: 2 }}>
+              <div className="note-head" style={{ marginTop: 2, flexWrap: "wrap" }}>
                 {(s.setups || []).map((n) => <span key={n} className="note-type">{n}</span>)}
                 <span className="mono" style={{ color: "var(--text-dim)", fontSize: 11.5 }}>
                   {steps.length ? `${steps.length} bước` : "chưa có bước làm"}
                 </span>
                 {shots.length ? (
-                  <span onClick={(e) => e.stopPropagation()}><Strip items={shots} empty={false} /></span>
+                  <span onClick={(e) => e.stopPropagation()} style={{ minWidth: 0, maxWidth: "100%" }}><Strip items={shots} empty={false} /></span>
                 ) : null}
               </div>
               {isOpen ? (
@@ -252,7 +255,7 @@ function EffectivenessTab({ items, trades, resources }) {
                   <th>Kỹ năng</th>
                   <th>Lệnh có dùng</th>
                   <th>Winrate</th>
-                  <th>RR trung bình</th>
+                  <th>R mỗi lệnh</th>
                   <th>Tổng R</th>
                   <th>Lãi/lỗ (USD)</th>
                   <th>So với khi không dùng</th>

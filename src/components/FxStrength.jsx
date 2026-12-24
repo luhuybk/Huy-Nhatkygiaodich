@@ -1,15 +1,14 @@
 import { Fragment, useMemo, useState } from "react";
 import { Bot, Globe2, Megaphone } from "lucide-react";
 import { dateKey, fmtR } from "../lib/helpers.js";
-import { REGIME_MIN_SAMPLE } from "../lib/marketRegime.js";
+import { REGIME_MIN_CELL, REGIME_MIN_SAMPLE } from "../lib/marketRegime.js";
 import { fxAutoNote, fxAutoWaiting, fxFollowScore } from "../lib/fxAuto.js";
 import { fxKinkText } from "../lib/fxKink.js";
 import {
   coinScore, FX_TRENDS, fxBaseQuoteStats, fxCondOf, fxPairOf, fxPhase, fxRecentCoin, fxScore, fxStats, signed, trendLabel,
 } from "../lib/fxStrength.js";
 
-const fmtPct = (v) => (v === null || v === undefined ? "—" : `${v.toFixed(1)}%`);
-const toneR = (v) => (v > 0 ? "text-win" : v < 0 ? "text-loss" : "");
+export const fmtPct = (v) => (v === null || v === undefined ? "—" : `${Math.round(v)}%`);
 const toneN = (v) => (v > 0 ? "text-win" : v < 0 ? "text-loss" : "");
 
 function TrendSeg({ value, onChange, label }) {
@@ -114,36 +113,76 @@ export function fxDetailText(t) {
   return `${coin(fc.base, fc.b)}\n${coin(fc.quote, fc.q)}${tail}${last ? `\n${last}` : ""}`;
 }
 
-function StatCells({ s }) {
+// Màu ở trang Thị trường chung theo R mỗi lệnh, không theo tỷ lệ thắng: thắng 30% mà lệnh thắng to gấp mấy lần lệnh thua thì
+// vẫn là đang lãi. Chưa đủ REGIME_MIN_CELL lệnh thì để xám, vì thêm một lệnh là có thể đổi dấu.
+const isFew = (s) => s.rCount < REGIME_MIN_CELL;
+// Tô theo số đã làm tròn như trên màn hình, không thì có lúc thấy "0.00R" màu đỏ.
+const shownR = (s) => Math.round((s.avgR || 0) * 100);
+export const statTone = (s) => (isFew(s) ? "regime-few" : toneN(shownR(s)));
+
+export const StatHead = () => <><th>Số lệnh</th><th>R mỗi lệnh</th><th>Thắng</th><th>Tổng R</th></>;
+
+// Thanh cạnh số R: dài hết ô là 1R mỗi lệnh.
+export function StatCells({ s }) {
   return (
     <>
       <td className="mono">{s.count}</td>
       <td className="mono">
         <div className="regime-wr">
-          <span className="regime-wr-bar" style={{ width: `${s.winRate === null ? 0 : s.winRate}%` }} />
-          <span>{fmtPct(s.winRate)}</span>
+          <span className={statTone(s)}>{fmtR(s.avgR)}</span>
+          {isFew(s) || !shownR(s) ? null : <i className={s.avgR < 0 ? "is-loss" : ""} style={{ "--w": Math.min(1, Math.abs(s.avgR)) }} />}
         </div>
       </td>
-      <td className={`mono ${toneR(s.avgR)}`}>{fmtR(s.avgR)}</td>
-      <td className={`mono ${toneR(s.totalR)}`}>{s.rCount ? fmtR(s.totalR) : "—"}</td>
+      <td className="mono">{fmtPct(s.winRate)}</td>
+      <td className={`mono ${statTone(s)}`}>{s.rCount ? fmtR(s.totalR) : "—"}</td>
     </>
   );
 }
 
+// Thẻ lớn so hai phía bằng R mỗi lệnh. a là phía đang xét, b là phía để so: { name, s }.
+export function SideHero({ label, a, b, children }) {
+  const enough = Math.min(a.s.rCount, b.s.rCount) >= REGIME_MIN_SAMPLE;
+  const gap = enough ? a.s.avgR - b.s.avgR : 0;
+  const tied = Math.abs(gap) < 0.05;
+  const up = gap > 0 ? a : b;
+  const noRisk = a.s.count - a.s.rCount + b.s.count - b.s.rCount;
+  // Xanh khi phía đang xét vừa lãi vừa hơn phía kia, đỏ khi vừa lỗ vừa kém. Đang lãi mà thẻ đỏ thì ai cũng hiểu nhầm.
+  const tone = tied ? "" : gap > 0 && a.s.avgR > 0 ? "mc-hero-ok" : gap < 0 && a.s.avgR < 0 ? "mc-hero-cost" : "";
+  return (
+    <div className={`mc-hero ${tone}`}>
+      <span className="mc-hero-label">{label}</span>
+      {enough ? null : <strong className="mc-sides-few">Chưa đủ lệnh để so</strong>}
+      <div className={`mc-sides ${enough ? "" : "is-few"}`}>
+        {[a, b].map((x) => (
+          <div key={x.name}>
+            <span>{x.name}</span>
+            <b className={`mono ${enough ? statTone(x.s) : ""}`}>{fmtR(x.s.avgR)}{x.s.rCount ? <small> mỗi lệnh</small> : null}</b>
+            <span>{x.s.count ? `${x.s.count} lệnh · thắng ${fmtPct(x.s.winRate)}` : "Chưa có lệnh nào"}</span>
+          </div>
+        ))}
+      </div>
+      <p className="mc-hero-why">
+        {!enough ? `Cần ít nhất ${REGIME_MIN_SAMPLE} lệnh mỗi bên.` : tied ? "Hai bên gần như ngang nhau." : `${up.name} đang ${up.s.avgR > 0 ? "ăn hơn" : "lỗ ít hơn"}.`}
+        {noRisk ? ` ${noRisk} lệnh chưa ghi rủi ro nên không tính được R.` : ""}
+        {enough ? children : null}
+      </p>
+    </div>
+  );
+}
+
+export const FEW_NOTE = `Xanh là lãi, đỏ là lỗ, tính theo R mỗi lệnh. Xám là chưa đủ ${REGIME_MIN_CELL} lệnh nên chưa nói lên gì.`;
 
 const LEVELS = [2, 1, 0, -1, -2];
 const SIDE_LEVELS = [[1, "Ủng hộ"], [0, "Ngang"], [-1, "Cản"]];
-const heat = (wr) => (wr === null ? "transparent" : wr >= 50 ? `rgba(var(--win-rgb, 76,175,125), ${0.1 + (wr - 50) / 80})` : `rgba(var(--loss-rgb, 224,97,90), ${0.1 + (50 - wr) / 80})`);
+// Nền đậm dần tới ±0,5R mỗi lệnh.
+const heat = (s) => (shownR(s) && !isFew(s) ? { background: `rgba(var(--${s.avgR > 0 ? "win" : "loss"}-rgb), ${(0.1 + 0.6 * Math.min(0.5, Math.abs(s.avgR))).toFixed(2)})` } : undefined);
 
 function HeatCell({ c, title, total }) {
+  if (!c || !c.count) return <td className={total ? "fx-heat-total" : ""} title={title}><span className="fx-heat-empty">·</span></td>;
   return (
-    <td className={total ? "fx-heat-total" : ""} style={{ background: c && !total ? heat(c.winRate) : "transparent" }} title={title}>
-      {c && c.count ? (
-        <>
-          <b className="mono">{c.count}</b> <span className="mono">{fmtPct(c.winRate)}</span>
-          <div className={`mono fx-heat-r ${toneR(c.avgR)}`}>{fmtR(c.avgR)}</div>
-        </>
-      ) : <span className="fx-heat-empty">·</span>}
+    <td className={total ? "fx-heat-total" : isFew(c) ? "fx-heat-few" : ""} style={total ? undefined : heat(c)} title={title}>
+      <b className={`mono ${total ? statTone(c) : ""}`}>{fmtR(c.avgR)}</b>
+      <small className="fx-heat-sub">{c.count} lệnh<i> · </i><span>thắng {fmtPct(c.winRate)}</span></small>
     </td>
   );
 }
@@ -154,14 +193,14 @@ function PairScoreDetails({ st }) {
     <details className="regime-missing fx-pair-details">
       <summary>Theo điểm cặp Base − Quote (cách chấm của chỉ báo Xu Hướng Tuần)</summary>
       <div className="table-wrap">
-        <table className="table">
-          <thead><tr><th>Điểm cặp theo lệnh</th><th>Số lệnh</th><th>Winrate</th><th>R TB</th><th>Tổng R</th></tr></thead>
+        <table className="table regime-stats">
+          <thead><tr><th>Điểm cặp theo lệnh</th><StatHead /></tr></thead>
           <tbody>
             {st.buckets.map((b) => <tr key={b.id} className={b.count ? "" : "regime-row-dim"}><td>{b.label}</td><StatCells s={b} /></tr>)}
           </tbody>
         </table>
       </div>
-      <p className="field-hint" style={{ margin: "12px 0 8px" }}>Lưới CT × NH của cặp (CT, NH = Base − Quote, theo hướng lệnh). Mỗi ô: số lệnh · winrate · R TB.</p>
+      <p className="field-hint" style={{ margin: "12px 0 8px" }}>Lưới CT × NH của cặp (CT, NH = Base − Quote, theo hướng lệnh). Số to trong ô là R mỗi lệnh.</p>
       <div className="table-wrap">
         <table className="table fx-heat">
           <thead><tr><th>CT ↓ · NH →</th>{LEVELS.map((n) => <th key={n} className="mono">{signed(n)}</th>)}</tr></thead>
@@ -183,10 +222,6 @@ export function FxStatsPanel({ trades, resources, direction, onOpenTrade }) {
   const [baseFilter, setBaseFilter] = useState("g:with");
   const bq = useMemo(() => fxBaseQuoteStats(trades, resources, { direction, baseFilter }), [trades, resources, direction, baseFilter]);
   const st = useMemo(() => fxStats(trades, resources, { direction }), [trades, resources, direction]);
-  const good = bq.groups[0];
-  const bad = bq.groups[2];
-  const gap = good.winRate !== null && bad.winRate !== null ? good.winRate - bad.winRate : null;
-  const small = good.count < REGIME_MIN_SAMPLE || bad.count < REGIME_MIN_SAMPLE;
   const pickedLabel = (() => {
     const [kind, id] = baseFilter.split(":");
     if (kind === "g") return (bq.groups.find((g) => g.id === id) || {}).label || "";
@@ -196,6 +231,8 @@ export function FxStatsPanel({ trades, resources, direction, onOpenTrade }) {
   const pickRow = (key) => ({
     className: `fx-pick-row ${baseFilter === key ? "fx-pick-on" : ""}`,
     onClick: () => setBaseFilter(key),
+    tabIndex: 0,
+    onKeyDown: (e) => { if (e.key === "Enter") setBaseFilter(key); },
     title: "Bấm để xem Quote ảnh hưởng thế nào trong nhóm này",
   });
 
@@ -212,31 +249,14 @@ export function FxStatsPanel({ trades, resources, direction, onOpenTrade }) {
         </div>
       ) : (
         <>
-          <div className={`mc-hero ${gap !== null && gap > 0 ? "mc-hero-ok" : "mc-hero-cost"}`}>
-            {good.count && bad.count ? (
-              <>
-                <span className="mc-hero-label">Vào đúng chiều đồng Base so với ngược chiều</span>
-                <span className={`mc-hero-value ${gap > 0 ? "mc-hero-value-ok" : ""}`}>{fmtPct(good.winRate)} <small>so với</small> {fmtPct(bad.winRate)}</span>
-                <p className="mc-hero-why">
-                  {good.count} lệnh Base thuận chiều lệnh, {bad.count} lệnh Base ngược chiều. R trung bình <b>{fmtR(good.avgR)}</b> so với <b>{fmtR(bad.avgR)}</b>.
-                </p>
-              </>
-            ) : (
-              <>
-                <span className="mc-hero-label">Chưa đủ hai phía để so</span>
-                <p className="mc-hero-why">Cần cả lệnh Base thuận chiều lẫn lệnh Base ngược chiều.</p>
-              </>
-            )}
-            {small && good.count && bad.count ? (
-              <p className="mc-hero-warn">Mẫu còn nhỏ ({good.count} và {bad.count} lệnh — nên có ít nhất {REGIME_MIN_SAMPLE} mỗi bên). Để tham khảo, chưa đủ kết luận.</p>
-            ) : null}
-          </div>
+          <SideHero label="Vào đúng chiều đồng Base so với ngược chiều"
+            a={{ name: "Lệnh thuận chiều Base", s: bq.groups[0] }} b={{ name: "Lệnh ngược chiều Base", s: bq.groups[2] }} />
 
           <h3 className="block-title">Bước 1 · Đồng Base so với chiều lệnh</h3>
-          <p className="field-hint" style={{ marginTop: 4, marginBottom: 10 }}>Bấm một dòng để xem bước 2 cho đúng nhóm đó.</p>
+          <p className="field-hint" style={{ marginTop: 4, marginBottom: 10 }}>Bấm một dòng để xem bước 2 cho đúng nhóm đó. {FEW_NOTE}</p>
           <div className="table-wrap">
-            <table className="table">
-              <thead><tr><th>Base</th><th>Số lệnh</th><th>Winrate</th><th>R TB</th><th>Tổng R</th></tr></thead>
+            <table className="table regime-stats">
+              <thead><tr><th>Base</th><StatHead /></tr></thead>
               <tbody>
                 {bq.groups.map((g) => (
                   <tr key={g.id} {...pickRow(`g:${g.id}`)}><td><b>{g.label}</b> <small className="fx-hint-inline">{g.hint}</small></td><StatCells s={g} /></tr>
@@ -251,7 +271,7 @@ export function FxStatsPanel({ trades, resources, direction, onOpenTrade }) {
 
           <h3 className="block-title" style={{ marginTop: 22 }}>Bước 2 · Quote ảnh hưởng thế nào — khi {pickedLabel.charAt(0).toLowerCase() + pickedLabel.slice(1)}</h3>
           <p className="field-hint" style={{ marginTop: 4, marginBottom: 10 }}>
-            {bq.picked.count} lệnh. Mỗi ô: số lệnh · winrate · R TB. Hàng = Cấu trúc của Quote, cột = Ngắn hạn của Quote.
+            {bq.picked.count} lệnh. Số to trong ô là R mỗi lệnh. Hàng = Cấu trúc của Quote, cột = Ngắn hạn của Quote.
           </p>
           {bq.picked.count ? (
             <div className="table-wrap">

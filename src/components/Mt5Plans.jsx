@@ -4,7 +4,7 @@
 // Huỷ ở đây dùng đúng cancelPlan như nút Telegram: chưa đặt → huỷ luôn; đã đặt Limit → cancelReq, EA xoá ở lượt hỏi kế (≤1–2 phút).
 import { useCallback, useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
-import { safeGet, safeSet } from "../lib/helpers.js";
+import { editRow, failedLoads, safeGet } from "../lib/helpers.js";
 import { vnTime } from "../../supabase/functions/_shared/alertRecheck.ts";
 import { cancelPlan, isActive, PLAN_KEY } from "../../supabase/functions/_shared/mt5Plan.ts";
 import { mt5AccountName } from "./EaSl.jsx";
@@ -35,7 +35,7 @@ export function Mt5PlansSection({ resources, now }) {
   const [showDone, setShowDone] = useState(false);
   const load = useCallback(async () => {
     const v = await safeGet(PLAN_KEY, []);
-    setList(Array.isArray(v) ? v : []);
+    if (!failedLoads.has(PLAN_KEY)) setList(Array.isArray(v) ? v : []); // mạng lỗi thì giữ danh sách đang hiện
   }, []);
   useEffect(() => {
     load();
@@ -49,23 +49,18 @@ export function Mt5PlansSection({ resources, now }) {
     if (!window.confirm(`${label[0].toUpperCase()}${label.slice(1)} ${p.exSym} ${p.side === "sell" ? "SELL" : "BUY"} · entry ${p.entry}?`)) return;
     setBusy(p.id);
     setNote("");
-    // Đọc lại ngay trước khi ghi: EA (qua máy chủ) có thể vừa đổi trạng thái
-    const fresh = await safeGet(PLAN_KEY, null);
-    if (!Array.isArray(fresh)) { setBusy(""); setNote("Không tải được danh sách — thử lại."); return; }
-    const i = fresh.findIndex((x) => x && x.id === p.id);
-    if (i < 0) { setBusy(""); setNote("Không còn thấy lệnh hẹn này."); load(); return; }
-    const r = cancelPlan(fresh[i]);
-    if (r.plan !== fresh[i]) {
-      const next = fresh.slice();
-      next[i] = r.plan;
-      const ok = await safeSet(PLAN_KEY, next);
-      if (!ok) { setBusy(""); setNote("Lưu không được — thử lại."); return; }
-      setList(next);
-    } else {
-      setList(fresh);
-    }
-    setNote(r.notice);
+    // Sửa trên bản mới nhất: EA (qua máy chủ) có thể vừa đổi trạng thái
+    let r = null;
+    const row = await editRow(PLAN_KEY, (cur) => {
+      const all = Array.isArray(cur) ? cur : [];
+      const plan = all.find((x) => x && x.id === p.id);
+      r = plan ? cancelPlan(plan) : null;
+      return r && r.plan !== plan ? all.map((x) => (x === plan ? r.plan : x)) : undefined;
+    });
     setBusy("");
+    if (!row) { setNote("Chưa huỷ được vì mạng lỗi — thử lại."); return; }
+    setList(Array.isArray(row.value) ? row.value : []);
+    setNote(r ? r.notice : "Không còn thấy lệnh hẹn này.");
   };
 
   if (list === null) return null;

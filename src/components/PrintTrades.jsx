@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, Download, ImageOff, Printer, X } from "lucide-react";
-import { accountRTotals, avgPillarScore, closedOfUSD, computeResult, fmtHold, fmtMoney, fmtR, holdHours, mistakeImages, partialExitsOf, partialExitStats, periodAccountReport, reviewEntries, skillLabel, tradeCurrency } from "../lib/helpers.js";
+import { gradeOf, accountRTotals, avgPillarScore, closedOfUSD, computeResult, fmtHold, fmtMoney, fmtR, holdHours, mistakeImages, partialExitsOf, partialExitStats, periodAccountReport, reviewEntries, skillLabel, tradeCurrency, sessionOf } from "../lib/helpers.js";
 import { GRADE_OPTIONS } from "../lib/constants.js";
 import { marketRegimesOf, regimeGroupsOf, riskBandText, riskFit, stateName, stateRiskBand, tradeRegime, tradeRiskBand, tradeState } from "../lib/marketRegime.js";
 import { fxDetailText } from "./FxStrength.jsx";
@@ -122,7 +122,7 @@ export function tradeSheetData(t, { resources, errors, skills }) {
   const cur = tradeCurrency(t, resources);
   const partial = partialExitStats(t);
   const partialRows = partialExitsOf(t);
-  const grade = GRADE_OPTIONS.find((g) => g.id === t.tradeGrade);
+  const grade = GRADE_OPTIONS.find((g) => g.id === gradeOf(t));
   const score = avgPillarScore(t);
   const regime = resources ? tradeRegime(t, marketRegimesOf(resources), resources.accounts) : null;
   const regimeState = regime ? tradeState(t, regime) : null;
@@ -140,7 +140,7 @@ export function tradeSheetData(t, { resources, errors, skills }) {
     ["Vào lệnh", dt(t.entryDate, t.entryTime)],
     ["Thoát lệnh", t.exitDate ? dt(t.exitDate, t.exitTime) : "đang mở"],
     ["Giữ lệnh", hold > 0 ? fmtHold(hold) : ""],
-    ["Khung · Phiên", [t.timeframe, t.session].filter(Boolean).join(" · ")],
+    ["Khung · Phiên", [t.timeframe, sessionOf(t)].filter(Boolean).join(" · ")],
     ["Setup", [t.setup, t.setupBonus ? `bonus: ${t.setupBonus}` : ""].filter(Boolean).join(" · ")],
     ["Điểm cấu trúc", t.structureScore],
     regime ? [`Thị trường chung (${regime.name})`, regimeState ? `${stateName(regimeState, regimeGroupsOf(resources))} · ${regimeState.label}` : "chưa ghi"] : null,

@@ -1,11 +1,13 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { BookOpen, CalendarDays, Check, ChevronLeft, ChevronRight, Link2, List, Pencil, Plus, Printer, Search, Tags, X } from "lucide-react";
-import { ConfirmButton, Field, useStickyTab, NoteText, editOnDouble, useAutoFocus } from "./ui.jsx";
+import { ConfirmButton, Field, useStickyTab, NoteText, editOnDouble, useAutoFocus, DraftStrip } from "./ui.jsx";
 import { dateKey, emptyLesson, symbolSearchKey, todayStr, uid, weekStart } from "../lib/helpers.js";
 import {
   applyLogFilters, emptyLogEntry, entriesInRange, finalizeLogEntry, firstLine, fmtDayVN, fmtRShortVN, LOG_MOODS, LOG_TAG_COLORS,
   logRange, logRangeLabel, logStats, monthRange, moodMeta, tradesInRange,
 } from "../lib/journeyLog.js";
+import { useFormDraft } from "../lib/formDraft.js";
+import { usePutItem } from "../lib/putItem.js";
 
 // Trang in nặng (thư viện PDF) nên chỉ tải khi bấm In.
 const PrintJourneyLog = lazy(() => import("./PrintJourneyLog.jsx").then((m) => ({ default: m.PrintJourneyLog })));
@@ -85,7 +87,7 @@ function TradePicker({ trades, draft, onToggle }) {
   );
 }
 
-function Composer({ draft, setDraft, tags, trades, editing, onSave, onCancel, boxRef }) {
+function Composer({ draft, setDraft, tags, trades, editing, onSave, onCancel, boxRef, kept }) {
   const set = (k) => (v) => setDraft((p) => ({ ...p, [k]: v }));
   const toggleTag = (id) => setDraft((p) => ({ ...p, tags: (p.tags || []).includes(id) ? p.tags.filter((x) => x !== id) : [...(p.tags || []), id] }));
   const toggleTrade = (id) => setDraft((p) => ({ ...p, tradeIds: (p.tradeIds || []).includes(id) ? p.tradeIds.filter((x) => x !== id) : [...(p.tradeIds || []), id] }));
@@ -95,6 +97,7 @@ function Composer({ draft, setDraft, tags, trades, editing, onSave, onCancel, bo
   useAutoFocus(boxRef);
   return (
     <div className={`account-form jl-composer ${editing ? "jl-composer-edit" : ""}`} ref={boxRef}>
+      <DraftStrip draft={kept} />
       <div className="jl-composer-top">
         <input type="date" className="input jl-date" value={draft.date} onChange={(e) => set("date")(e.target.value)} />
         <div className="jl-seg">
@@ -326,11 +329,13 @@ export function JourneyLogSection({ data, onChange, trades, onOpenTrade, lessons
   const boxRef = useRef(null);
   const tagById = useMemo(() => Object.fromEntries(tags.map((t) => [t.id, t])), [tags]);
 
+  const kept = useFormDraft(`log:${editingId || "new"}`, draft, setDraft, composerOpen);
+  const put = usePutItem(entries, editingId);
   const save = () => {
     const e = finalizeLogEntry(draft);
     if (!e.text) return;
     const exists = entries.some((x) => x.id === e.id);
-    onChange({ ...data, entries: exists ? entries.map((x) => (x.id === e.id ? e : x)) : [e, ...entries] });
+    kept.saved(onChange({ ...data, entries: exists ? put(e) : [e, ...entries] }));
     setDraft(emptyLogEntry(draft.date));
     setEditingId(null);
     setComposerOpen(false);
@@ -344,7 +349,7 @@ export function JourneyLogSection({ data, onChange, trades, onOpenTrade, lessons
   const toLesson = onChangeLessons ? (e) => {
     const lesson = {
       ...emptyLesson(logRange(e).from), id: uid(),
-      title: firstLine(e.text).slice(0, 90),
+      title: [...firstLine(e.text)].slice(0, 90).join(""), // cắt theo từng chữ, khỏi cắt đôi một biểu tượng cảm xúc
       content: `${e.text}${e.cause ? `\n\nNguyên nhân: ${e.cause}` : ""}`,
     };
     onChangeLessons([lesson, ...(lessons || [])]);
@@ -390,7 +395,7 @@ export function JourneyLogSection({ data, onChange, trades, onOpenTrade, lessons
             label={[filters.tag && tagById[filters.tag] ? tagById[filters.tag].name : "", filters.mood ? (LOG_MOODS.find((m) => m.v === filters.mood) || {}).icon : "", filters.q ? `"${filters.q}"` : ""].filter(Boolean).join(" · ")} />
         </Suspense>
       ) : null}
-      {composerOpen ? <Composer draft={draft} setDraft={setDraft} tags={tags} trades={trades} editing={!!editingId} onSave={save} onCancel={cancel} boxRef={boxRef} /> : null}
+      {composerOpen ? <Composer draft={draft} setDraft={setDraft} tags={tags} trades={trades} editing={!!editingId} onSave={save} onCancel={cancel} boxRef={boxRef} kept={kept} /> : null}
       {showTags ? <TagManager tags={tags} entries={entries} onChange={(next) => onChange({ ...data, tags: next })} onClose={() => setShowTags(false)} /> : null}
 
       {view === "calendar" ? (

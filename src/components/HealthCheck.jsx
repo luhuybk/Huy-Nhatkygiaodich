@@ -1,13 +1,26 @@
 import { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Filter, HardDrive, ShieldCheck, Stethoscope, Wand2 } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, Filter, HardDrive, ShieldCheck, Stethoscope, Wand2 } from "lucide-react";
 import { DangerConfirmButton, StatCard } from "./ui.jsx";
 import { dateKey, journalHealth, symbolFixLists, symbolFixPlan } from "../lib/helpers.js";
 import { collectImagePaths, listStoredImages, deleteStoredImages } from "../lib/storage.js";
 import { buildLinkIndex, linkDuplicates } from "../lib/linkIndex.js";
+import { useStaleOpen } from "../lib/staleOpen.js";
 
 const MAX_LISTED = 60;
 
-function TradeList({ ids, trades, onOpenTrade }) {
+// Đầu mục bấm để mở / gập. Không là <button> được vì bên trong còn nút khác; bàn phím thì Enter hoặc phím cách.
+function RowHead({ open, onToggle, children }) {
+  return (
+    <div className="health-head" role="button" tabIndex={0} aria-expanded={open} onClick={onToggle}
+      onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onToggle(); } }}>
+      {open ? <ChevronDown size={13} color="var(--text-dim)" /> : <ChevronRight size={13} color="var(--text-dim)" />}
+      {children}
+    </div>
+  );
+}
+
+// notes: Map id lệnh → chữ ghi thêm ở cuối dòng.
+function TradeList({ ids, trades, notes, onOpenTrade }) {
   const byId = useMemo(() => new Map((trades || []).map((t) => [t.id, t])), [trades]);
   const rows = ids.map((id) => byId.get(id)).filter(Boolean)
     .sort((a, b) => (dateKey(b) || "").localeCompare(dateKey(a) || ""));
@@ -19,7 +32,7 @@ function TradeList({ ids, trades, onOpenTrade }) {
           <span className="mono">{dateKey(t) || "—"}</span>
           <b>{t.symbol || "—"}</b>
           <span className="err-note">{t.account || "chưa gán tài khoản"}</span>
-          {t.setup ? <span className="err-note">· {t.setup}</span> : null}
+          {notes ? <span className="health-note">{notes.get(t.id)}</span> : t.setup ? <span className="err-note">· {t.setup}</span> : null}
         </button>
       ))}
       {rows.length > shown.length ? (
@@ -33,20 +46,17 @@ function CheckRow({ check, trades, onOpenTrade, onGoToJournal }) {
   const [open, setOpen] = useState(false);
   return (
     <div className={`health-row health-${check.tone}`}>
-      <div className="health-head" onClick={() => setOpen((v) => !v)}>
-        {open ? <ChevronDown size={13} color="var(--text-dim)" /> : <ChevronRight size={13} color="var(--text-dim)" />}
+      <RowHead open={open} onToggle={() => setOpen((v) => !v)}>
         <span className="health-label">{check.label}</span>
         <span className={`health-count health-count-${check.tone}`}>{check.ids.length}</span>
-        {check.filter ? (
-          <span onClick={(e) => e.stopPropagation()}>
-            <button type="button" className="btn btn-ghost" onClick={() => onGoToJournal(check.filter)}>
-              <Filter size={12} /> Lọc ở Nhật ký
-            </button>
-          </span>
-        ) : null}
-      </div>
+        <span onClick={(e) => e.stopPropagation()}>
+          <button type="button" className="btn btn-ghost" onClick={() => onGoToJournal({ ids: check.ids, short: check.short })}>
+            <Filter size={12} /> Lọc ở Nhật ký
+          </button>
+        </span>
+      </RowHead>
       <p className="health-hint">{check.hint}</p>
-      {open ? <TradeList ids={check.ids} trades={trades} onOpenTrade={onOpenTrade} /> : null}
+      {open ? <TradeList ids={check.ids} trades={trades} notes={check.notes} onOpenTrade={onOpenTrade} /> : null}
     </div>
   );
 }
@@ -101,38 +111,39 @@ function SymbolFix({ trades, resources, onUpdateTrades, onResourcesChange, lists
   );
 }
 
-// Link ảnh dán trùng giữa các lệnh / setup — thường là dán nhầm. Chỉ liệt kê, không tự sửa: chỉ người
-// dùng biết chỗ nào đúng. Chỗ nào là lệnh thì bấm để mở lệnh đó ra sửa.
-function LinkDupCheck({ allData, trades, onOpenTrade }) {
-  const groups = useMemo(() => linkDuplicates(buildLinkIndex(allData)), [allData.trades, allData.missedSetups, allData.skippedSetups, allData.setupVariants, allData.lessons, allData.problemLogs, allData.newsLogs, allData.setupLibrary]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [open, setOpen] = useState(false);
+// Ảnh dán trùng giữa các lệnh / setup. Chỉ liệt kê, không tự sửa: chỉ người dùng biết bên nào đúng.
+// wrong = một ảnh nằm ở hai lệnh khác mã, gần như chắc dán nhầm: mở sẵn. Phần còn lại đa số là cố ý: gập.
+function LinkDupCheck({ groups, wrong, trades, onOpenTrade }) {
+  const [open, setOpen] = useState(!!wrong);
   const byId = useMemo(() => new Map((trades || []).map((t) => [t.id, t])), [trades]);
   if (!groups.length) return null;
   return (
-    <div className="health-row health-warn">
-      <div className="health-head" onClick={() => setOpen((v) => !v)}>
-        {open ? <ChevronDown size={13} color="var(--text-dim)" /> : <ChevronRight size={13} color="var(--text-dim)" />}
-        <span className="health-label">Link ảnh dán trùng ở nhiều chỗ</span>
-        <span className="health-count health-count-warn">{groups.length}</span>
-      </div>
+    <div className={`health-row ${wrong ? "health-loss" : ""}`}>
+      <RowHead open={open} onToggle={() => setOpen((v) => !v)}>
+        <span className="health-label">{wrong ? "Ảnh của mã khác, gần như chắc dán nhầm" : "Ảnh dùng ở nhiều chỗ"}</span>
+        <span className={`health-count ${wrong ? "health-count-loss" : ""}`}>{groups.length}</span>
+      </RowHead>
       <p className="health-hint">
-        Cùng một link TradingView nằm ở hai chỗ thường là dán nhầm — VD ảnh thoát lệnh lại là ảnh vào lệnh, hay ảnh của
-        lệnh khác. Bấm vào lệnh để mở ra sửa. Bài học dùng lại ảnh của chính lệnh nó gắn vào thì không tính.
+        {wrong
+          ? "Mỗi hàng là một ảnh chart đang nằm ở các lệnh khác mã nhau. Mở ảnh xem là chart của mã nào, rồi bấm vào lệnh dán nhầm để thay ảnh."
+          : "Một ảnh nằm ở hai lệnh cùng mã, hoặc được dùng lại ở bài học, setup miss / skip, setup mẫu. Phần lớn là cố ý, lướt qua cho chắc. Lệnh có ảnh vào cũng là ảnh thoát thì không tính."}
       </p>
       {open ? (
-        <div className="health-list">
+        <div className={`health-list ${wrong ? "health-list-all" : ""}`}>
           {groups.slice(0, MAX_LISTED).map((g) => (
             <div key={g.key} className="health-dup">
-              <a className="health-dup-link mono" href={g.link} target="_blank" rel="noopener noreferrer">{g.link}</a>
+              <a className="health-dup-link" href={g.link} target="_blank" rel="noopener noreferrer"><ExternalLink size={12} /> Xem ảnh</a>
               {g.entries.map((e) => {
                 const t = e.tradeId ? byId.get(e.tradeId) : null;
-                const text = <><b>{e.place}</b> · {e.part}</>;
-                return t && onOpenTrade ? (
-                  <button key={`${e.owner}|${e.part}`} type="button" className="health-trade" onClick={() => onOpenTrade(t)}>{text}</button>
-                ) : <p key={`${e.owner}|${e.part}`} className="health-stale">{text}</p>;
+                return t ? (
+                  <button key={`${e.owner}|${e.part}`} type="button" className="health-trade" title={`Mở lệnh ${e.code} ${t.symbol || ""}`} onClick={() => onOpenTrade(t)}>
+                    <span className="mono">{e.code}</span><b>{t.symbol || "—"}</b><span className="err-note">{e.part}</span><ChevronRight size={13} />
+                  </button>
+                ) : <p key={`${e.owner}|${e.part}`} className="health-stale"><b>{e.place}</b> · {e.part}</p>;
               })}
             </div>
           ))}
+          {groups.length > MAX_LISTED ? <p className="field-hint">…và {groups.length - MAX_LISTED} ảnh nữa.</p> : null}
         </div>
       ) : null}
     </div>
@@ -148,18 +159,21 @@ const MAX_ORPHANS_SHOWN = 40;
 
 // Kho ảnh chưa bao giờ được dọn. Cố tình KHÔNG tự quét và KHÔNG tự xóa: quét cần đọc toàn bộ
 // dữ liệu, còn xóa nhầm một tấm ảnh là mất hẳn — nên mỗi bước đều do bạn bấm.
-function ImageCleanup({ allData }) {
+const FRESH_MS = 2 * 86400000; // ảnh vừa tải lên có thể đang nằm trong form viết dở ở máy khác
+function ImageCleanup({ onScanData }) {
   const [state, setState] = useState(null); // { files, orphans, usedCount, totalBytes }
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
 
   const scan = async () => {
-    setBusy("scan"); setError(""); setDone("");
+    setBusy("scan"); setError(""); setDone(""); setState(null);
+    const all = await onScanData();
+    if (!all) { setError("Có phần dữ liệu chưa tải được (mạng lỗi) nên chưa quét, để khỏi xoá nhầm ảnh đang dùng. Tải lại trang rồi quét lại."); setBusy(""); return; }
     const res = await listStoredImages();
     if (res.error) { setError(res.error); setBusy(""); return; }
-    const used = collectImagePaths(allData);
-    const orphans = res.files.filter((f) => !used.has(f.path));
+    const used = collectImagePaths(all);
+    const orphans = res.files.filter((f) => !used.has(f.path) && !(Date.now() - Date.parse(f.createdAt) < FRESH_MS));
     setState({
       files: res.files,
       orphans,
@@ -183,9 +197,9 @@ function ImageCleanup({ allData }) {
     <div className="health-row" style={{ borderLeftColor: "var(--accent)" }}>
       <div className="health-head" style={{ cursor: "default" }}>
         <HardDrive size={14} color="var(--accent)" />
-        <b>Ảnh mồ côi trong kho</b>
+        <b>Ảnh thừa trong kho</b>
         <span className="err-note">
-          Xóa một lệnh hay đổi ảnh khác thì file cũ vẫn nằm lại trong kho — không còn gì trỏ tới, cũng không hiện ở đâu.
+          Xóa một lệnh hay đổi ảnh khác thì ảnh cũ vẫn nằm lại trong kho, dù không còn chỗ nào dùng tới.
         </span>
       </div>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 8 }}>
@@ -194,16 +208,16 @@ function ImageCleanup({ allData }) {
         </button>
         {state ? (
           <span className="err-note">
-            {state.files.length} file trong kho · {state.usedCount} còn dùng ·{" "}
+            {state.files.length} ảnh trong kho · {state.usedCount} còn dùng ·{" "}
             <b style={{ color: state.orphans.length ? "var(--loss)" : "var(--win)" }}>
-              {state.orphans.length} mồ côi
+              {state.orphans.length} thừa
             </b>
             {state.orphans.length ? ` (${fmtBytes(state.totalBytes)})` : ""}
           </span>
         ) : null}
         {state && state.orphans.length ? (
           <DangerConfirmButton
-            label={busy === "del" ? "Đang xóa..." : `Xóa ${state.orphans.length} ảnh mồ côi`}
+            label={busy === "del" ? "Đang xóa..." : `Xóa ${state.orphans.length} ảnh thừa`}
             confirmLabel="Bấm lần nữa — xóa hẳn, không hoàn tác"
             onConfirm={purge} />
         ) : null}
@@ -236,12 +250,20 @@ function ImageCleanup({ allData }) {
   );
 }
 
-export function HealthCheckPage({ trades, resources, setupErrors, skills, filterPresets, allData, onOpenTrade, onGoToJournal, onUpdateTrades, onResourcesChange, symbolLists, onChangeSymbolLists }) {
+export function HealthCheckPage({ trades, resources, setupErrors, skills, filterPresets, allData, onImageScanData, onOpenTrade, onEditTrade, onGoToJournal, onUpdateTrades, onResourcesChange, symbolLists, onChangeSymbolLists }) {
+  const stale = useStaleOpen(trades, resources);
   const h = useMemo(
-    () => journalHealth(trades, resources, setupErrors, filterPresets, skills),
-    [trades, resources, setupErrors, filterPresets, skills]
+    () => journalHealth(trades, resources, setupErrors, filterPresets, skills, stale.rows),
+    [trades, resources, setupErrors, filterPresets, skills, stale]
   );
   const hard = h.checks.filter((c) => c.tone === "loss").reduce((n, c) => n + c.ids.length, 0);
+  const dups = useMemo(() => linkDuplicates(buildLinkIndex(allData)), [allData.trades, allData.missedSetups, allData.skippedSetups, allData.setupVariants, allData.lessons, allData.problemLogs, allData.newsLogs, allData.setupLibrary]); // eslint-disable-line react-hooks/exhaustive-deps
+  const wrongDups = dups.filter((g) => g.wrong);
+  const problems = h.problems + wrongDups.length;
+  // Lệnh có vẻ đã đóng thì mở thẳng form để điền; mục khác mở phần chi tiết để xem.
+  const row = (c) => (
+    <CheckRow key={c.id} check={c} trades={trades} onOpenTrade={c.id === "staleOpen" ? onEditTrade : onOpenTrade} onGoToJournal={onGoToJournal} />
+  );
 
   return (
     <div>
@@ -254,10 +276,15 @@ export function HealthCheckPage({ trades, resources, setupErrors, skills, filter
         <StatCard label="Lệnh trong nhật ký" value={h.total} sub={`${h.closed} lệnh đã đóng`} />
         <StatCard label="Vấn đề làm sai số liệu" value={hard + h.fx.length} tone={hard + h.fx.length ? "loss" : "win"}
           sub={hard + h.fx.length ? "cần sửa trước khi tin vào báo cáo" : "không có"} />
-        <StatCard label="Tổng mục cần xử lý" value={h.problems} tone={h.problems ? "" : "win"} />
+        <StatCard label="Tổng mục cần xử lý" value={problems} tone={problems ? "" : "win"} />
       </div>
+      {stale.failed ? (
+        <p className="field-hint" style={{ marginBottom: 12 }}>
+          Chưa đọc được bảng của sàn nên chưa đối chiếu được {stale.failed} lệnh mở quá 30 ngày. Mở lại trang này để thử lại.
+        </p>
+      ) : null}
 
-      {h.problems === 0 ? (
+      {problems === 0 && !stale.failed ? (
         <div className="health-ok">
           <ShieldCheck size={16} />
           <span>Không tìm thấy vấn đề nào ở dữ liệu nhật ký. Mọi lệnh đều đủ dữ liệu để vào thống kê.</span>
@@ -279,13 +306,13 @@ export function HealthCheckPage({ trades, resources, setupErrors, skills, filter
         </div>
       ) : null}
 
-      {h.checks.map((c) => (
-        <CheckRow key={c.id} check={c} trades={trades} onOpenTrade={onOpenTrade} onGoToJournal={onGoToJournal} />
-      ))}
+      {h.checks.filter((c) => c.tone === "loss").map(row)}
+      <LinkDupCheck wrong groups={wrongDups} trades={trades} onOpenTrade={onOpenTrade} />
+      {h.checks.filter((c) => c.tone !== "loss").map(row)}
 
       {onUpdateTrades ? <SymbolFix trades={trades} resources={resources} onUpdateTrades={onUpdateTrades} onResourcesChange={onResourcesChange} lists={symbolLists} onChangeLists={onChangeSymbolLists} /> : null}
 
-      <LinkDupCheck allData={allData} trades={trades} onOpenTrade={onOpenTrade} />
+      <LinkDupCheck groups={dups.filter((g) => !g.wrong)} trades={trades} onOpenTrade={onOpenTrade} />
 
       {h.stale.length ? (
         <div className="health-row health-warn">
@@ -303,7 +330,7 @@ export function HealthCheckPage({ trades, resources, setupErrors, skills, filter
       ) : null}
 
       <h4 className="block-title" style={{ marginTop: 22 }}>Kho ảnh</h4>
-      <ImageCleanup allData={allData} />
+      <ImageCleanup onScanData={onImageScanData} />
     </div>
   );
 }

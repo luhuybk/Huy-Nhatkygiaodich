@@ -9,7 +9,7 @@
 // - Thay đổi đưa về đúng bước ngay trước (đóng hộp chi tiết, lưu form xong về Nhật ký, bấm lại tab
 //   cũ) thì LÙI lịch sử thay vì thêm bước — để Back sau đó không mở lại thứ vừa đóng.
 // - Gom các thay đổi trong cùng một nhịp (VD đổi nhóm + tab con cùng lúc) thành một bước.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { readLocalUi, writeLocalUi } from "./helpers.js";
 import { discardActiveDraft } from "./tradeDraft.js";
 
@@ -21,6 +21,36 @@ let restoring = null; // { view, tabs }
 let currentView = "";
 let userTabChange = false;
 let schedule = () => {};
+
+// Chỗ cuộn của từng bước: mở trang mới thì từ đầu trang; Back, hoặc lưu form xong, thì về đúng chỗ đang đọc.
+const BOXES = ["body", "table-wrap-sticky"]; // cả trang, và bảng Nhật ký cuộn riêng trong khung của nó
+function restoreScroll(spots, done) {
+  if (!spots) {
+    const body = document.querySelector(`.${BOXES[0]}`);
+    if (body) body.scrollTop = 0;
+    if (done) done();
+    return;
+  }
+  let left = 60, still = 0; // trang nạp chậm thì chờ tối đa khoảng 1 giây
+  const quit = () => { left = 0; };
+  const events = ["wheel", "touchstart", "mousedown", "keydown"]; // người dùng đã động tay thì thôi
+  events.forEach((n) => window.addEventListener(n, quit, { once: true, passive: true }));
+  const step = () => {
+    const ok = BOXES.every((c, i) => {
+      const want = spots[i] || (i ? null : [0, 0]);
+      if (!want) return true;
+      const el = document.querySelector(`.${c}`);
+      if (!el) return false;
+      [el.scrollTop, el.scrollLeft] = want;
+      return Math.abs(el.scrollTop - want[0]) < 2;
+    });
+    still = ok ? still + 1 : 0;
+    if (still < 6 && left-- > 0) { requestAnimationFrame(step); return; }
+    events.forEach((n) => window.removeEventListener(n, quit));
+    if (done) done();
+  };
+  step();
+}
 
 const okValue = (v, allowed) => v !== undefined && v !== null && (!allowed || allowed.includes(v));
 
@@ -56,7 +86,16 @@ export function useNavTab(key, fallback, opts = {}) {
     userTabChange = true;
     setValue(v);
   }, []);
-  return [value, set];
+  return [value, set, setValue];
+}
+
+// Ô lọc của một trang phân tích: bấm sang trang khác rồi Back thì còn nguyên, vào lại từ menu thì trống. Đổi ô lọc chỉ cập
+// nhật bước hiện tại, không thêm bước Back. Trả [danh sách giá trị lúc trang mở ra, hàm ghi danh sách mới].
+export function useKeptFilters(key) {
+  const [kept, , setKept] = useNavTab(key, "");
+  const [first] = useState(() => (kept ? JSON.parse(kept) : []));
+  useEffect(() => () => openNavTab(key, ""), [key]);
+  return [first, useCallback((list) => setKept(JSON.stringify(list)), [setKept])];
 }
 
 const tabsSnapshot = () => {
@@ -69,7 +108,7 @@ const coreOf = (e) => (e ? `${e.view}|${e.trade || ""}` : "");
 
 // isModalDirty: hàm báo đang có hộp form (bài học, vấn đề, kế hoạch…) gõ dở — Back sẽ hỏi lại trước khi rời.
 export function useBackNav({ view, setView, viewingTrade, setViewingTrade, editing, trades, onNavigate, isModalDirty }) {
-  const histRef = useRef({ stack: [], pos: -1, ignorePop: 0, timer: 0 });
+  const histRef = useRef({ stack: [], pos: -1, ignorePop: 0, timer: 0, popped: false });
   const formDirtyRef = useRef(false);
   const latest = useRef({});
   currentView = view;
@@ -83,6 +122,7 @@ export function useBackNav({ view, setView, viewingTrade, setViewingTrade, editi
     const key = keyOf(entry);
     const here = h.stack[h.pos];
     const byUser = userTabChange || coreOf(entry) !== coreOf(here);
+    if (here && here.view === entry.view) entry.scroll = here.scroll;
     userTabChange = false;
     if (here && keyOf(here) === key) return;
     const state = (pos) => ({ tjView: entry.view, tjTrade: entry.trade, tjTabs: entry.tabs, tjPos: pos });
@@ -100,9 +140,9 @@ export function useBackNav({ view, setView, viewingTrade, setViewingTrade, editi
       window.history.back();
       return;
     }
-    // Đang ở bước "chi tiết lệnh" mà chuyển hẳn sang trang khác (VD bấm Sửa trong hộp chi tiết):
-    // thay bước đó, khỏi để Back mở lại hộp chi tiết giữa đường.
-    const replace = here && here.trade && !entry.trade && here.view !== entry.view;
+    // Đang ở bước "chi tiết lệnh" mà chuyển hẳn sang trang khác (VD bấm Sửa trong hộp chi tiết): thay bước đó, khỏi để
+    // Back mở lại hộp chi tiết giữa đường. Lướt sang lệnh trước / sau trong hộp cũng thay, để Back một lần là về danh sách.
+    const replace = here && here.trade && (here.view === entry.view) === !!entry.trade;
     if (!replace) h.pos += 1;
     h.stack = [...h.stack.slice(0, h.pos), entry];
     if (replace) window.history.replaceState(state(h.pos), "");
@@ -117,6 +157,30 @@ export function useBackNav({ view, setView, viewingTrade, setViewingTrade, editi
   schedule = later;
 
   useEffect(() => { later(); }, [view, viewingTrade && viewingTrade.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Đổi trang làm nội dung co lại, trình duyệt tự kéo chỗ cuộn rồi bắn thêm một sự kiện cuộn trước khi bước mới kịp ghi —
+  // lúc đó currentView đã khác trang của bước đang đứng nên bỏ qua.
+  useEffect(() => {
+    const onScroll = (e) => {
+      const here = histRef.current.stack[histRef.current.pos];
+      const i = e.target.classList ? BOXES.findIndex((c) => e.target.classList.contains(c)) : -1;
+      if (i < 0 || !here || here.view !== currentView) return;
+      here.scroll = Object.assign([], here.scroll, { [i]: [e.target.scrollTop, e.target.scrollLeft] });
+    };
+    document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    return () => document.removeEventListener("scroll", onScroll, { capture: true });
+  }, []);
+  const lastView = useRef(view);
+  useLayoutEffect(() => {
+    if (lastView.current === view) return;
+    lastView.current = view;
+    const h = histRef.current;
+    const back = h.popped ? h.stack[h.pos] : null;
+    h.popped = false;
+    const after = h.after;
+    h.after = null;
+    restoreScroll(back && back.scroll, after);
+  }, [view]);
 
   useEffect(() => {
     const onPop = (e) => {
@@ -147,7 +211,9 @@ export function useBackNav({ view, setView, viewingTrade, setViewingTrade, editi
       const trade = st.tjTrade ? (cur.trades || []).find((x) => x.id === st.tjTrade) || null : null;
       const tabValues = st.tjTabs || {};
       h.pos = pos;
-      h.stack[pos] = { view: nextView, trade: trade ? trade.id : "", tabs: tabValues };
+      const old = h.stack[pos];
+      h.stack[pos] = { view: nextView, trade: trade ? trade.id : "", tabs: tabValues, scroll: old && old.view === nextView ? old.scroll : undefined };
+      h.popped = nextView !== cur.view;
       restoring = { view: nextView, tabs: tabValues };
       formDirtyRef.current = false;
       // Tab của trang đang mở thì đặt thẳng; trang sắp mở sẽ tự lấy từ `restoring`.
@@ -163,5 +229,18 @@ export function useBackNav({ view, setView, viewingTrade, setViewingTrade, editi
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
-  return formDirtyRef;
+  // Rời form sau khi lưu / hủy: lùi đúng một bước, để trang cũ lấy lại cả tab lẫn chỗ cuộn. Không có bước trước (vừa tải
+  // lại trang ngay ở form), hoặc cần về đúng trang khác, thì sang `fallback`. `after` chạy khi trang cũ đã hiện xong.
+  const leaveForm = useCallback((fallback, { only = false, after = null } = {}) => {
+    const h = histRef.current;
+    const here = h.stack[h.pos];
+    const prev = h.stack[h.pos - 1];
+    formDirtyRef.current = false;
+    h.after = after;
+    const canBack = !h.timer && here && here.view === "form" && prev && prev.view !== "form" && (!only || prev.view === fallback);
+    if (canBack) window.history.back();
+    else latest.current.setView(fallback);
+  }, []);
+
+  return { formDirtyRef, leaveForm };
 }

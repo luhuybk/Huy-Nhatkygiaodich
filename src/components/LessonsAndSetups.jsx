@@ -1,9 +1,12 @@
-import { useState, useMemo, useRef, useLayoutEffect, Suspense, lazy } from "react";
+import { useState, useEffect, useMemo, useRef, useLayoutEffect, Suspense, lazy } from "react";
+import { useFormDraft } from "../lib/formDraft.js";
+import { usePutItem } from "../lib/putItem.js";
 import { useNavTab } from "../lib/useBackNav.js";
-import { Pencil, Layers, Filter, Plus, BookOpen, ClipboardList, ChevronDown, ChevronRight, Wrench, Newspaper, Eye, EyeOff, SkipForward, Shapes, Dumbbell, Map as MapIcon, SquareArrowOutUpRight, TrendingUp, CalendarRange, Printer } from "lucide-react";
+import { Pencil, Layers, Filter, Plus, BookOpen, ClipboardList, ChevronDown, ChevronRight, Wrench, Newspaper, Eye, EyeOff, SkipForward, Shapes, Dumbbell, Map as MapIcon, SquareArrowOutUpRight, TrendingUp, CalendarRange, Printer, X } from "lucide-react";
 import { ChecklistEditor, ChipSelect, ConfirmButton, DangerConfirmButton, Field, FilterShell, FormModal, IdSelect, ImageOrLink, MultiChipSelect, MultiImageOrLink, ImagePreviewStrip as Strip, ResourceSelect, NoteText, ShotGallery, SymbolInput, clickOrDouble } from "./ui.jsx";
 import { MAJOR_CURRENCIES, REVIEW_DIRECTIONS } from "../lib/constants.js";
-import { applyLessonFilters, countByLevel, fmtR, groupByLevel, groupByMonth, groupByReason, missedVsPerformance, readLocalUi, writeLocalUi, lessonLevel, lessonLevelMeta, LESSON_LEVELS, applyMissSkipFilters, countPendingWatch, groupBySetup, watchState, WATCH_FILTERS, applyNewsLogFilters, applyProblemLogFilters, emptyLesson, emptyMissed, emptyNewsLog, emptyProblemLog, emptySetupDef, emptySetupVariant, emptySkipped, emptyVariant, variantDesc, variantNoteRest, lessonAttachments, lessonTitle, LESSON_MAX_IMAGES, MISS_MAX_IMAGES, NEWS_MAX_IMAGES, PROBLEM_MAX_IMAGES, SKIP_MAX_IMAGES, VARIANT_MAX_IMAGES, startOfWeek, todayStr, uid, canonicalSymbol, ISSUE_STATUS, tradeIssues, PROBLEM_RESULTS, PROBLEM_STAGES, emptyProblemRound, problemRounds, problemStage, problemStageMeta } from "../lib/helpers.js";
+import { applyLessonFilters, computeResult, countByLevel, dateKey, fmtR, textFinder, groupByLevel, groupByMonth, groupByReason, missedVsPerformance, readLocalUi, writeLocalUi, lessonLevel, lessonLevelMeta, LESSON_LEVELS, applyMissSkipFilters, countPendingWatch, groupBySetup, watchState, WATCH_FILTERS, applyNewsLogFilters, applyProblemLogFilters, emptyLesson, emptyMissed, emptyNewsLog, emptyProblemLog, emptySetupDef, emptySetupVariant, emptySkipped, emptyVariant, variantDesc, variantNoteRest, lessonAttachments, lessonTitle, LESSON_MAX_IMAGES, MISS_MAX_IMAGES, NEWS_MAX_IMAGES, PROBLEM_MAX_IMAGES, SKIP_MAX_IMAGES, VARIANT_MAX_IMAGES, startOfWeek, todayStr, uid, canonicalSymbol, ISSUE_STATUS, tradeIssues, PROBLEM_RESULTS, PROBLEM_STAGES, emptyProblemRound, problemRounds, problemStage, problemStageMeta, openTradeIssues } from "../lib/helpers.js";
+import { lessonFromTrade, pendingNotes, searchNotes, tradeNotes } from "../lib/lessonNotes.js";
 
 const ProcessImprovementSection = lazy(() => import("./ProcessImprovement.jsx").then((m) => ({ default: m.ProcessImprovementSection })));
 const SkillsPage = lazy(() => import("./Skills.jsx").then((m) => ({ default: m.SkillsPage })));
@@ -231,6 +234,8 @@ export function MissedSetupsSection({ items, resources, onChange }) {
   const [error, setError] = useState("");
   const [filters, setFilters] = useState({});
   const [modalOpen, setModalOpen] = useState(false);
+  const draft = useFormDraft(`missed:${form.id || "new"}`, form, setForm, modalOpen);
+  const put = usePutItem(items, form.id);
   const setF = (k) => (v) => setForm((p) => ({ ...p, [k]: v }));
   // Mã đã dùng ở đâu đó thì giữ đúng cách viết đó khi chuẩn hoá ô Symbol.
   const knownSymbols = useMemo(() => [...resources.symbols, ...items.map((n) => n.symbol)], [resources.symbols, items]);
@@ -244,8 +249,7 @@ export function MissedSetupsSection({ items, resources, onChange }) {
     if (!form.symbol.trim()) { setError("Nhập symbol trước đã."); return; }
     setError("");
     const payload = { ...form, symbol: canonicalSymbol(form.symbol, knownSymbols), id: form.id || uid() };
-    const exists = items.some((n) => n.id === payload.id);
-    onChange(exists ? items.map((n) => (n.id === payload.id ? payload : n)) : [...items, payload]);
+    draft.saved(onChange(put(payload)));
     setModalOpen(false);
     setForm(emptyMissed());
   };
@@ -271,7 +275,7 @@ export function MissedSetupsSection({ items, resources, onChange }) {
       ) : null}
       {printing ? <MissSkipPrint kind="missed" items={filtered} filters={filters} onClose={() => setPrinting(false)} /> : null}
       {modalOpen ? (
-        <FormModal title={form.id ? "Sửa setup bị miss" : "Thêm setup bị miss"} onClose={closeModal} linkOwner={`missed:${form.id || "new"}`}>
+        <FormModal title={form.id ? "Sửa setup bị miss" : "Thêm setup bị miss"} onClose={closeModal} draft={draft} linkOwner={`missed:${form.id || "new"}`}>
           <div className="grid-3">
             <Field label="Symbol">
               <SymbolInput value={form.symbol} onChange={setF("symbol")} known={knownSymbols} listId="symbol-suggestions-miss" />
@@ -358,6 +362,8 @@ export function SkippedSetupsSection({ items, resources, onChange }) {
   const [error, setError] = useState("");
   const [filters, setFilters] = useState({});
   const [modalOpen, setModalOpen] = useState(false);
+  const draft = useFormDraft(`skipped:${form.id || "new"}`, form, setForm, modalOpen);
+  const put = usePutItem(items, form.id);
   const setF = (k) => (v) => setForm((p) => ({ ...p, [k]: v }));
   // Mã đã dùng ở đâu đó thì giữ đúng cách viết đó khi chuẩn hoá ô Symbol.
   const knownSymbols = useMemo(() => [...resources.symbols, ...items.map((n) => n.symbol)], [resources.symbols, items]);
@@ -371,8 +377,7 @@ export function SkippedSetupsSection({ items, resources, onChange }) {
     if (!form.symbol.trim()) { setError("Nhập symbol trước đã."); return; }
     setError("");
     const payload = { ...form, symbol: canonicalSymbol(form.symbol, knownSymbols), id: form.id || uid() };
-    const exists = items.some((n) => n.id === payload.id);
-    onChange(exists ? items.map((n) => (n.id === payload.id ? payload : n)) : [...items, payload]);
+    draft.saved(onChange(put(payload)));
     setModalOpen(false);
     setForm(emptySkipped());
   };
@@ -398,7 +403,7 @@ export function SkippedSetupsSection({ items, resources, onChange }) {
       ) : null}
       {printing ? <MissSkipPrint kind="skipped" items={filtered} filters={filters} onClose={() => setPrinting(false)} /> : null}
       {modalOpen ? (
-        <FormModal title={form.id ? "Sửa setup bị skip" : "Thêm setup bị skip"} onClose={closeModal} linkOwner={`skipped:${form.id || "new"}`}>
+        <FormModal title={form.id ? "Sửa setup bị skip" : "Thêm setup bị skip"} onClose={closeModal} draft={draft} linkOwner={`skipped:${form.id || "new"}`}>
           <div className="grid-3">
             <Field label="Symbol">
               <SymbolInput value={form.symbol} onChange={setF("symbol")} known={knownSymbols} listId="symbol-suggestions-skip" />
@@ -485,6 +490,8 @@ export function SetupVariantsSection({ items, resources, onChange }) {
   const [error, setError] = useState("");
   const [filters, setFilters] = useState({});
   const [modalOpen, setModalOpen] = useState(false);
+  const draft = useFormDraft(`variant:${form.id || "new"}`, form, setForm, modalOpen);
+  const put = usePutItem(items, form.id);
   const setF = (k) => (v) => setForm((p) => ({ ...p, [k]: v }));
   // Mã đã dùng ở đâu đó thì giữ đúng cách viết đó khi chuẩn hoá ô Symbol.
   const knownSymbols = useMemo(() => [...resources.symbols, ...items.map((n) => n.symbol)], [resources.symbols, items]);
@@ -497,8 +504,7 @@ export function SetupVariantsSection({ items, resources, onChange }) {
     if (!form.symbol.trim()) { setError("Nhập symbol trước đã."); return; }
     setError("");
     const payload = { ...form, symbol: canonicalSymbol(form.symbol, knownSymbols), id: form.id || uid() };
-    const exists = items.some((n) => n.id === payload.id);
-    onChange(exists ? items.map((n) => (n.id === payload.id ? payload : n)) : [...items, payload]);
+    draft.saved(onChange(put(payload)));
     setModalOpen(false);
     setForm(emptyVariant());
   };
@@ -525,7 +531,7 @@ export function SetupVariantsSection({ items, resources, onChange }) {
         <button type="button" className="btn btn-primary" onClick={openNew}><Plus size={15} /> Thêm biến thể</button>
       </div>
       {modalOpen ? (
-        <FormModal title={form.id ? "Sửa setup biến thể" : "Thêm setup biến thể"} onClose={closeModal} linkOwner={`variant:${form.id || "new"}`}>
+        <FormModal title={form.id ? "Sửa setup biến thể" : "Thêm setup biến thể"} onClose={closeModal} draft={draft} linkOwner={`variant:${form.id || "new"}`}>
           <div className="grid-3">
             <Field label="Symbol">
               <SymbolInput value={form.symbol} onChange={setF("symbol")} known={knownSymbols} listId="symbol-suggestions-variant" />
@@ -723,7 +729,7 @@ export function LessonsFilterPanel({ filters, setFilters, resources }) {
   const clear = () => setFilters({});
   return (
     <FilterShell filters={filters} onClear={clear}
-      search={<input className="input filter-q" placeholder="Tìm theo symbol / nội dung..." value={filters.q || ""} onChange={(e) => set("q")(e.target.value)} />}>
+      search={<input className="input filter-q" placeholder="Tìm trong bài học, ghi chú lệnh..." value={filters.q || ""} onChange={(e) => set("q")(e.target.value)} />}>
       <ResourceSelect value={filters.category || ""} onChange={set("category")} options={resources.lessonCategories} placeholder="Danh mục" />
       <select className="input" value={filters.level || ""} onChange={(e) => set("level")(e.target.value)}>
         <option value="">Mọi cấp độ</option>
@@ -736,11 +742,99 @@ export function LessonsFilterPanel({ filters, setFilters, resources }) {
   );
 }
 
+function NoteFold({ open, onToggle, title, hint, children }) {
+  return (
+    <div className="ov-fold tn-fold">
+      <button type="button" className="ov-fold-btn" onClick={onToggle} aria-expanded={open}>
+        {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}<b>{title}</b><span>{hint}</span>
+      </button>
+      {open ? children : null}
+    </div>
+  );
+}
+
+// Một câu viết trong lệnh: chữ bên trái, mã lệnh (bấm để mở) và R bên phải, sau cùng là nút nếu có.
+function NoteRow({ t, onOpenTrade, tools, children }) {
+  const r = computeResult(t);
+  return (
+    <div className="tn-row">
+      <div className="tn-text">{children}</div>
+      <button type="button" className="lsn-trade-btn" title="Mở chi tiết lệnh này" onClick={() => onOpenTrade(t)}>
+        <SquareArrowOutUpRight size={11} /><span className="mono">{[t.code, t.symbol].filter(Boolean).join(" · ") || "Mở lệnh"}</span>
+      </button>
+      {r.status === "closed" ? <span className={`mono tn-r ${r.rr > 0 ? "text-win" : r.rr < 0 ? "text-loss" : ""}`}>{fmtR(r.rr)}</span> : <span className="tn-r text-dim">đang mở</span>}
+      {tools}
+    </div>
+  );
+}
+
+// Chữ đang tìm có trong ghi chú của những lệnh nào: thấy ngay chuyện gì cứ ghi đi ghi lại và nó đang tốn bao nhiêu R.
+function NoteSearch({ q, found, onOpenTrade }) {
+  const [open, setOpen] = useState(false);
+  const rs = found.map((x) => computeResult(x.t)).filter((r) => r.status === "closed");
+  const withR = rs.filter((r) => r.rr !== null);
+  const running = found.length - rs.length;
+  return (
+    <NoteFold open={open} onToggle={() => setOpen((v) => !v)} title={`“${q}”`}
+      hint={`có trong ghi chú của ${found.length} lệnh${withR.length ? `, tổng ${fmtR(withR.reduce((s, r) => s + r.rr, 0))}` : ""}${running ? ` (${running} lệnh đang mở chưa tính)` : ""}`}>
+      <div className="tn-list">
+        {found.map(({ t, hits }) => (
+          <NoteRow key={t.id} t={t} onOpenTrade={onOpenTrade}>
+            {hits.map((h, i) => <p key={i}><small>{h.label}</small>{h.parts[0]}<mark>{h.parts[1]}</mark>{h.parts[2]}</p>)}
+          </NoteRow>
+        ))}
+      </div>
+    </NoteFold>
+  );
+}
+
+// Câu bài học đã viết ngay trong lệnh mà chưa có bài riêng: đọc thẳng từ lệnh, bấm cấp mới thành bài (lib/lessonNotes.js).
+// Ngắn thì mở sẵn, dài thì gập; mỗi setup hiện vài câu mới nhất trước.
+const NOTES_SHOWN = 5;
+function PendingNotes({ notes, setups, onMake, onOpenTrade }) {
+  const [open, setOpen] = useState(null);
+  const [full, setFull] = useState(() => new Set());
+  const shown = open === null ? notes.length <= NOTES_SHOWN : open;
+  const groups = useMemo(() => groupBySetup(notes, setups, "date"), [notes, setups]);
+  return (
+    <NoteFold open={shown} onToggle={() => setOpen(!shown)} title="Ghi trong lệnh" hint={`${notes.length} câu bài học bạn viết trong lệnh, chưa có bài riêng`}>
+      <p className="field-hint tn-hint">
+        Bấm 1, 2 hoặc 3 là câu đó thành bài học ở cấp ấy, điền sẵn chữ, ảnh và lệnh. Ý nào đã có bài rồi thì mở bài đó, chọn lệnh ở ô "Liên kết tới lệnh" là câu ở đây tự ẩn.
+      </p>
+      {groups.map((g) => {
+        const list = full.has(g.setup) || g.list.length <= NOTES_SHOWN + 1 ? g.list : g.list.slice(0, NOTES_SHOWN);
+        return (
+          <section key={g.setup || "__none__"} className="tn-list">
+            <h4 className="tn-head">{g.setup || "Chưa ghi setup"} <span>{g.list.length} câu</span></h4>
+            {list.map(({ t, content }) => (
+              <NoteRow key={t.id} t={t} onOpenTrade={onOpenTrade} tools={(
+                <span className="lsn-pick">
+                  <span className="lsn-pick-label">Thành bài học cấp</span>
+                  {LESSON_LEVELS.map((L) => (
+                    <button key={L.id} type="button" className="lsn-pick-btn" title={`${L.label}: ${L.hint}`} aria-label={`Thành bài học cấp ${L.id}`} onClick={() => onMake(t, L.id)}>{L.id}</button>
+                  ))}
+                </span>
+              )}>
+                <NoteText text={content} />
+              </NoteRow>
+            ))}
+            {list.length < g.list.length ? (
+              <button type="button" className="link-btn tn-more" onClick={() => setFull((prev) => new Set(prev).add(g.setup))}>Xem thêm {g.list.length - list.length} câu</button>
+            ) : null}
+          </section>
+        );
+      })}
+    </NoteFold>
+  );
+}
+
 export function LessonsSection({ items, resources, trades, onChange, onOpenTrade }) {
   const [form, setForm] = useState(emptyLesson());
   const [error, setError] = useState("");
   const [filters, setFilters] = useState({});
   const [modalOpen, setModalOpen] = useState(false);
+  const draft = useFormDraft(`lesson:${form.id || "new"}`, form, setForm, modalOpen);
+  const put = usePutItem(items, form.id);
   const [expanded, setExpanded] = useState(() => new Set());
   const toggleExpand = (id) => setExpanded((prev) => {
     const next = new Set(prev);
@@ -751,7 +845,7 @@ export function LessonsSection({ items, resources, trades, onChange, onOpenTrade
   // Mã đã dùng ở đâu đó thì giữ đúng cách viết đó khi chuẩn hoá ô Symbol.
   const knownSymbols = useMemo(() => [...resources.symbols, ...trades.map((t) => t.symbol), ...items.map((n) => n.symbol)], [resources.symbols, trades, items]);
   const tradeItems = useMemo(
-    () => trades.map((t) => ({ id: t.id, name: `${t.symbol || "—"} · ${t.entryDate || "—"}` })),
+    () => trades.map((t) => ({ id: t.id, name: `${t.code ? `${t.code} · ` : ""}${t.symbol || "—"} · ${t.entryDate || "—"}` })),
     [trades]
   );
   const openNew = () => { setForm(emptyLesson()); setError(""); setModalOpen(true); };
@@ -762,13 +856,15 @@ export function LessonsSection({ items, resources, trades, onChange, onOpenTrade
     setError("");
     const cleanedImages = (form.images || []).filter((it) => (it.link && it.link.trim()) || it.image);
     const payload = { ...form, symbol: canonicalSymbol(form.symbol, knownSymbols), id: form.id || uid(), images: cleanedImages, link: "", image: "" };
-    const exists = items.some((n) => n.id === payload.id);
-    onChange(exists ? items.map((n) => (n.id === payload.id ? payload : n)) : [...items, payload]);
+    draft.saved(onChange(put(payload)));
     setModalOpen(false);
     setForm(emptyLesson());
   };
   const remove = (id) => { onChange(items.filter((n) => n.id !== id)); if (form.id === id) closeModal(); };
-  const filtered = useMemo(() => applyLessonFilters(items, filters), [items, filters]);
+  // Ghi chú viết trong lệnh, chữ gõ ở ô tìm dò luôn trong đó: cùng một luật khớp chữ với bài học (textFinder).
+  const noteIndex = useMemo(() => trades.map((t) => ({ t, notes: tradeNotes(t) })), [trades]);
+  const find = useMemo(() => textFinder(filters.q, [...items.flatMap((n) => [n.title, n.content]), ...noteIndex.flatMap((x) => x.notes.map((n) => n.text))]), [filters.q, items, noteIndex]);
+  const filtered = useMemo(() => applyLessonFilters(items, filters, find), [items, filters, find]);
   const groups = useMemo(() => groupByLevel(filtered), [filtered]);
   const shown = filtered.length;
   const [printing, setPrinting] = useState(false);
@@ -782,6 +878,26 @@ export function LessonsSection({ items, resources, trades, onChange, onOpenTrade
   const counts = useMemo(() => countByLevel(items), [items]);
   // Phân cấp ngay trên thẻ: cả đống bài học cũ chưa đánh dấu, mở form từng cái thì không ai làm.
   const setLevel = (id, level) => onChange(items.map((n) => (n.id === id ? { ...n, level } : n)));
+
+  // Lọc theo danh mục hay cấp thì chỉ còn chuyện của bài học, khỏi tìm trong lệnh.
+  const found = useMemo(() => (filters.category || filters.level ? null : searchNotes(noteIndex.filter(({ t }) => {
+    const d = dateKey(t);
+    return !(filters.from && d < filters.from) && !(filters.to && d > filters.to);
+  }), filters.q, find)), [noteIndex, filters, find]);
+  const pending = useMemo(() => applyLessonFilters(pendingNotes(trades, items), filters, find), [trades, items, filters, find]);
+  const [made, setMade] = useState(null); // bài vừa tạo từ một câu trong lệnh, còn kèm nút Hoàn tác
+  useEffect(() => {
+    if (!made) return undefined;
+    const k = setTimeout(() => setMade(null), 10000);
+    return () => clearTimeout(k);
+  }, [made]);
+  const make = (t, level) => {
+    // Bấm đúp: dòng vừa bấm đã rời nhóm nên cú thứ hai rơi trúng câu của lệnh kế tiếp.
+    if (made && Date.now() - made.at < 500) return;
+    const lesson = lessonFromTrade(t, level);
+    onChange([...items, lesson]);
+    setMade({ lesson, at: Date.now() });
+  };
 
   return (
     <div>
@@ -799,7 +915,7 @@ export function LessonsSection({ items, resources, trades, onChange, onOpenTrade
         </Suspense>
       ) : null}
       {modalOpen ? (
-        <FormModal title={form.id ? "Sửa bài học" : "Thêm bài học"} onClose={closeModal}
+        <FormModal title={form.id ? "Sửa bài học" : "Thêm bài học"} onClose={closeModal} draft={draft}
           linkOwner={[`lesson:${form.id || "new"}`, form.tradeId ? `trade:${form.tradeId}` : ""]}>
           <div className="grid-2">
             <Field label="Ngày">
@@ -844,6 +960,18 @@ export function LessonsSection({ items, resources, trades, onChange, onOpenTrade
         </FormModal>
       ) : null}
       <LessonsFilterPanel filters={filters} setFilters={setFilters} resources={resources} />
+      {!found ? null : found.length ? <NoteSearch q={filters.q.trim()} found={found} onOpenTrade={onOpenTrade} /> : (
+        <p className="field-hint tn-hint">Không lệnh nào có “{filters.q.trim()}” trong ghi chú.</p>
+      )}
+      {pending.length ? <PendingNotes notes={pending} setups={resources.setups} onMake={make} onOpenTrade={onOpenTrade} /> : null}
+      {made ? (
+        <div className="undo-toast tn-toast" role="status">
+          <span>Đã thành bài học cấp {made.lesson.level}: {lessonTitle(made.lesson)}</span>
+          <button type="button" className="undo-btn" onClick={() => { setMade(null); openEdit(items.find((n) => n.id === made.lesson.id) || made.lesson); }}>Sửa bài</button>
+          <button type="button" className="undo-btn" onClick={() => { setMade(null); remove(made.lesson.id); }}>Hoàn tác</button>
+          <button type="button" className="row-btn" onClick={() => setMade(null)} aria-label="Đóng"><X size={14} /></button>
+        </div>
+      ) : null}
       {counts[0] > 0 && !filters.level ? (
         <p className="field-hint" style={{ marginTop: 10 }}>
           Còn <b>{counts[0]} bài học chưa phân cấp</b> — bấm số 1/2/3 ngay trên thẻ là xong, không cần mở form.
@@ -900,7 +1028,7 @@ export function LessonsSection({ items, resources, trades, onChange, onOpenTrade
                           ) : null}
                           <span className="mono lsn-card-dim lsn-card-date">{n.date || "—"}</span>
                         </div>
-                        {n.content ? (
+                        {n.content && n.content.trim() !== lessonTitle(n) ? (
                           <>
                             <button type="button" className="var-card-more"
                               onClick={(e) => { e.stopPropagation(); toggleExpand(n.id); }}>
@@ -1189,6 +1317,8 @@ export function ProblemLogSection({ items, onChange, trades, onChangeTrades, onO
   const [error, setError] = useState("");
   const [filters, setFilters] = useState({});
   const [modalOpen, setModalOpen] = useState(false);
+  const draft = useFormDraft(`problem:${form.id || "new"}`, form, setForm, modalOpen);
+  const put = usePutItem(items, form.id);
   const [expanded, setExpanded] = useState(() => new Set());
   const [allOpen, setAllOpen] = useState(false);
   const toggleExpand = (id) => setExpanded((prev) => {
@@ -1218,7 +1348,7 @@ export function ProblemLogSection({ items, onChange, trades, onChangeTrades, onO
     // `solution` giữ hướng xử lý của vòng gần nhất cho bản sao lưu / dữ liệu cũ đọc được.
     const payload = { ...form, id: form.id || uid(), images: cleanedImages, rounds, solution: rounds.length ? rounds[rounds.length - 1].idea : "" };
     const exists = items.some((n) => n.id === payload.id);
-    onChange(exists ? items.map((n) => (n.id === payload.id ? payload : n)) : [...items, payload]);
+    draft.saved(onChange(put(payload)));
     // Vấn đề vừa tạo mở sẵn sơ đồ để thấy ngay vòng xử lý đầu tiên.
     if (!exists) setExpanded((prev) => { const next = new Set(prev); if (allOpen) next.delete(payload.id); else next.add(payload.id); return next; });
     setModalOpen(false);
@@ -1246,7 +1376,7 @@ export function ProblemLogSection({ items, onChange, trades, onChangeTrades, onO
       <ProblemStageStrip items={items} value={filters.status || ""} onPick={(v) => setFilters((p) => ({ ...p, status: v }))} />
       <ProblemLogFilterPanel filters={filters} setFilters={setFilters} />
       {modalOpen ? (
-        <FormModal title={form.id ? "Sửa vấn đề" : "Ghi nhận vấn đề mới"} onClose={closeModal} linkOwner={`problem:${form.id || "new"}`}>
+        <FormModal title={form.id ? "Sửa vấn đề" : "Ghi nhận vấn đề mới"} onClose={closeModal} draft={draft} linkOwner={`problem:${form.id || "new"}`}>
           <Field label="Ngày">
             <input type="date" className="input" value={form.date} onChange={(e) => setF("date")(e.target.value)} />
           </Field>
@@ -1337,6 +1467,7 @@ export function SetupLibrarySection({ items, onChange }) {
   const [viewingId, setViewingId] = useState(null);
   const [form, setForm] = useState(null);
   const [variantForm, setVariantForm] = useState(null);
+  const put = usePutItem(items, form && form.id);
   const [error, setError] = useState("");
   const setF = (k) => (v) => setForm((p) => ({ ...p, [k]: v }));
   const viewing = items.find((it) => it.id === viewingId) || null;
@@ -1349,8 +1480,7 @@ export function SetupLibrarySection({ items, onChange }) {
     setError("");
     const cleanedChecklist = (form.checklist || []).map((c) => c.trim()).filter(Boolean);
     const payload = { ...form, id: form.id || uid(), checklist: cleanedChecklist, variants: form.variants || [] };
-    const exists = items.some((it) => it.id === payload.id);
-    onChange(exists ? items.map((it) => (it.id === payload.id ? payload : it)) : [...items, payload]);
+    onChange(put(payload));
     setForm(null);
     setViewingId(payload.id);
   };
@@ -1367,7 +1497,8 @@ export function SetupLibrarySection({ items, onChange }) {
     onChange(items.map((it) => {
       if (it.id !== variantForm.parentId) return it;
       const variants = it.variants || [];
-      const nextVariants = variantForm.index === -1 ? [...variants, cleaned] : variants.map((v, i) => (i === variantForm.index ? cleaned : v));
+      const at = variantForm.data.id ? variants.findIndex((v) => v.id === variantForm.data.id) : variantForm.index;
+      const nextVariants = at === -1 ? [...variants, cleaned] : variants.map((v, i) => (i === at ? cleaned : v));
       return { ...it, variants: nextVariants };
     }));
     setVariantForm(null);
@@ -1526,6 +1657,8 @@ export function NewsLogSection({ items, onChange }) {
   const [error, setError] = useState("");
   const [filters, setFilters] = useState({});
   const [modalOpen, setModalOpen] = useState(false);
+  const draft = useFormDraft(`news:${form.id || "new"}`, form, setForm, modalOpen);
+  const put = usePutItem(items, form.id);
   const [expanded, setExpanded] = useState(() => new Set());
   const toggleExpand = (id) => setExpanded((prev) => {
     const next = new Set(prev);
@@ -1541,8 +1674,7 @@ export function NewsLogSection({ items, onChange }) {
     setError("");
     const cleanedImages = (form.images || []).filter((it) => (it.link && it.link.trim()) || it.image);
     const payload = { ...form, id: form.id || uid(), images: cleanedImages };
-    const exists = items.some((n) => n.id === payload.id);
-    onChange(exists ? items.map((n) => (n.id === payload.id ? payload : n)) : [...items, payload]);
+    draft.saved(onChange(put(payload)));
     setModalOpen(false);
     setForm(emptyNewsLog());
   };
@@ -1560,7 +1692,7 @@ export function NewsLogSection({ items, onChange }) {
       </div>
       <NewsLogFilterPanel filters={filters} setFilters={setFilters} />
       {modalOpen ? (
-        <FormModal title={form.id ? "Sửa tin tức" : "Ghi nhận tin tức mới"} onClose={closeModal} linkOwner={`news:${form.id || "new"}`}>
+        <FormModal title={form.id ? "Sửa tin tức" : "Ghi nhận tin tức mới"} onClose={closeModal} draft={draft} linkOwner={`news:${form.id || "new"}`}>
           <div className="grid-2">
             <Field label="Ngày">
               <input type="date" className="input" value={form.date} onChange={(e) => setF("date")(e.target.value)} />
@@ -1621,7 +1753,8 @@ export function NewsLogSection({ items, onChange }) {
 
 export function JourneySection({ lessons, resources, trades, onChangeTrades, onChangeLessons, tradingPlans, onChangeTradingPlans, skills, onChangeSkills, processImprovements, onChangeProcessImprovements, problemLogs, onChangeProblemLogs, newsLogs, onChangeNewsLogs, avoidPrinciples, onOpenTrade }) {
   const [tab, setTab] = useNavTab("journeyTab", "lessons", { sticky: true, allowed: ["plan", "skills", "lessons", "process", "problems", "news"] });
-  const unresolvedCount = useMemo(() => problemLogs.filter((p) => !p.resolved).length, [problemLogs]);
+  // Gồm cả vấn đề ghi ngay trong lệnh: tab "Xử lý vấn đề" liệt kê cả hai, đếm thiếu một bên thì số ở đây lệch với Tổng quan.
+  const unresolvedCount = useMemo(() => problemLogs.filter((p) => !p.resolved).length + trades.reduce((s, t) => s + openTradeIssues(t).length, 0), [problemLogs, trades]);
   const thisWeekViolations = useMemo(() => {
     const thisMonday = startOfWeek(todayStr());
     return processImprovements

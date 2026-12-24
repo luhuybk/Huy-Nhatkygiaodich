@@ -25,32 +25,43 @@ export const PILLARS = [["ratingKnowledge", "Kiến thức"], ["ratingSkill", "K
 const CLEAN_MIND = /^(không lỗi|không có|không|tốt|ổn|bình thường|bình tĩnh)/i;
 const BAD_MOVE = /quá sớm|quá muộn|bốc đồng|ra xa|muốn thoát|cảm tính|sợ|chậm|sai|đuổi giá|fomo/i;
 
-// Mọi lý do khiến lệnh bị coi là có lỗi, bằng chữ. errors = bộ lỗi setup, để đổi id thành tên.
-function mistakesOf(t, cfg, errors) {
-  const why = [];
-  if (hasAnyError(t)) {
-    const names = setupErrorNames(t, errors);
-    if (names.length) why.push(`Lỗi setup: ${names.join(", ")}`);
-    else if ((t.setupErrors || []).length) why.push("Có lỗi setup");
-    if (t.hasMistake) why.push("Lỗi thực thi");
-  }
-  if (/^sai/i.test(String(t.setupNote || "").trim())) why.push(String(t.setupNote).trim());
-  const mind = String(t.psychology || "").trim();
-  if (mind && !CLEAN_MIND.test(mind)) why.push(`Tâm lý: ${mind}`);
-  [["Vào", t.entrySkill], ["Trong lệnh", t.inTradeSkill], ["Thoát", t.exitSkill]].forEach(([k, v]) => { const s = String(v || "").trim(); if (s && BAD_MOVE.test(s)) why.push(`${k}: ${s}`); });
-  PILLARS.forEach(([k, label]) => { const v = Number(t[k]) || 0; if (v > 0 && v <= cfg.starMax) why.push(`${label} ${v}★`); });
-  if (String(t.tradeGrade || "").startsWith("toi")) why.push("Giao dịch Tồi");
-  return why;
+// Tick mục con là tự tick luôn mục cha, nên gom về mục cha, không thì một lỗi thành hai loại. Trùng tên ở hai setup là một loại.
+function setupKinds(t, errors) {
+  const byId = new Map((errors || []).filter((e) => e && e.id && e.name).map((e) => [e.id, e]));
+  return (t.setupErrors || []).map((id) => byId.get(id)).filter(Boolean).map((e) => String((byId.get(e.parentId) || e).name).trim());
 }
 
-// Các loại của một lệnh, loại đứng đầu quyết định bìa: [{ id, why }], luôn có ít nhất một.
+// Mọi lý do khiến lệnh bị coi là có lỗi. text = câu ghi ở tag và trên giấy in. kinds = loại lỗi để gom lại đếm (trang Lỗi tốn
+// bao nhiêu R, Báo cáo tuần): "Lỗi setup: A, B" là một câu mà hai loại, "Kiến thức 2★" và "Kiến thức 3★" là hai câu mà một
+// loại. self = mới tự chấm thấp, chưa nói sai ở đâu. errors = bộ lỗi setup, để đổi id thành tên.
+function mistakesOf(t, cfg, errors) {
+  const out = [];
+  const add = (text, from, names, self = false) => out.push({ text, kinds: [].concat(names).map((name) => ({ key: `${from}|${name.toLowerCase()}`, name, from, self })) });
+  if (hasAnyError(t)) {
+    const names = setupErrorNames(t, errors);
+    if (names.length) add(`Lỗi setup: ${names.join(", ")}`, "Lỗi setup", setupKinds(t, errors));
+    else if ((t.setupErrors || []).length) add("Có lỗi setup", "Lỗi setup", "Lỗi đã xóa khỏi bộ lỗi");
+    if (t.hasMistake) add("Lỗi thực thi", "Mục 8: Lệnh này có lỗi", "Lỗi thực thi");
+  }
+  const note = String(t.setupNote || "").trim();
+  if (/^sai/i.test(note)) add(note, "Nhận xét setup", note);
+  const mind = String(t.psychology || "").trim();
+  if (mind && !CLEAN_MIND.test(mind)) add(`Tâm lý: ${mind}`, "Tâm lý", mind);
+  [["Vào", t.entrySkill, "Vào lệnh"], ["Trong lệnh", t.inTradeSkill, "Trong lệnh"], ["Thoát", t.exitSkill, "Thoát lệnh"]].forEach(([k, v, from]) => { const s = String(v || "").trim(); if (s && BAD_MOVE.test(s)) add(`${k}: ${s}`, from, s); });
+  PILLARS.forEach(([k, label]) => { const v = Number(t[k]) || 0; if (v > 0 && v <= cfg.starMax) add(`${label} ${v}★`, "Chấm sao", `${label} ${cfg.starMax > 1 ? `từ ${cfg.starMax}★ trở xuống` : "1★"}`, true); });
+  if (String(t.tradeGrade || "").startsWith("toi")) add("Giao dịch Tồi", "Tốt / Tồi", "Giao dịch Tồi", true);
+  return out;
+}
+
+// Các loại của một lệnh, loại đứng đầu quyết định bìa: [{ id, why }], luôn có ít nhất một. Riêng Có lỗi kèm kinds.
 export function tradeTypes(t, cfg, errors) {
   const c = { ...TYPE_CFG, ...(cfg || {}) };
   const raw = computeResult(t).rr;
   const rr = raw === null ? null : Math.round(raw * 100) / 100; // so với đúng con số đang hiện: +2,00R là Home-run
-  const why = mistakesOf(t, c, errors);
+  const found = mistakesOf(t, c, errors);
+  const why = found.map((m) => m.text);
   const out = [];
-  if (why.length) out.push({ id: "D", why });
+  if (why.length) out.push({ id: "D", why, kinds: [...new Map(found.flatMap((m) => m.kinds).map((k) => [k.key, k])).values()] });
   if (rr !== null && rr >= c.hrR) out.push({ id: "B", why: [] });
   else if (t.homeRun) out.push({ id: "B", why: ["Đã tick 🚀 home-run"] });
   if (rr !== null && rr <= -c.lossR) out.push({ id: "C", why: why.length ? [] : ["Lỗ đủ mà không ghi lỗi nào"] });

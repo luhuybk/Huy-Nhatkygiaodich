@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { BarChart3, ChevronDown, ChevronLeft } from "lucide-react";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine } from "recharts";
 import { AdvancedMetrics, DashboardFilters } from "./Dashboard.jsx";
-import { JournalTable } from "./Journal.jsx";
+import { JournalTable } from "./JournalTable.jsx";
 import { useTradeTags } from "./TypeTags.jsx";
 import { NowPanel, RiskCharts } from "./Streaks.jsx";
 import { StatCard } from "./ui.jsx";
@@ -13,7 +13,7 @@ import { useAssetFilter } from "../lib/assetGroups.js";
 import { fxPairOf } from "../lib/fxStrength.js";
 import { KINK_KINDS, kinkKindOf, KINK_SIDES, kinkSideOf } from "../lib/fxKink.js";
 import { openNavTab, useNavTab } from "../lib/useBackNav.js";
-import { buildRiskCurve, buildStreakCurve, closedOf, closedOfUSD, dateKey, expandAccountFilter, fmtMoney, fmtR, inRange, keyForDim, sortTrades, symbolStatKey, toFilterList } from "../lib/helpers.js";
+import { buildRiskCurve, buildStreakCurve, byCloseOrder, closedOf, closedOfUSD, dateKey, expandAccountFilter, fmtMoney, fmtR, inRange, keyForDim, sortTrades, symbolStatKey, toFilterList, sessionOf } from "../lib/helpers.js";
 import { addLuck, chanceText, currenciesOf, DAY_PARTS, dayPartOf, hasR, MIN_SURE, monthTickLabel, monthTicks, perfLines, perfRows, RECENT, SCORE_BANDS, scoreBandOf, scoreTrend, symbolNames, UNSCORED, verdictOf, VERDICTS } from "../lib/groupPerf.js";
 
 export const dmy = (d) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(2, 4)}` : "");
@@ -96,7 +96,7 @@ export function PerfTable({ rows, noun, currency, onPick, natural, limit, hide =
   const press = (c) => { if (c.sort) setSort((s) => (s && s.id === c.id ? (s.dir === "desc" ? { id: c.id, dir: "asc" } : null) : { id: c.id, dir: "desc" })); };
 
   const line = (r) => (
-    <tr key={r.key} onClick={() => onPick(r.key)} className={r.verdict === "few" || r.verdict === "noR" ? "perf-dim" : ""}>
+    <tr data-open key={r.key} onClick={() => onPick(r.key)} className={r.verdict === "few" || r.verdict === "noR" ? "perf-dim" : ""}>
       <td className="perf-name">
         <button type="button" onClick={(e) => { e.stopPropagation(); onPick(r.key); }}>{r.label || r.key}</button>
         {r.note ? <small>{r.note}</small> : null}
@@ -132,7 +132,7 @@ export function PerfTable({ rows, noun, currency, onPick, natural, limit, hide =
         <tbody>
           {cut ? list.slice(0, limit).map(line) : list.map(line)}
           {cut ? (
-            <tr className="perf-mid" onClick={() => setFull(true)}>
+            <tr data-open className="perf-mid" onClick={() => setFull(true)}>
               <td colSpan={cols.length}>
                 <button type="button">Ở giữa còn {mid.length} {noun}, cộng lại {fmtR(mid.reduce((s, r) => s + r.totalR, 0))} — bấm để xem đủ</button>
               </td>
@@ -265,11 +265,11 @@ function PerfLines({ rows, noun }) {
 }
 
 // Bảng lệnh của một nhóm: cuộn trong khung riêng để trang không dài cả trăm dòng, bấm tiêu đề cột để sắp xếp.
-export function TradeList({ trades, resources, onOpen }) {
+export function TradeList({ trades, resources, onOpen, columns }) {
   const tagsOf = useTradeTags();
   const [sort, setSort] = useState([]);
   const rows = useMemo(() => sortTrades(trades, sort, resources, tagsOf), [trades, sort, resources, tagsOf]);
-  return <div className="perf-trades"><JournalTable trades={rows} resources={resources} onEdit={onOpen} sort={sort} onSortChange={setSort} /></div>;
+  return <div className="perf-trades"><JournalTable trades={rows} resources={resources} onEdit={onOpen} sort={sort} onSortChange={setSort} columns={columns} /></div>;
 }
 
 // Bấm một dòng: mọi thứ của riêng nhóm đó, vẽ giống trang Chuỗi thắng / thua.
@@ -282,7 +282,7 @@ function PerfDetail({ row, title, noun, items, currency, resources, onViewTrade,
   const listRef = useRef(null);
   const part = sub && cross.flatMap((c) => c.rows.map((r) => ({ ...r, title: c.title }))).find((r) => r.title === sub.title && r.key === sub.key);
   const shown = part ? part.items : items;
-  const trades = useMemo(() => [...shown].sort((a, b) => dateKey(b.t).localeCompare(dateKey(a.t))).map((x) => x.t), [shown]);
+  const trades = useMemo(() => [...shown].sort((a, b) => byCloseOrder(b.t, a.t)).map((x) => x.t), [shown]);
   const pickSub = (t, key) => { setSub({ title: t, key }); if (listRef.current) listRef.current.scrollIntoView({ behavior: "smooth", block: "start" }); };
   return (
     <>
@@ -320,7 +320,7 @@ function PerfDetail({ row, title, noun, items, currency, resources, onViewTrade,
 }
 
 // Chỗ cuộn của trang là .body: mở một nhóm thì lên đầu, quay lại bảng thì về đúng dòng đang xem.
-function useDetailScroll(ref, picked) {
+export function useDetailScroll(ref, picked) {
   const at = useRef(0);
   const first = useRef(true);
   useEffect(() => {
@@ -336,7 +336,7 @@ const shortSetup = (s) => { const m = String(s).match(/-\s*([A-Z]{2,5})$/); retu
 const shortKink = (s) => s.replace("Gấp ngược, ", "").replace("Tiếp xu hướng, ", "").replace(" mỗi đồng một kiểu", "");
 // Chiều có thứ tự sẵn (Thứ 2 → Thứ 6, điểm thấp → cao) thì giữ thứ tự đó thay vì xếp theo R.
 const inList = (list) => (k) => { const i = list.indexOf(k); return i < 0 ? list.length : i; };
-const VIEWS = {
+export const VIEWS = {
   symbol: [
     { id: "symbol", label: "Từng mã", noun: "mã", limit: 10, key: (t) => symbolStatKey(t.symbol) || "Chưa ghi mã" },
     { id: "currency", label: "Đồng tiền (chỉ Forex)", noun: "đồng tiền", key: currenciesOf, overlap: true },
@@ -357,13 +357,14 @@ const VIEWS = {
   weekday: [
     { id: "weekday", label: "Thứ trong tuần", noun: "thứ", key: (t) => keyForDim(t, "weekday"), order: inList(WEEKDAY_ORDER.map((wd) => WEEKDAY_LABEL[wd])) },
     { id: "hour", label: "Giờ vào lệnh", noun: "buổi", key: dayPartOf, order: inList(DAY_PARTS) },
+    { id: "session", label: "Phiên giao dịch", noun: "phiên", key: sessionOf },
   ],
 };
-const BACK = { symbol: "Tất cả mã", currency: "Tất cả đồng tiền", setup: "Tất cả setup", side: "Mua hay bán", setupSide: "Setup kèm hướng", band: "Tất cả bậc điểm", score: "Tất cả mức điểm", kink: "Tất cả nhóm", kinkSide: "Tất cả nhóm", weekday: "Tất cả các thứ", hour: "Tất cả các buổi" };
+const BACK = { symbol: "Tất cả mã", currency: "Tất cả đồng tiền", setup: "Tất cả setup", side: "Mua hay bán", setupSide: "Setup kèm hướng", band: "Tất cả bậc điểm", score: "Tất cả mức điểm", kink: "Tất cả nhóm", kinkSide: "Tất cả nhóm", weekday: "Tất cả các thứ", hour: "Tất cả các buổi", session: "Tất cả các phiên" };
 const EMPTY_LIST = [];
 
 // R âm mà tiền dương (hoặc ngược lại) nhìn như tính sai. Lý do luôn là một: vốn mỗi lệnh to nhỏ khác nhau.
-function signFlips(rows) {
+export function signFlips(rows) {
   // Chỉ kết luận trên các lệnh có R: nếu trái dấu chỉ vì vài lệnh chưa ghi rủi ro thì lý do không phải vốn to nhỏ.
   const money = (r) => r.items.reduce((t, x) => t + (hasR(x) ? x.r.profit || 0 : 0), 0);
   const odd = rows.filter((r) => r.nR >= 5 && Math.abs(r.totalR) >= 0.5 && r.totalR * r.pnl < 0 && r.totalR * money(r) < 0);
@@ -380,13 +381,15 @@ export function GroupPerfPage({ trades, resources, dimension, onViewTrade }) {
   const views = VIEWS[dimension];
   const [viewId, setViewId] = useNavTab(`perfView-${dimension}`, views[0].id, { allowed: views.map((v) => v.id) });
   const [picked, setPicked] = useNavTab(`perfPick-${dimension}`, "");
+  const [sent] = useNavTab(`perfScope-${dimension}`, ""); // ô lọc của trang vừa gửi sang
   // Rời trang rồi vào lại từ menu thì về bảng tổng, không mở lại nhóm xem dở (nút Back của trình duyệt vẫn mở lại đúng chỗ).
-  useEffect(() => () => openNavTab(`perfPick-${dimension}`, ""), [dimension]);
-  const [scope, setScope] = useState("");
-  const [range, setRange] = useState("");
-  const [rangeFrom, setRangeFrom] = useState("");
-  const [rangeTo, setRangeTo] = useState("");
-  const asset = useAssetFilter(trades, resources);
+  useEffect(() => () => { openNavTab(`perfPick-${dimension}`, ""); openNavTab(`perfScope-${dimension}`, ""); }, [dimension]);
+  const [scope0, range0, from0, to0, asset0] = sent ? JSON.parse(sent) : ["", "", "", "", ""];
+  const [scope, setScope] = useState(scope0);
+  const [range, setRange] = useState(range0);
+  const [rangeFrom, setRangeFrom] = useState(from0);
+  const [rangeTo, setRangeTo] = useState(to0);
+  const asset = useAssetFilter(trades, resources, asset0);
   const root = useRef(null);
   const saveScroll = useDetailScroll(root, picked);
   const view = views.find((v) => v.id === viewId) || views[0];
@@ -450,6 +453,7 @@ export function GroupPerfPage({ trades, resources, dimension, onViewTrade }) {
   const best = ranked[0];
   const worst = ranked[ranked.length - 1];
   const noHour = view.id === "hour" ? closed.filter((x) => !dayPartOf(x.t)).length : 0;
+  const noSession = view.id === "session" ? closed.filter((x) => !sessionOf(x.t)).length : 0;
   const noKink = view.kink ? closed.filter((x) => fxPairOf(x.t.symbol) && !view.key(x.t)).length : 0;
   const flips = signFlips(rows);
   const unused = view.id === "setup" ? (resources.setups || []).filter((s) => !rows.some((r) => r.key === s)) : EMPTY_LIST;
@@ -490,7 +494,8 @@ export function GroupPerfPage({ trades, resources, dimension, onViewTrade }) {
             nhưng vẫn có thể do may; "rõ" là rất khó do may và đã đủ {MIN_SURE} lệnh; "Chưa nói lên gì" là bốc đại cũng hay ra.
             {flips.map((f) => <span key={f.head}> <b>{f.head}</b> ({f.names}): {f.why}</span>)}
             {flips.length ? ` So các ${view.noun} với nhau thì nhìn R, vì tiền còn tùy lệnh đó đi vốn to hay nhỏ.` : ""}
-            {view.id === "hour" && noHour ? ` ${noHour} lệnh chưa ghi giờ vào nên không có ở đây.` : ""}
+            {noHour ? ` ${noHour} lệnh chưa ghi giờ vào nên không có ở đây.` : ""}
+            {noSession ? ` ${noSession} lệnh chưa ghi giờ vào hoặc không phải Forex nên không có ở đây.` : ""}
             {view.overlap ? " Mỗi lệnh Forex tính cho cả hai đồng của cặp, nên cộng các dòng lại sẽ lớn hơn tổng thật." : ""}
             {noKink ? ` ${noKink} lệnh FX không có số gấp khúc (không vào bằng MT5 hoặc chưa ghi giờ vào) nên không có ở đây.` : ""}
             {unused.length ? ` Chưa đánh lần nào: ${unused.join(", ")}.` : ""}

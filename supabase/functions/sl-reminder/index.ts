@@ -16,10 +16,12 @@ import { vnTime } from "../_shared/alertRecheck.ts";
 import { hotList, hotMatches, type HotSettings, type HotSymbol } from "../_shared/hotSymbols.ts";
 import { BACKUP_KEYS, backupCaption, backupCfg, buildBackup, sendBackupFile, type BackupCfg } from "../_shared/backup.ts";
 import { briefBody, briefCfg, type BriefCfg, type BriefRepeat, type BriefResult } from "../_shared/brief.ts";
+import { isVnd, sameCurrency } from "../_shared/currency.ts";
 import { EA_WATCH_KEY, SL_HIST_PREFIX, watchCfg, type EaWatchCfg, type EaWatchState } from "../_shared/eaWatch.ts";
 import { NEWS_KEY, newsEvents, type NewsStore } from "../_shared/newsCalendar.ts";
 import { openPositions, SL_MOVE_PREFIX, type SlPos, type SlRow } from "../_shared/slBoard.ts";
 import { notifyBuffer, notifyFlush } from "../_shared/notifyFeed.ts";
+import { patchRow } from "../_shared/patchRow.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -397,7 +399,7 @@ const CAP_FX_CCY = new Set(["AUD", "CAD", "CHF", "EUR", "GBP", "JPY", "NZD", "US
   "SEK", "NOK", "DKK", "PLN", "HUF", "CZK", "THB", "INR", "ILS", "KRW", "TWD", "BRL", "AED", "SAR"]);
 const CAP_GROUPS = new Set(["fx", "commodity", "index", "crypto", "us", "vn", "other"]);
 function capAssetGroup(symbol: unknown, currency: string | undefined) {
-  if (String(currency || "").trim().toUpperCase().replace(/Đ/g, "D") === "VND") return "vn";
+  if (isVnd(currency)) return "vn";
   const s = String(symbol || "").trim().toUpperCase();
   const c = s.replace(/[^A-Z0-9]/g, "");
   if (!c) return "other";
@@ -472,6 +474,12 @@ function capWeekStart(d: string) {
   const dow = (new Date(`${d}T00:00:00Z`).getUTCDay() + 6) % 7;
   return shiftDateStr(d, -dow);
 }
+// Thứ tự đóng lệnh: ngày đóng, giờ đóng (thiếu thì coi như cuối ngày), rồi lúc nhập. Bản chép closeKey trong src/lib/helpers.js.
+function capCloseKey(t: Record<string, unknown>) {
+  return `${t.exitDate || t.entryDate || ""} ${t.exitTime || "99:99"} ${String(t.createdAt || 0).padStart(14, "0")}`;
+}
+const capByClose = (a: Record<string, unknown>, b: Record<string, unknown>) => capCloseKey(a).localeCompare(capCloseKey(b));
+
 function capLadder(plan: CapPlan, m: CapMarket, trades: Record<string, unknown>[], accounts: CapAccount[], fxRates: Record<string, number>, today: string) {
   if (!capLadderOn(m)) return null;
   const l = m.ladder!;
@@ -487,14 +495,15 @@ function capLadder(plan: CapPlan, m: CapMarket, trades: Record<string, unknown>[
     ...trades
       .filter((t) => owns(t) && String(t.exitDate || t.entryDate || "") >= from && String(t.exitDate || t.entryDate || "") <= today)
       .filter((t) => t.profit !== "" && t.profit !== null && t.profit !== undefined && !Number.isNaN(Number(t.profit)))
+      .sort(capByClose)
       .map((t) => {
         const profit = Number(t.profit) + partialProfitOf(t) + feesOf(t);
         const cur = accounts.find((a) => a.name === t.account)?.currency || "USD";
         const r = cur === "USD" ? 1 : Number(fxRates[cur]) || 0;
-        const usd = cur === mCur ? profit / rate : (r > 0 ? profit / r : profit);
-        return { date: String(t.exitDate || t.entryDate || ""), k: 1, v: usd, c: Number(t.createdAt) || 0 };
+        const usd = sameCurrency(cur, mCur) ? profit / rate : (r > 0 ? profit / r : profit);
+        return { date: String(t.exitDate || t.entryDate || ""), k: 1, v: usd };
       }),
-  ].sort((a, b) => a.date.localeCompare(b.date) || a.k - b.k || ((a as { c?: number }).c || 0) - ((b as { c?: number }).c || 0));
+  ].sort((a, b) => a.date.localeCompare(b.date) || a.k - b.k);
   // Nạp chỉ cộng vào vốn — vốn tính rủi ro nằm trên các mốc vốn gốc × 1,2ⁿ, chỉ đổi khi đổi bậc.
   let equity = Number(l.capital), base = equity;
   const floor = equity;
@@ -532,11 +541,11 @@ function capDrawdown(plan: CapPlan, m: CapMarket, trades: Record<string, unknown
   const closed = trades
     .filter((t) => owns(t) && (!from || String(t.exitDate || t.entryDate || "") >= from))
     .filter((t) => t.profit !== "" && t.profit !== null && t.profit !== undefined && !Number.isNaN(Number(t.profit)))
-    .sort((a, b) => String(a.exitDate || a.entryDate || "").localeCompare(String(b.exitDate || b.entryDate || "")) || (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0));
+    .sort(capByClose);
   const pnl = (t: Record<string, unknown>) => {
     const profit = Number(t.profit) + partialProfitOf(t) + feesOf(t);
     const cur = accounts.find((a) => a.name === t.account)?.currency || "USD";
-    if (cur === mCur) return profit;
+    if (sameCurrency(cur, mCur)) return profit;
     const r = cur === "USD" ? 1 : Number(fxRates[cur]) || 0;
     const usd = r > 0 ? profit / r : profit;
     return usd * (mCur === "USD" ? 1 : Number(m.rate) || 1);
@@ -554,7 +563,11 @@ function capDrawdown(plan: CapPlan, m: CapMarket, trades: Record<string, unknown
   const levelOf = (pct: number) => (pct >= cut ? "cut" : pct >= warn ? "warn" : "ok");
   const streakOf = (list: Record<string, unknown>[]) => {
     let n = 0;
-    for (let i = list.length - 1; i >= 0 && Number(list[i].profit) + partialProfitOf(list[i]) + feesOf(list[i]) < 0; i--) n++;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const p = Number(list[i].profit) + partialProfitOf(list[i]) + feesOf(list[i]);
+      if (p > 0) break;
+      if (p < 0) n++; // lệnh hoà không làm đứt chuỗi, như lossStreakOf ở web
+    }
     return n;
   };
   // Mỗi mảng một đường; gắn nhiều tài khoản vào một mảng nghĩa là chúng dùng chung vốn.
@@ -619,16 +632,21 @@ function capSuggest(plan: CapPlan, m: CapMarket, st: ReturnType<typeof capRStats
   let idx = -1;
   list.forEach((p, i) => { if (p <= base) idx = i; });
   if (idx < 0) idx = 0;
+  const inList = list[idx] === base;
+  // Không luật nào chạm thì giữ mức đang đi; mức đó đã bị gỡ khỏi danh sách thì về mốc thấp nhất (như suggestNextTier ở web).
+  const land = (fired: boolean, target: number) => {
+    const pct = fired ? list[target] : inList ? base : list[0];
+    const action = pct > base ? "up" : pct < base ? "down" : "same";
+    return { base, pct, action, dropped: !inList && (!fired || (target === 0 && action === "up")) };
+  };
   if (rule.weekly) {
     // Bản chép nhánh weekly của suggestNextTier (web).
-    const inList = list[idx] === base;
     let t = idx, hit = false;
     if (dd.level === "cut") { t = 0; hit = true; }
     else if (!st.active) { t = 0; hit = true; }
     else if (st.w1.n && st.w1.r > 0) { if (dd.level !== "warn") { t = Math.min(list.length - 1, idx + 1); hit = true; } }
     else if (st.w1.n && st.w1.r < 0) { t = Math.max(0, inList ? idx - 1 : idx); hit = true; }
-    const p = hit ? list[t] : base;
-    return { base, pct: p, action: p > base ? "up" : p < base ? "down" : "same" };
+    return land(hit, t);
   }
   let target = idx, fired = false, toHold = false, down = 0;
   if (st.w4.r <= rule.holdM && st.w4.n) toHold = true;
@@ -638,8 +656,7 @@ function capSuggest(plan: CapPlan, m: CapMarket, st: ReturnType<typeof capRStats
   if (toHold) { target = 0; fired = true; } else if (down) { target = Math.max(0, (list[idx] === base ? idx : idx + 1) - down); fired = true; } else if (st.w1.r >= rule.upW1 && st.w4.r >= rule.upM && st.w1.n >= rule.minUp && dd.level === "ok") {
     target = Math.min(list.length - 1, idx + 1); fired = true;
   }
-  const pct = fired ? list[target] : base;
-  return { base, pct, action: pct > base ? "up" : pct < base ? "down" : "same" };
+  return land(fired, target);
 }
 const rVN = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${String(Number(Math.abs(v).toFixed(1))).replace(".", ",")}R`;
 
@@ -647,7 +664,7 @@ const pctVN = (v: number | null, digits = 2) => (v === null || !Number.isFinite(
 function capMoney(v: number, currency?: string) {
   const s = Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: 2 });
   if (!currency || currency === "USD") return `$${s}`;
-  if (currency === "VND") return `${s}₫`;
+  if (isVnd(currency)) return `${s}₫`;
   return `${s} ${currency}`;
 }
 
@@ -799,9 +816,9 @@ async function morningBrief(
   }));
   const range = briefRange(today, days);
   const inbox = (Array.isArray(inboxRow?.value) ? inboxRow!.value : []) as InboxClose[];
-  // Như mục "Lệnh đã đóng — chưa ghi xong" trên web (awaitingJournal): kết quả do sàn điền hộ, phần đánh giá còn trống
+  // Như mục "Lệnh đã đóng — chưa ghi xong" trên web (awaitingJournal): đã có kết quả, dù sàn điền hộ hay nhập tay, mà chưa ghi đủ
   const unfinished = trades
-    .filter((t) => t && (t.mt5Closed || t.brokerFilled) && t.exitDate && hasProfit(t) && completionPercent(t) < 100)
+    .filter((t) => t && hasProfit(t) && completionPercent(t) < 100)
     .map((t) => String(t.symbol || "?"));
   return briefBody({
     nowMs, news: newsEvents(newsRow?.value as NewsStore), positions, nameOf, alarms,
@@ -931,12 +948,12 @@ Deno.serve(async () => {
 
     let logChanged = false;
     let mutedChanged = false;
-    let checkLogChanged = false;
+    const newChecks: typeof checkLog = []; // lần nhắc kiểm tra setup gửi trong lượt này
 
     // Lệnh đã đóng hoặc đã bị xóa thì không cần giữ trong danh sách tắt nhắc nữa.
     const openTradeIds = new Set(trades.filter((t) => t.entryDate && !t.exitDate && t.id).map((t) => t.id as string));
-    const prunedMuted = muted.filter((m) => m.tradeId && openTradeIds.has(m.tradeId));
-    if (prunedMuted.length !== muted.length) { muted = prunedMuted; mutedChanged = true; }
+    const doneMuted = new Set(muted.filter((m) => !m.tradeId || !openTradeIds.has(m.tradeId)).map((m) => m.tradeId));
+    if (doneMuted.size) { muted = muted.filter((m) => !doneMuted.has(m.tradeId)); mutedChanged = true; }
     const mutedIds = new Set(muted.map((m) => m.tradeId));
 
     let slMessages = 0;
@@ -1035,8 +1052,9 @@ Deno.serve(async () => {
         logChanged = true;
         // Ghi lại lần nhắc này để tính tỷ lệ hoàn thành theo tuần trên web.
         // checkedAt để trống, telegram-webhook sẽ điền khi bấm "Đã kiểm tra".
-        checkLog.push({ accountId: sched.accountId, accountName, date: today, hour: matchedHour, checkedAt: "" });
-        checkLogChanged = true;
+        const check = { accountId: sched.accountId, accountName, date: today, hour: matchedHour, checkedAt: "" };
+        checkLog.push(check);
+        newChecks.push(check);
         sent++;
       }
     }
@@ -1063,13 +1081,15 @@ Deno.serve(async () => {
       }
     }
 
-    // Nhắc điền nốt các lệnh chưa hoàn thành 100% — mỗi tuần 1 lần vào thứ + giờ đã chọn.
+    // Nhắc điền nốt các lệnh ĐÃ ĐÓNG chưa hoàn thành 100% — mỗi tuần 1 lần vào thứ + giờ đã chọn. Lệnh đang mở chưa
+    // thoát thì chưa thể điền đủ, đếm vào là lệch với số ở trang Nhật ký / Kiểm tra dữ liệu.
     const inc = settings.incompleteReminder;
     if (inc?.enabled && (inc.weekday || "CN") === todayWeekdayCode && minutesDiff(inc.time || "20:00", currentHHMM) <= MATCH_TOLERANCE_MIN
         && !isTaskDone("incomplete", inc.time || "20:00")) {
       const logKey = `incomplete_${today}`;
       if (!log[logKey]) {
         const pending = trades
+          .filter(hasProfit)
           .map((t) => ({ t, percent: completionPercent(t) }))
           .filter((x) => x.percent < 100)
           .sort((a, b) => a.percent - b.percent);
@@ -1078,7 +1098,7 @@ Deno.serve(async () => {
           const shown = pending.slice(0, MAX_INCOMPLETE_LINES);
           const lines = shown.map((x) => `. [${x.t.symbol || "?"}] ${x.t.entryDate || ""} — ${x.percent}%`);
           if (pending.length > shown.length) lines.push(`. ...và ${pending.length - shown.length} lệnh nữa`);
-          const text = buildMessage("📝", "LỆNH CHƯA ĐIỀN XONG", "📌", `${pending.length} lệnh dưới 100%`, undefined, lines.join("\n"));
+          const text = buildMessage("📝", "LỆNH CHƯA ĐIỀN XONG", "📌", `${pending.length} lệnh đã đóng, dưới 100%`, undefined, lines.join("\n"));
           if (await sendTelegram(settings.telegramBotToken!, settings.telegramChatId!, text, inc.threadId)) {
             log[logKey] = true;
             logChanged = true;
@@ -1188,7 +1208,7 @@ Deno.serve(async () => {
               const holdText = now.pct !== null && Number(m.holdTier) === now.pct ? " cầm chừng" : "";
               const sug = capSuggest(plan, m, st, dd, weekNow);
               const rText = st.linked ? `\n   R: 1T ${st.w1.n ? rVN(st.w1.r) : "—"} · 2T ${st.w2.n ? rVN(st.w2.r) : "—"} · 4T ${st.w4.n ? rVN(st.w4.r) : "—"}` : "";
-              const sugText = !sug ? "" : ` → gợi ý ${sug.action === "up" ? "▲" : sug.action === "down" ? "▼" : "="} ${pctVN(sug.pct)}${Number(m.holdTier) === sug.pct ? " cầm chừng" : ""}`;
+              const sugText = !sug ? "" : ` → gợi ý ${sug.action === "up" ? "▲" : sug.action === "down" ? "▼" : "="} ${pctVN(sug.pct)}${Number(m.holdTier) === sug.pct ? " cầm chừng" : ""}${sug.dropped ? ` (mức ${pctVN(sug.base)} đã bỏ)` : ""}`;
               // Bậc vốn: tuần sau có lên / hạ bậc không, tiền rủi ro mức chuẩn đổi ra sao.
               const stdPct = capStdPct(m);
               const ladText = !lad || !ladNext ? "" : ladNext.base > lad.base + 0.005
@@ -1326,7 +1346,7 @@ Deno.serve(async () => {
         const graded = win + loss + be;
         const opened = trades.filter((t) => inRange(t.entryDate as string | undefined)).length;
         const stillOpen = trades.filter((t) => t.entryDate && !t.exitDate).length;
-        const incompleteCount = trades.filter((t) => completionPercent(t) < 100).length;
+        const incompleteCount = trades.filter((t) => hasProfit(t) && completionPercent(t) < 100).length; // lệnh đang mở chưa thể điền đủ
 
         // Ba mục setup chỉ cần cho tin này nên đọc tại chỗ, khỏi tải mỗi 5 phút.
         const [{ data: missRow }, { data: skipRow }, { data: variantRow }] = await Promise.all([
@@ -1379,7 +1399,7 @@ Deno.serve(async () => {
             weekChecks.length
               ? `Kiểm tra setup: ${weekChecked}/${weekChecks.length} (${Math.round((weekChecked / weekChecks.length) * 100)}%) · chuỗi ${streak} ngày`
               : "",
-            incompleteCount ? `Còn ${incompleteCount} lệnh chưa điền xong` : "Mọi lệnh đã điền đủ 100% 🎯",
+            incompleteCount ? `Còn ${incompleteCount} lệnh đã đóng chưa điền xong` : "Mọi lệnh đã đóng đều điền đủ 100% 🎯",
           ],
         ];
         const body = blocks
@@ -1515,19 +1535,16 @@ Deno.serve(async () => {
     }
 
     if (mutedChanged) {
-      await supabase.from("app_data").upsert(
-        { user_id: row.user_id, key: "slMutedTrades", value: muted, updated_at: new Date().toISOString() },
-        { onConflict: "user_id,key" }
-      );
+      await patchRow(supabase, row.user_id, "slMutedTrades", (cur) => (cur || []).filter((m: { tradeId?: string }) => !doneMuted.has(m.tradeId)));
     }
 
-    if (checkLogChanged) {
+    if (newChecks.length) {
       const checkCutoff = vnNowParts(new Date(now.getTime() - CHECK_LOG_RETENTION_DAYS * 24 * 60 * 60000)).date;
-      const kept = checkLog.filter((e) => (e.date || "") >= checkCutoff);
-      await supabase.from("app_data").upsert(
-        { user_id: row.user_id, key: "setupCheckLog", value: kept, updated_at: new Date().toISOString() },
-        { onConflict: "user_id,key" }
-      );
+      await patchRow(supabase, row.user_id, "setupCheckLog", (cur) => {
+        const list = (cur || []) as typeof checkLog;
+        const had = (n: typeof checkLog[number]) => list.some((e) => e.accountId === n.accountId && e.date === n.date && e.hour === n.hour);
+        return [...list, ...newChecks.filter((n) => !had(n))].filter((e) => (e.date || "") >= checkCutoff);
+      });
     }
 
     if (logChanged) {

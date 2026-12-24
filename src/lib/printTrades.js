@@ -1,6 +1,6 @@
 // In lệnh ra giấy: mỗi lệnh hai tờ A4 ngang — ảnh vào lệnh và ảnh thoát lệnh, đầu tờ ghi
 // ngày, setup, khung, RR. Giấy nằm trên bàn thì hay được lật lại xem hơn một tab trình duyệt.
-import { computeResult, dateKey } from "./helpers.js";
+import { byCloseOrder, computeResult, dateKey } from "./helpers.js";
 
 // Phần lớn ảnh trong nhật ký là LINK chứ không phải ảnh tải lên. Link chụp TradingView
 // (tradingview.com/x/AbC123/) chỉ là một trang web — thẻ <img> không in được trang web — nhưng
@@ -31,7 +31,7 @@ export function tradesToPrint(trades, from, to) {
       const d = dateKey(t);
       return d && d >= from && d <= to;
     })
-    .sort((a, b) => `${dateKey(a)} ${a.exitTime || ""}`.localeCompare(`${dateKey(b)} ${b.exitTime || ""}`));
+    .sort(byCloseOrder);
 }
 
 export function fmtDateVN(d) {

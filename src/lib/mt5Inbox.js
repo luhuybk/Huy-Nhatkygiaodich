@@ -4,9 +4,10 @@
 // app_data "mt5Inbox" (không ghi thẳng vào "trades": app đang mở sẽ ghi đè mất). App đọc hộp này
 // lúc mở / quay lại tab, tạo lệnh, rồi ghi id đã nhận vào "mt5InboxSeen" — khoá riêng của app nên
 // không tranh ghi với function. Xoá lệnh tạo ra thì nó không quay lại, vì id vẫn nằm trong Seen.
-import { accountBalance, accountSyncsTime, accountTimeframes, canonicalSymbol, emptyTrade, isForexSymbol, sessionFromTime, todayStr } from "./helpers.js";
+import { accountBalance, accountSyncsTime, accountTimeframes, brokerId, canonicalSymbol, emptyTrade, isForexSymbol, sessionFromTime, todayStr } from "./helpers.js";
 import { buildPositions, withBrokerOutcome } from "./brokerCsv.js";
-import { marketForAccount, marketTierList, marketUnitBase, pickedTier, thisWeekKey } from "./capital.js";
+import { marketForAccount, marketTierList, marketUnitBase, pickedTier, thisWeekKey, RISK_SLACK } from "./capital.js";
+import { sameCurrency } from "../../supabase/functions/_shared/currency.ts";
 
 export const MT5_INBOX_KEY = "mt5Inbox";
 export const MT5_SEEN_KEY = "mt5InboxSeen";
@@ -77,20 +78,20 @@ function withMt5Risk(trade, item, acc, ctx) {
   if (!acc || !(risk > 0) || String(trade.riskAmount ?? "").trim()) return trade;
   const cur = acc.currency || "USD";
   // Khác loại tiền (VD tài khoản cent báo USC) thì không đoán quy đổi
-  if (item.currency && item.currency !== cur) return trade;
+  if (item.currency && !sameCurrency(item.currency, cur)) return trade;
   const m = marketForAccount(ctx.capitalPlan, acc.name, ctx.accounts, trade.symbol, trade.assetGroup);
-  const base = m && m.currency === cur ? marketUnitBase(m) : accountBalance(acc, ctx.ledger || [], ctx.trades || []);
+  const base = m && sameCurrency(m.currency, cur) ? marketUnitBase(m) : accountBalance(acc, ctx.ledger || [], ctx.trades || []);
   let pct = base > 0 ? (risk / base) * 100 : null;
   let action = "";
-  if (pct !== null && m && m.currency === cur) {
+  if (pct !== null && m && sameCurrency(m.currency, cur)) {
     // Lot làm tròn nên tiền thật lệch mức một chút (34,24$ trên gốc 3.000$ = 1,14% thay vì 1,2%) — gần
     // mức đi vốn nào (trong 15%) thì ghi đúng mức đó như khi bấm nút mức. Tiền giữ số thật để R đúng.
-    const near = marketTierList(m).map((x) => x.pct).find((x) => Math.abs(pct - x) <= x * 0.15);
+    const near = marketTierList(m).map((x) => x.pct).find((x) => Math.abs(pct - x) <= x * RISK_SLACK);
     if (near !== undefined) pct = near;
     // Quản trị vốn: vượt mức tuần này = Nâng vốn, còn lại = Giữ vốn. "Giảm risk" là quyết định có chủ ý
     // nên để bạn tự chọn.
     const week = pickedTier(ctx.capitalPlan, m.id, thisWeekKey(trade.entryDate || undefined)).pct;
-    action = week !== null && pct > week * 1.15 ? "Nâng vốn" : "Giữ vốn";
+    action = week !== null && pct > week * (1 + RISK_SLACK) ? "Nâng vốn" : "Giữ vốn";
   }
   const next = { ...trade, riskAmount: String(risk), riskPercent: pct === null ? trade.riskPercent : String(Number(pct.toFixed(2))) };
   if (action && !String(trade.riskAction || "").trim() && (ctx.riskActions || []).includes(action)) next.riskAction = action;
@@ -103,6 +104,7 @@ function openDraft(item, acc, known, trades, resources) {
   const symbol = mt5Symbol(item.symbol, known);
   const draft = {
     ...emptyTrade(),
+    id: brokerId(trades, "mt5", item.login, item.ticket),
     symbol,
     direction: item.side === "sell" ? "sell" : "buy",
     account: acc ? acc.name : "",
@@ -118,7 +120,7 @@ function openDraft(item, acc, known, trades, resources) {
     // Còn cờ này thì mở form là chạy luồng vào lệnh như lệnh mới; lưu một lần là gỡ.
     mt5Draft: true,
   };
-  const guess = draft.entryTime && isForexSymbol(symbol) ? sessionFromTime(draft.entryTime) : "";
+  const guess = draft.entryTime && isForexSymbol(symbol) ? sessionFromTime(draft.entryTime, draft.entryDate) : "";
   if (guess && (resources.sessions || []).includes(guess)) draft.session = guess;
   return draft;
 }

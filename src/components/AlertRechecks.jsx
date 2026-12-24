@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Hourglass, Trash2, PlusCircle, RefreshCw, Eraser } from "lucide-react";
 import { supabase } from "../supabaseClient.js";
-import { safeGet, safeSet } from "../lib/helpers.js";
+import { editRow, failedLoads, safeGet } from "../lib/helpers.js";
 import { SymbolBox } from "./SymbolBox.jsx";
 // Dùng đúng hàm của máy chủ (alert-relay / telegram-webhook) để giờ nến trên web khớp Telegram
 import { recheckFor, RECHECK_DAYS, vnTime } from "../../supabase/functions/_shared/alertRecheck.ts";
@@ -78,18 +78,14 @@ export function alertSummary(list) {
   return parts.join(" · ") || "Không có cảnh báo nào đang chờ";
 }
 
-// Hàng chờ chung cho mọi lần sửa danh sách từ trang này. Hai lần bấm liên tiếp (H4 rồi H8 của một
-// mã) mà chạy song song thì cả hai cùng đọc một bản cũ, lần ghi sau đè mất lần trước — phải nối
-// đuôi: lần sau chờ lần trước ghi xong rồi mới đọc.
-let mutateQueue = Promise.resolve();
-
-// Đọc danh sách + tự làm mới mỗi phút và khi quay lại tab. `mutate(fn)` = đọc mới → sửa → ghi.
+// Đọc danh sách + tự làm mới mỗi phút và khi quay lại tab. `mutate(fn)` = đọc mới → sửa → ghi (editRow lo chuyện bot vừa ghi
+// chen vào và chuyện bấm liền hai lần).
 export function useAlertRepeats(enabled) {
   const [list, setList] = useState(null);
   const [error, setError] = useState("");
   const load = useCallback(async () => {
     const v = await safeGet(KEY, null);
-    setList(Array.isArray(v) ? v : []);
+    if (!failedLoads.has(KEY)) setList(Array.isArray(v) ? v : []); // mạng lỗi thì giữ danh sách đang hiện, đừng báo "không có gì"
   }, []);
   useEffect(() => {
     if (!enabled) return undefined;
@@ -99,20 +95,12 @@ export function useAlertRepeats(enabled) {
     document.addEventListener("visibilitychange", onVis);
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", onVis); };
   }, [enabled, load]);
-  const mutate = useCallback((fn) => {
-    const run = async () => {
-      setError("");
-      const fresh = await safeGet(KEY, null);
-      const base = Array.isArray(fresh) ? fresh : [];
-      const next = fn(base);
-      if (!(await safeSet(KEY, next))) { setError("Lưu thất bại — thử lại sau."); await load(); return false; }
-      setList(next);
-      return true;
-    };
-    // Lần trước có lỗi cũng không được làm kẹt hàng chờ.
-    const p = mutateQueue.then(run, run);
-    mutateQueue = p.catch(() => {});
-    return p;
+  const mutate = useCallback(async (fn) => {
+    setError("");
+    const r = await editRow(KEY, (cur) => fn(Array.isArray(cur) ? cur : []));
+    if (!r) { setError("Lưu thất bại — thử lại sau."); await load(); return false; }
+    setList(Array.isArray(r.value) ? r.value : []);
+    return true;
   }, [load]);
   return { list, load, mutate, error };
 }

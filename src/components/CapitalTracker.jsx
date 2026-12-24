@@ -1,9 +1,10 @@
 import { useState, useEffect } from "react";
 import { useNavTab } from "../lib/useBackNav.js";
+import { usePutItem } from "../lib/putItem.js";
 import { Trash2, Pencil } from "lucide-react";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip } from "recharts";
 import { ACCENT, CAPITAL_FLOW_TYPES, CURRENCIES, GRID, MUTED, tooltipItemStyle, tooltipLabelStyle, tooltipStyle } from "../lib/constants.js";
-import { ChartCard, ConfirmButton, Field, MoneyInput, StatCard } from "./ui.jsx";
+import { ChartCard, ConfirmButton, Field, FoldForm, MoneyInput, StatCard } from "./ui.jsx";
 import { buildCapitalIndexCurve, emptyCapitalEntry, emptyCapitalFlow, fmtMoney, todayStr, uid } from "../lib/helpers.js";
 
 // Ô tiền đã có số hợp lệ chưa: trống / gõ hỏng (NaN) đều không tính — NaN từng lọt qua phép so `=== ""`.
@@ -59,6 +60,7 @@ export function CapitalTrackerPage({ accounts, entries, flows, onAccountsChange,
   const lastEntry = accountEntries[accountEntries.length - 1] || null;
 
   const [form, setForm] = useState(emptyCapitalEntry("", ""));
+  const putEntry = usePutItem(entries, form.id);
   const setF = (k) => (v) => setForm((p) => ({ ...p, [k]: v }));
   const [entryError, setEntryError] = useState("");
   const startNewEntry = () => setForm(emptyCapitalEntry("", lastEntry ? lastEntry.reserveCapital : ""));
@@ -69,8 +71,7 @@ export function CapitalTrackerPage({ accounts, entries, flows, onAccountsChange,
     setEntryError("");
     // Đang sửa một mốc thì mốc giữ tài khoản của nó — không nhảy sang tài khoản đang chọn ở ô phía trên.
     const payload = { ...form, id: form.id || uid(), accountId: (form.id && form.accountId) || selectedId };
-    const exists = entries.some((e) => e.id === payload.id);
-    onEntriesChange(exists ? entries.map((e) => (e.id === payload.id ? payload : e)) : [...entries, payload]);
+    onEntriesChange(putEntry(payload));
     startNewEntry();
   };
   const removeEntry = (id) => {
@@ -79,6 +80,7 @@ export function CapitalTrackerPage({ accounts, entries, flows, onAccountsChange,
   };
 
   const [flowForm, setFlowForm] = useState(emptyCapitalFlow());
+  const putFlow = usePutItem(flows, flowForm.id);
   const setFF = (k) => (v) => setFlowForm((p) => ({ ...p, [k]: v }));
   const [flowError, setFlowError] = useState("");
   const saveFlow = () => {
@@ -87,8 +89,7 @@ export function CapitalTrackerPage({ accounts, entries, flows, onAccountsChange,
     if (!(Number(flowForm.amount) > 0)) { setFlowError("Nhập số tiền hợp lệ."); return; }
     setFlowError("");
     const payload = { ...flowForm, id: flowForm.id || uid(), accountId: (flowForm.id && flowForm.accountId) || selectedId };
-    const exists = flows.some((f) => f.id === payload.id);
-    onFlowsChange(exists ? flows.map((f) => (f.id === payload.id ? payload : f)) : [...flows, payload]);
+    onFlowsChange(putFlow(payload));
     setFlowForm(emptyCapitalFlow(flowForm.date));
   };
   // Đổi tài khoản ở ô chọn lúc đang SỬA một mốc / dòng vốn: bỏ bản đang sửa (nó thuộc tài khoản cũ,
@@ -115,7 +116,7 @@ export function CapitalTrackerPage({ accounts, entries, flows, onAccountsChange,
         Theo dõi tổng vốn thực (vốn dự phòng ngoài sàn + vốn đang để trade) — hoàn toàn thủ công, tách biệt khỏi tab Tài khoản (không ảnh hưởng số liệu P&L giao dịch). Đường cong quy về mốc 100 giống tab "Đường cong vốn" — nạp/rút tiền không làm đường cong nhảy vọt hay sụt giảm, chỉ có thay đổi thực tế (do trade) mới phản ánh vào chỉ số.
       </p>
 
-      <div className="account-form">
+      <FoldForm name="capital" label="Thêm tài khoản vốn thực" always={!accounts.length} count={accounts.length}>
         <h4 className="detail-col-title" style={{ marginTop: 0 }}>Thêm tài khoản vốn thực mới</h4>
         <div className="grid-3">
           <Field label="Tên tài khoản">
@@ -136,7 +137,7 @@ export function CapitalTrackerPage({ accounts, entries, flows, onAccountsChange,
         <div className="form-actions" style={{ marginTop: 4 }}>
           <button type="button" className="btn btn-primary" onClick={addAccount}>Thêm tài khoản</button>
         </div>
-      </div>
+      </FoldForm>
 
       {accounts.length > 0 ? (
         <div className="scope-bar">
@@ -233,7 +234,7 @@ export function CapitalTrackerPage({ accounts, entries, flows, onAccountsChange,
                       {[...accountEntries].reverse().map((e) => {
                         const pt = curve.find((c) => c.date === e.date);
                         return (
-                          <tr key={e.id} onClick={() => setForm(e)}>
+                          <tr data-open key={e.id} onClick={() => setForm(e)}>
                             <td className="mono">{e.date}</td>
                             <td className="mono">{fmtMoney(Number(e.reserveCapital), selectedAccount.currency)}</td>
                             <td className="mono">{fmtMoney(Number(e.tradeCapital), selectedAccount.currency)}</td>

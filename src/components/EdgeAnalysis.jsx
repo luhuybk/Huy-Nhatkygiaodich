@@ -1,20 +1,19 @@
 // Trang "Kỳ vọng & R" (menu Phân tích): hệ thống đang lãi hay lỗ vì đâu — tỉ lệ thắng, cỡ thắng / thua, mấy lệnh
 // home-run gánh bao nhiêu, dời SL sớm giữ lại bao nhiêu R, chia vốn theo niềm tin / thị trường đã giúp hay hại.
 // Tính toán ở lib/edge.js.
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Scale } from "lucide-react";
 import { DashboardFilters } from "./Dashboard.jsx";
+import { ReentryBlock } from "./Reentry.jsx";
 import { StatCard } from "./ui.jsx";
-import { dateKey, expandAccountFilter, fmtR, inRange, safeList } from "../lib/helpers.js";
-import { reentryCandidates, reentryChains } from "../lib/reentry.js";
+import { closedOfUSD, dateKey, expandAccountFilter, fmtMoney, fmtR, fxRate, inRange, toFilterList } from "../lib/helpers.js";
 import { useAssetFilter, assetGroupInfo, assetGroupOf } from "../lib/assetGroups.js";
 import { regimeGroupsOf } from "../lib/marketRegime.js";
 import { entryTypeLabel, spreadBucket } from "../lib/spreadLog.js";
-import { closedR, EDGE_MIN_SAMPLE, edgeStats, groupEdge, lossShape, maxLossStreak, pctOf, rDistribution, regimeSizing, regimeToneOf, sizingImpact, tailDependence } from "../lib/edge.js";
+import { closedR, EDGE_MIN_SAMPLE, edgeStats, groupEdge, leanOn, lossShape, maxLossStreak, pctOf, rDistribution, regimeSizing, regimeToneOf, sizingImpact, tailDependence } from "../lib/edge.js";
 
 const pct = (v, d = 0) => (v === null || v === undefined || !Number.isFinite(v) ? "—" : `${(v * 100).toFixed(d)}%`);
 const r2 = (v) => (v === null || v === undefined || !Number.isFinite(v) ? "—" : `${v.toFixed(2)}R`);
-const acc = (v) => (v === null || v === undefined || !Number.isFinite(v) ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(1)}%`);
 const tone = (v) => (v > 0 ? "text-win" : v < 0 ? "text-loss" : "");
 const riskLevel = (t) => {
   const p = pctOf(t);
@@ -51,7 +50,7 @@ function Bars({ dist }) {
   );
 }
 
-export function EdgePage({ trades, resources, onOpenTrade }) {
+export function EdgePage({ trades, resources, onOpenTrade, uiSettings, onUiSettingsChange }) {
   const [scope, setScope] = useState("");
   const [range, setRange] = useState("");
   const [rangeFrom, setRangeFrom] = useState("");
@@ -59,24 +58,28 @@ export function EdgePage({ trades, resources, onOpenTrade }) {
   const [dim, setDim] = useState("timeframe");
   const asset = useAssetFilter(trades, resources);
   const inScope = useMemo(() => expandAccountFilter(scope, resources.accounts), [resources.accounts, scope]);
-  const list = useMemo(() => closedR(trades.filter((t) => asset.match(t) && (!inScope || inScope.has(t.account))
-    && inRange(dateKey(t) || t.entryDate, range, rangeFrom, rangeTo))), [trades, asset.match, inScope, range, rangeFrom, rangeTo]);
-  const s = useMemo(() => edgeStats(list), [list]);
-  // Re-entry: chuỗi lệnh gốc + lệnh vào lại (lib/reentry.js). Giá vào / SL thiếu thì lấy ở lịch sử SL của EA.
-  const [slHist, setSlHist] = useState(null);
-  useEffect(() => { let alive = true; safeList("slHist:").then((l) => { if (alive) setSlHist(new Map((l || []).map((x) => x && x.value).filter((v) => v && v.ticket).map((v) => [String(v.ticket), v]))); }); return () => { alive = false; }; }, []);
   const scopeFn = useMemo(() => (t) => asset.match(t) && (!inScope || inScope.has(t.account)) && inRange(dateKey(t) || t.entryDate, range, rangeFrom, rangeTo), [asset.match, inScope, range, rangeFrom, rangeTo]);
-  const re = useMemo(() => reentryChains(trades, slHist, scopeFn), [trades, slHist, scopeFn]);
-  const reCands = useMemo(() => reentryCandidates(trades, scopeFn).slice(0, 12), [trades, scopeFn]);
+  const list = useMemo(() => closedR(trades.filter(scopeFn)), [trades, scopeFn]);
+  const s = useMemo(() => edgeStats(list), [list]);
   const dist = useMemo(() => rDistribution(list), [list]);
   const tail = useMemo(() => tailDependence(list), [list]);
   const loss = useMemo(() => lossShape(list), [list]);
+  const lean = useMemo(() => leanOn(list), [list]);
   const streak = useMemo(() => maxLossStreak(list), [list]);
-  const sizing = useMemo(() => sizingImpact(list), [list]);
+  const sizing = useMemo(() => sizingImpact(list, resources), [list, resources]);
+  // Lệnh đã đóng mà thiếu rủi ro nên không vào phần chia vốn được: nói ra, kẻo tổng tiền lệch với Tổng quan.
+  const noRisk = useMemo(() => {
+    const all = closedOfUSD(trades.filter(scopeFn), resources);
+    return sizing ? { n: all.length - sizing.n, money: all.reduce((sum, x) => sum + x.r.profit, 0) - sizing.actual } : null;
+  }, [trades, scopeFn, resources, sizing]);
   const regime = useMemo(() => regimeSizing(list, resources), [list, resources]);
   const d = DIMENSIONS.find((x) => x.id === dim) || DIMENSIONS[0];
   const rows = useMemo(() => groupEdge(list, (t, r) => d.key(t, r, resources)), [list, d, resources]);
   const groups = regimeGroupsOf(resources);
+  // Phần chia vốn tính bằng USD; đang xem đúng một tài khoản thì đổi về tiền của tài khoản đó như các trang khác.
+  const picked = toFilterList(scope);
+  const currency = (picked.length === 1 && (resources.accounts.find((a) => a.name === picked[0]) || {}).currency) || "USD";
+  const money = (v) => `${v > 0 ? "+" : ""}${fmtMoney(Math.round(v * (fxRate(currency, resources.fxRates) || 1)), currency)}`;
 
   const scopeBar = <DashboardFilters asset={asset} multi resources={resources} account={scope} onAccount={setScope} range={range} onRange={setRange} rangeFrom={rangeFrom} rangeTo={rangeTo} onRangeFrom={setRangeFrom} onRangeTo={setRangeTo} />;
   if (!s.n) {
@@ -98,15 +101,16 @@ export function EdgePage({ trades, resources, onOpenTrade }) {
         Lãi hay lỗ không do tỉ lệ thắng quyết định, mà do <b>kỳ vọng mỗi lệnh = tỉ lệ thắng × R thắng TB − tỉ lệ thua × R thua TB</b>.
       </p>
 
-      <div className={`mc-hero ${positive ? "mc-hero-ok" : "mc-hero-cost"}`}>
+      <div className={`mc-hero ${!positive ? "mc-hero-cost" : lean ? "" : "mc-hero-ok"}`}>
         <span className="mc-hero-label">Kỳ vọng mỗi lệnh</span>
-        <span className={`mc-hero-value ${positive ? "mc-hero-value-ok" : ""}`} style={positive ? { fontSize: 40 } : null}>{fmtR(s.expectancy)}</span>
+        <span className={`mc-hero-value ${!positive ? "" : lean ? "mc-hero-value-thin" : "mc-hero-value-ok"}`} style={positive ? { fontSize: 40 } : null}>{fmtR(s.expectancy)}</span>
         <p className="mc-hero-why">
           Thắng <b>{pct(s.winRate, 1)}</b> số lệnh, lệnh thắng trung bình <b>{r2(s.avgWin)}</b>, lệnh thua trung bình <b>{r2(s.avgLoss)}</b>.
           {" "}Với cỡ thắng / thua này, chỉ cần thắng <b>{pct(s.breakEvenWin, 1)}</b> là hoà vốn —
           {gap === null ? "" : gap >= 0 ? <> bạn đang <b className="text-win">dư {(gap * 100).toFixed(1)} điểm %</b>.</> : <> bạn đang <b className="text-loss">thiếu {(-gap * 100).toFixed(1)} điểm %</b>.</>}
           {!positive && s.needAvgWin !== null ? <> Hoặc giữ tỉ lệ thắng hiện tại thì lệnh thắng trung bình phải đạt <b>{r2(s.needAvgWin)}</b> (đang {r2(s.avgWin)}).</> : null}
         </p>
+        {lean ? <p className="mc-hero-warn">Chưa chắc là đang lãi: bỏ {lean.n === 1 ? "đúng 1 lệnh lớn nhất" : `${lean.n} lệnh lớn nhất`} ({lean.first.t.symbol} {fmtR(lean.first.rr)}{lean.n > 1 ? "…" : ""}) thì tổng {fmtR(s.totalR)} chỉ còn {fmtR(lean.left)}.</p> : null}
         {s.n < 50 ? <p className="mc-hero-warn">Mới {s.n} lệnh — kỳ vọng còn nhảy nhiều khi thêm vài lệnh lớn. Nên có trên 100 lệnh mới kết luận.</p> : null}
       </div>
 
@@ -115,9 +119,9 @@ export function EdgePage({ trades, resources, onOpenTrade }) {
         <StatCard label="R thắng trung bình" value={r2(s.avgWin)} tone="win" />
         <StatCard label="R thua trung bình" value={r2(s.avgLoss)} tone="loss" />
         <StatCard label="Thắng / thua (payoff)" value={s.payoff === null ? "—" : `${s.payoff.toFixed(2)} : 1`} />
-        <StatCard label="Thắng tối thiểu để hoà" value={pct(s.breakEvenWin, 1)} />
+        <StatCard label="Thắng tối thiểu để hoà" value={pct(s.breakEvenWin, 1)} sub="tính theo R" />
         <StatCard label="Tổng R" value={fmtR(s.totalR)} tone={s.totalR >= 0 ? "win" : "loss"} />
-        <StatCard label="Chuỗi thua dài nhất" value={`${streak} lệnh`} sub={sizing ? `≈ −${(streak * sizing.meanRisk * Math.abs(s.avgLoss || 1)).toFixed(1)}% tài khoản ở mức ${sizing.meanRisk.toFixed(2)}%` : ""} />
+        <StatCard label="Chuỗi thua dài nhất" value={`${streak} lệnh`} sub={sizing ? `≈ −${(streak * sizing.avgPct * Math.abs(s.avgLoss || 1)).toFixed(1)}% tài khoản ở mức ${sizing.avgPct.toFixed(2)}%` : ""} />
       </div>
 
       <h3 className="block-title">Phân phối R</h3>
@@ -132,18 +136,20 @@ export function EdgePage({ trades, resources, onOpenTrade }) {
         <StatCard label="🚀 Đã đánh dấu home-run" value={`${tail.homeRuns.n} lệnh`} sub={tail.homeRuns.n ? fmtR(tail.homeRuns.totalR) : "tick ở mục Đóng lệnh"} />
       </div>
       <p className="field-hint">
-        {tail.restExpectancy < 0
+        {!(tail.totalR > 0) || tail.restExpectancy === null || (lean && tail.restExpectancy >= 0)
+          ? "Tổng R chưa dương hoặc còn ít lệnh, nên chưa xét được tiền lãi có nằm ở vài lệnh không."
+          : tail.restExpectancy < 0
           ? "Bỏ 10% lệnh tốt nhất là hệ thống lỗ — tiền lãi nằm ở mấy lệnh chạy xa. Việc quan trọng nhất là không chốt / kéo SL quá sát làm mất những lệnh này."
           : "Bỏ 10% lệnh tốt nhất hệ thống vẫn lãi — lợi thế không chỉ nằm ở vài lệnh may mắn."}
       </p>
       <div className="table-wrap">
         <table className="table">
-          <thead><tr><th>#</th><th>Mã</th><th>Khung</th><th>Setup</th><th>Đóng</th><th className="num">% vốn</th><th className="num">R</th></tr></thead>
+          <thead><tr><th>#</th><th>Mã</th><th className="num">R</th><th>Khung</th><th>Setup</th><th>Đóng</th><th className="num">% vốn</th></tr></thead>
           <tbody>
             {tail.top.map((x, i) => (
-              <tr key={x.t.id} className={onOpenTrade ? "row-click" : ""} onClick={onOpenTrade ? () => onOpenTrade(x.t) : undefined}>
-                <td>{i + 1}</td><td><b>{x.t.symbol}</b>{x.t.homeRun ? " 🚀" : ""}</td><td>{x.t.timeframe || "—"}</td><td>{x.t.setup || "—"}</td>
-                <td className="mono">{dateKey(x.t)}</td><td className="num mono">{pctOf(x.t) === null ? "—" : `${pctOf(x.t)}%`}</td><td className="num mono text-win">{fmtR(x.rr)}</td>
+              <tr data-open={onOpenTrade ? "" : undefined} key={x.t.id} className={onOpenTrade ? "row-click" : ""} onClick={onOpenTrade ? () => onOpenTrade(x.t) : undefined}>
+                <td>{i + 1}</td><td><b>{x.t.symbol}</b>{x.t.homeRun ? " 🚀" : ""}</td><td className="num mono text-win">{fmtR(x.rr)}</td><td>{x.t.timeframe || "—"}</td><td>{x.t.setup || "—"}</td>
+                <td className="mono">{(dateKey(x.t) || "").split("-").reverse().join("/")}</td><td className="num mono">{pctOf(x.t) === null ? "—" : `${pctOf(x.t)}%`}</td>
               </tr>
             ))}
           </tbody>
@@ -162,18 +168,18 @@ export function EdgePage({ trades, resources, onOpenTrade }) {
       <h3 className="block-title">Chia vốn đã giúp hay hại</h3>
       {sizing ? (
         <div className="stat-grid">
-          <StatCard label="Thực tế (Σ R × % rủi ro)" value={acc(sizing.actual)} tone={sizing.actual >= 0 ? "win" : "loss"} sub={`${sizing.n} lệnh có ghi % rủi ro`} />
-          <StatCard label={`Nếu đi đều ${sizing.meanRisk.toFixed(2)}% mọi lệnh`} value={acc(sizing.flat)} tone={sizing.flat >= 0 ? "win" : "loss"} />
-          <StatCard label="Chênh lệch nhờ cách chia vốn" value={acc(sizing.diff)} tone={sizing.diff >= 0 ? "win" : "loss"}
+          <StatCard label={`Lãi lỗ ${sizing.n} lệnh có ghi rủi ro`} value={money(sizing.actual)} tone={sizing.actual >= 0 ? "win" : "loss"} sub={noRisk.n ? `chưa tính ${noRisk.n} lệnh thiếu rủi ro: ${money(noRisk.money)}` : ""} />
+          <StatCard label={`Nếu lệnh nào cũng đi ${sizing.meanRisk.toFixed(2)}%`} value={money(sizing.flat)} tone={sizing.flat >= 0 ? "win" : "loss"} sub="cùng tổng tiền rủi ro, trung bình tính theo tiền" />
+          <StatCard label="Chênh lệch nhờ cách chia vốn" value={money(sizing.diff)} tone={sizing.diff >= 0 ? "win" : "loss"}
             sub={sizing.diff >= 0 ? "lệnh đi vốn to thường là lệnh tốt hơn" : "lệnh đi vốn to lại hay là lệnh kém hơn"} />
         </div>
       ) : <p className="field-hint">Chưa có lệnh nào ghi % rủi ro.</p>}
-      <p className="field-hint">Cùng các lệnh đó, cùng mức vốn trung bình — chỉ khác là to / nhỏ ở lệnh nào. Số % là cộng dồn đơn giản, chưa tính lãi kép.</p>
+      <p className="field-hint">Cùng các lệnh đó, chỉ khác là to hay nhỏ ở lệnh nào. Tính bằng tiền, mỗi lệnh trên đúng rổ vốn lúc vào lệnh, vì 1% của rổ 3.000 không bằng 1% của rổ 12.500.</p>
       {regime.n >= 10 ? (
         <>
           <div className="stat-grid">
-            <StatCard label="Đi theo khung vốn của thị trường chung" value={acc(regime.plan)} tone={regime.plan >= 0 ? "win" : "loss"} sub={`${regime.n} lệnh đã tick trạng thái có khung`} />
-            <StatCard label={`Nếu đi đều ${regime.meanPlan.toFixed(2)}%`} value={acc(regime.flat)} tone={regime.flat >= 0 ? "win" : "loss"} />
+            <StatCard label="Đi theo khung vốn của thị trường chung" value={money(regime.actual)} tone={regime.actual >= 0 ? "win" : "loss"} sub={`${regime.n} lệnh đã tick trạng thái có khung`} />
+            <StatCard label={`Nếu lệnh nào cũng đi ${regime.meanRisk.toFixed(2)}%`} value={money(regime.flat)} tone={regime.flat >= 0 ? "win" : "loss"} sub="cùng tổng tiền rủi ro" />
             {regime.byTone.filter((x) => x.n).map((x) => (
               <StatCard key={x.tone} label={`Kỳ vọng lúc ${(groups.find((g) => g.id === x.tone) || {}).label || x.tone}`} value={fmtR(x.expectancy)} tone={x.expectancy >= 0 ? "win" : "loss"} sub={`${x.n} lệnh`} />
             ))}
@@ -187,65 +193,7 @@ export function EdgePage({ trades, resources, onOpenTrade }) {
         </p>
       )}
 
-      {re.chains.length || reCands.length ? (
-        <>
-          <h3 className="block-title">Vào lại (re-entry) có đáng không</h3>
-          {re.chains.length ? (
-            <>
-              <div className="stat-grid">
-                <StatCard label="Chuỗi có vào lại" value={`${re.stats.n}`} sub={`${re.stats.reN} lệnh vào lại`} />
-                <StatCard label="Lệnh gốc TB" value={r2(re.stats.rootAvg)} tone={re.stats.rootAvg > 0 ? "win" : re.stats.rootAvg < 0 ? "loss" : undefined} />
-                <StatCard label="Lệnh vào lại TB" value={r2(re.stats.reAvg)} tone={re.stats.reAvg > 0 ? "win" : re.stats.reAvg < 0 ? "loss" : undefined} sub={`thắng ${pct(re.stats.reWin)} · mọi lệnh TB ${r2(s.expectancy)}`} />
-                <StatCard label="Vào lại đã thêm" value={fmtR(re.stats.added)} tone={re.stats.added >= 0 ? "win" : "loss"} sub={`lệnh gốc cộng lại ${fmtR(re.stats.rootSum)} · cả chuỗi TB ${r2(re.stats.chainAvg)}`} />
-                <StatCard label="Nhờ entry tốt hơn" value={re.stats.gainN ? fmtR(re.stats.gainSum) : "—"} tone={re.stats.gainSum > 0 ? "win" : re.stats.gainSum < 0 ? "loss" : undefined}
-                  sub={re.stats.gainN ? `${re.stats.gainN} lệnh có đủ giá · hệ số R TB ×${re.stats.ratioAvg.toFixed(2)}` : "cần giá vào + SL của cả hai lệnh"} />
-              </div>
-              <div className="table-wrap">
-                <table className="table">
-                  <thead><tr><th>Chuỗi</th><th>Mã</th><th className="num">Lệnh gốc</th><th className="num">Vào lại</th><th className="num">Cả chuỗi</th><th className="num">Hệ số R</th><th className="num">Nếu vẫn entry gốc</th><th className="num">Nhờ entry tốt hơn</th></tr></thead>
-                  <tbody>
-                    {re.chains.map((c) => c.res.map((x, i) => (
-                      <tr key={x.t.id} className={onOpenTrade ? "row-click" : ""} onClick={onOpenTrade ? () => onOpenTrade(x.t) : undefined}>
-                        <td className="mono">{i === 0 ? (c.root.code || c.root.entryDate) : ""}</td>
-                        <td>{i === 0 ? c.root.symbol : ""}</td>
-                        <td className={`num mono ${i === 0 ? tone(c.rootR) : ""}`}>{i === 0 ? (c.rootR === null ? "đang mở" : fmtR(c.rootR)) : ""}</td>
-                        <td className={`num mono ${tone(x.rr)}`}>{x.t.code ? <span className="text-dim">{String(x.t.code).replace(/^.*(\.\d+)$/, "$1")} </span> : null}{x.rr === null ? "đang mở" : fmtR(x.rr)}</td>
-                        <td className={`num mono ${i === c.res.length - 1 ? tone(c.totalR) : ""}`}>{i === c.res.length - 1 ? <b>{fmtR(c.totalR)}{c.done ? "" : " …"}</b> : ""}</td>
-                        <td className="num mono" title="Khoảng SL lệnh gốc ÷ khoảng SL lệnh vào lại — cùng một đoạn giá chạy, lệnh vào lại được gấp bấy nhiêu lần R">{x.ratio === null ? "—" : `×${x.ratio.toFixed(2)}`}</td>
-                        <td className="num mono" title="Cùng điểm thoát của lệnh vào lại, nhưng tính theo entry + SL của lệnh gốc">{x.ifRoot === null ? "—" : fmtR(x.ifRoot)}</td>
-                        <td className={`num mono ${tone(x.gain)}`}>{x.gain === null ? "—" : <b>{fmtR(x.gain)}</b>}</td>
-                      </tr>
-                    )))}
-                  </tbody>
-                </table>
-              </div>
-              <p className="field-hint">
-                <b>Hệ số R</b> = khoảng SL lệnh gốc ÷ khoảng SL lệnh vào lại: vào lại ở giá tốt hơn, SL ngắn hơn thì cùng một đoạn giá chạy được nhiều R hơn (gốc 5R, hệ số ×2 → 10R).
-                {" "}<b>Nếu vẫn entry gốc</b> = cùng điểm thoát đó nhưng tính theo entry + SL của lệnh gốc; <b>Nhờ entry tốt hơn</b> = R thật − con số đó.
-                {" "}Cần giá vào + SL ban đầu của cả hai lệnh (lệnh vào bằng nút điền lệnh, hoặc lệnh MT5 có lịch sử SL của EA) — thiếu thì để "—". Bấm dòng để mở lệnh.
-              </p>
-            </>
-          ) : <p className="field-hint">Chưa có lệnh nào được nối "Vào lại của" trong phạm vi này. Nối ở form lệnh (mục 1, ô "Mã lệnh · vào lại") — mã lệnh sẽ thành .2 .3.</p>}
-          {reCands.length ? (
-            <>
-              <p className="field-hint" style={{ marginTop: 10 }}><b>Có thể là lệnh vào lại nhưng chưa nối</b> — cùng tài khoản, mã, chiều; lệnh trước bị quét (≤ 0,3R) và lệnh sau vào trong 5 ngày. Bấm để mở lệnh sau rồi chọn "Vào lại của":</p>
-              <div className="table-wrap">
-                <table className="table">
-                  <thead><tr><th>Lệnh sau</th><th>Mã</th><th>Ngày vào</th><th>Lệnh trước</th><th className="num">Lệnh trước</th><th className="num">Cách</th></tr></thead>
-                  <tbody>
-                    {reCands.map((x) => (
-                      <tr key={x.cur.id} className={onOpenTrade ? "row-click" : ""} onClick={onOpenTrade ? () => onOpenTrade(x.cur) : undefined}>
-                        <td className="mono">{x.cur.code || "—"}</td><td>{x.cur.symbol} {x.cur.direction === "sell" ? "Sell" : "Buy"}</td><td className="mono">{x.cur.entryDate}</td>
-                        <td className="mono">{x.prev.code || x.prev.entryDate}</td><td className={`num mono ${tone(x.prevR)}`}>{fmtR(x.prevR)}</td><td className="num mono">{x.gap === 0 ? "cùng ngày" : `${x.gap} ngày`}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          ) : null}
-        </>
-      ) : null}
+      <ReentryBlock trades={trades} closed={list} inScope={scopeFn} resources={resources} uiSettings={uiSettings} onUiSettingsChange={onUiSettingsChange} onOpenTrade={onOpenTrade} />
 
       <h3 className="block-title">Tách theo</h3>
       <div className="seg" style={{ maxWidth: 760, flexWrap: "wrap", marginBottom: 10 }}>
@@ -253,21 +201,22 @@ export function EdgePage({ trades, resources, onOpenTrade }) {
       </div>
       <div className="table-wrap">
         <table className="table">
-          <thead><tr><th>{d.label}</th><th className="num">Lệnh</th><th className="num">Thắng</th><th className="num">R thắng TB</th><th className="num">R thua TB</th><th className="num">Cần thắng</th><th className="num">Kỳ vọng</th><th className="num">Tổng R</th></tr></thead>
+          <thead><tr><th>{d.label}</th><th className="num">Kỳ vọng</th><th className="num">Tổng R</th><th className="num">Lệnh</th><th className="num">Thắng</th><th className="num">Cần thắng</th><th className="num">R thắng TB</th><th className="num">R thua TB</th></tr></thead>
           <tbody>
             {rows.map((x) => (
               <tr key={x.key} className={x.n < EDGE_MIN_SAMPLE ? "edge-few" : ""} title={x.n < EDGE_MIN_SAMPLE ? `Dưới ${EDGE_MIN_SAMPLE} lệnh — chưa đủ để kết luận` : ""}>
-                <td>{x.key}</td><td className="num mono">{x.n}</td><td className="num mono">{pct(x.winRate)}</td>
-                <td className="num mono">{r2(x.avgWin)}</td><td className="num mono">{r2(x.avgLoss)}</td>
-                <td className={`num mono ${x.winRate !== null && x.breakEvenWin !== null ? (x.winRate >= x.breakEvenWin ? "text-win" : "text-loss") : ""}`}>{pct(x.breakEvenWin)}</td>
+                <td>{x.key}</td>
                 <td className={`num mono ${tone(x.expectancy)}`}><b>{fmtR(x.expectancy)}</b></td><td className={`num mono ${tone(x.totalR)}`}>{fmtR(x.totalR)}</td>
+                <td className="num mono">{x.n}</td><td className="num mono">{pct(x.winRate)}</td>
+                <td className={`num mono ${x.winRate !== null && x.breakEvenWin !== null ? (x.winRate >= x.breakEvenWin ? "text-win" : "text-loss") : ""}`}>{pct(x.breakEvenWin)}</td>
+                <td className="num mono">{r2(x.avgWin)}</td><td className="num mono">{r2(x.avgLoss)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
       <p className="field-hint">Dòng mờ = dưới {EDGE_MIN_SAMPLE} lệnh, chưa đủ để kết luận. "Cần thắng" xanh khi tỉ lệ thắng thực tế đã vượt mức đó.</p>
-      {dim === "spread" ? <p className="field-hint">Chi tiết spread theo mã, khung giờ, khung nến và trượt giá nằm ở trang "Spread & chi phí vào lệnh" (menu Phân tích). Spread / SL = spread lúc bấm nút điền lệnh (Exness / ThinkTrader) chiếm bao nhiêu % khoảng entry→SL — tự gắn vào lệnh từ 10/12/2026, lệnh trước đó là "Chưa đo". Mô phỏng 09/12: x% ≈ mất x% R mỗi lệnh; mốc chặn ở nút là 7% (CP Mỹ 12%).</p> : null}
+      {dim === "spread" ? <p className="field-hint">Chi tiết spread theo mã, khung giờ, khung nến và trượt giá nằm ở trang "Spread & chi phí" (menu Phân tích). Spread / SL = spread lúc bấm nút điền lệnh (Exness / ThinkTrader) chiếm bao nhiêu % khoảng entry→SL — tự gắn vào lệnh từ 10/12/2026, lệnh trước đó là "Chưa đo". Mô phỏng 09/12: x% ≈ mất x% R mỗi lệnh; mốc chặn ở nút là 7% (CP Mỹ 12%).</p> : null}
     </div>
   );
 }

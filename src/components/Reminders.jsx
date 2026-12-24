@@ -1,5 +1,6 @@
 import { useState, useMemo, useRef } from "react";
 import { useNavTab } from "../lib/useBackNav.js";
+import { usePutItem } from "../lib/putItem.js";
 import { PlusCircle, Pencil, Check, Clock, Send, CalendarClock, CalendarCheck, ListTodo, Settings2, Inbox } from "lucide-react";
 import { ConfirmButton, Field, editOnDouble, useAutoFocus } from "./ui.jsx";
 import { REMINDER_FREQS, WEEKDAY_LABEL, WEEKDAY_ORDER } from "../lib/constants.js";
@@ -109,6 +110,7 @@ const OLD_TAB = { all: "plans", sl: "plans", setupcheck: "plans", symbolwatch: "
 
 export function RemindersPage({ unread = 0, reminders, onChange, resources, slReminderSettings, onSlReminderSettingsChange, symbolWatches, onSymbolWatchesChange, trades, setupCheckLog, onSetupCheckLogChange, slMutedTrades, onSlMutedTradesChange, taskDone, onTaskDoneChange }) {
   const [editing, setEditing] = useState(null);
+  const put = usePutItem(reminders, editing && editing.id);
   const [tabRaw, setTab] = useNavTab("remindersTab", "today", { sticky: true, allowed: [...TABS, ...Object.keys(OLD_TAB)] });
   const tab = OLD_TAB[tabRaw] || tabRaw;
   const ts = todayStr();
@@ -129,8 +131,7 @@ export function RemindersPage({ unread = 0, reminders, onChange, resources, slRe
     onChange(reminders.map((x) => (x.id === r.id ? { ...x, doneDates: [...(x.doneDates || []), ts] } : x)));
   };
   const saveReminder = (r) => {
-    const exists = reminders.some((x) => x.id === r.id);
-    onChange(exists ? reminders.map((x) => (x.id === r.id ? r : x)) : [...reminders, r]);
+    onChange(put(r));
     setEditing(null);
   };
   const removeReminder = (id) => onChange(reminders.filter((x) => x.id !== id));

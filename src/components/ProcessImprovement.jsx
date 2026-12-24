@@ -4,12 +4,16 @@ import { Pencil, Plus } from "lucide-react";
 import { ChartCard, ConfirmButton, DangerConfirmButton, Field, FormModal, MultiChipSelect, NoteText, editOnDouble } from "./ui.jsx";
 import { CATEGORY_COLORS, GRID, MUTED, tooltipCursor, tooltipItemStyle, tooltipLabelStyle, tooltipStyle } from "../lib/constants.js";
 import { emptyProcessImprovement, uid } from "../lib/helpers.js";
+import { useFormDraft } from "../lib/formDraft.js";
+import { usePutItem } from "../lib/putItem.js";
 
 export function ProcessImprovementSection({ items, avoidPrinciples, onChange }) {
   const [form, setForm] = useState(emptyProcessImprovement());
   const [error, setError] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const setF = (k) => (v) => setForm((p) => ({ ...p, [k]: v }));
+  const draft = useFormDraft(`process:${form.id || "new"}`, form, setForm, modalOpen);
+  const put = usePutItem(items, form.id);
   const openNew = () => { setForm(emptyProcessImprovement()); setError(""); setModalOpen(true); };
   const openEdit = (n) => { setForm({ violatedPrinciples: [], ...n }); setError(""); setModalOpen(true); };
   const closeModal = () => { setModalOpen(false); setForm(emptyProcessImprovement()); setError(""); };
@@ -21,8 +25,7 @@ export function ProcessImprovementSection({ items, avoidPrinciples, onChange }) 
     }
     setError("");
     const payload = { ...form, id: form.id || uid() };
-    const exists = items.some((n) => n.id === payload.id);
-    onChange(exists ? items.map((n) => (n.id === payload.id ? payload : n)) : [...items, payload]);
+    draft.saved(onChange(put(payload)));
     setModalOpen(false);
     setForm(emptyProcessImprovement());
   };
@@ -72,7 +75,7 @@ export function ProcessImprovementSection({ items, avoidPrinciples, onChange }) 
         </ChartCard>
       ) : null}
       {modalOpen ? (
-        <FormModal title={form.id ? "Sửa đánh giá tuần" : "Đánh giá quy trình tuần này"} onClose={closeModal}>
+        <FormModal title={form.id ? "Sửa đánh giá tuần" : "Đánh giá quy trình tuần này"} onClose={closeModal} draft={draft}>
           <Field label="Tuần bắt đầu">
             <input type="date" className="input" value={form.weekStart} onChange={(e) => setF("weekStart")(e.target.value)} />
           </Field>

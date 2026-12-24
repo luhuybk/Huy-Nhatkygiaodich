@@ -5,8 +5,9 @@
 //
 // Lưu ở khoá `capitalPlan`. Bot Telegram (sl-reminder) đọc khoá này để nhắc chọn mức tuần sau —
 // sửa cách tính sụt vốn ở đây thì sửa luôn bên đó, không thì tin nhắn và app nói hai con số.
-import { accountColor, accountFamily, computeResult, dateKey, shiftDate, todayStr, uid, weekStart } from "./helpers.js";
+import { accountColor, accountFamily, byCloseOrder, computeResult, dateKey, shiftDate, todayStr, uid, weekStart } from "./helpers.js";
 import { ASSET_GROUPS, assetGroupOfSymbol, isAssetGroupKey } from "./assetGroups.js";
+import { isVnd, sameCurrency } from "../../supabase/functions/_shared/currency.ts";
 
 export const DD_WARN_DEFAULT = 8;
 export const DD_CUT_DEFAULT = 12;
@@ -253,7 +254,7 @@ export function marketUnitBase(m) {
 
 export function roundMoney(v, currency) {
   if (!Number.isFinite(v)) return 0;
-  return currency === "VND" ? Math.round(v) : Math.round(v * 100) / 100;
+  return isVnd(currency) ? Math.round(v) : Math.round(v * 100) / 100;
 }
 
 export function tierMoney(m, pct) {
@@ -495,15 +496,16 @@ function marketTradeFilter(plan, m, accounts) {
 // tỷ giá ở tab Tài khoản rồi nhân tỷ giá cố định của mảng.
 function toMarketCurrency(amount, accCurrency, m, fxRates) {
   const cur = accCurrency || "USD";
-  if (cur === m.currency) return amount;
+  if (sameCurrency(cur, m.currency)) return amount;
   const r = cur === "USD" ? 1 : num(fxRates && fxRates[cur], 0);
   const usd = r > 0 ? amount / r : amount;
   return usd * (m.currency === "USD" ? 1 : num(m.rate, 1));
 }
 
+// Lệnh hoà không làm đứt chuỗi, cùng luật với trang Chuỗi thắng / thua (bot có bản chép: streakOf).
 function lossStreakOf(closed) {
   let n = 0;
-  for (let i = closed.length - 1; i >= 0 && closed[i].r.profit < 0; i--) n++;
+  for (let i = closed.length - 1; i >= 0 && closed[i].r.profit <= 0; i--) if (closed[i].r.profit < 0) n++;
   return n;
 }
 
@@ -532,7 +534,7 @@ function marketClosedPnl(plan, m, trades, resources, from) {
     .filter((t) => t && owns(t) && (!from || (dateKey(t) || "") >= from))
     .map((t) => ({ t, r: computeResult(t) }))
     .filter((x) => x.r.status === "closed" && x.r.profit !== null)
-    .sort((a, b) => (dateKey(a.t) || "").localeCompare(dateKey(b.t) || "") || (a.t.createdAt || 0) - (b.t.createdAt || 0))
+    .sort((a, b) => byCloseOrder(a.t, b.t))
     .map((x) => ({ ...x, date: dateKey(x.t) || "", pnl: toMarketCurrency(x.r.profit, currencyOf(x.t.account), m, fxRates) }));
 }
 
@@ -849,6 +851,9 @@ export function marketRStats(m, trades, accounts, dateStr, plan = null) {
   return { linked: names.size > 0, windows, active };
 }
 
+// Lot làm tròn nên tiền rủi ro thật luôn lệch mức vài đô. Lệch trong 15% thì coi là đúng mức, cả lúc tạo lệnh từ MT5 lẫn lúc báo vượt.
+export const RISK_SLACK = 0.15;
+
 const fmtRShort = (v) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Number(Math.abs(v).toFixed(1)).toString().replace(".", ",")}R`;
 export { fmtRShort as fmtRVN };
 
@@ -865,6 +870,16 @@ export function suggestNextTier(plan, m, stats, dd, dateStr) {
   if (idx < 0) idx = 0;
   const reasons = [];
   if (!stats.linked) return { base, pct: base, action: "none", reasons: ["Chưa gắn tài khoản"], rule, hits: {}, steps: 0 };
+  // Không luật nào chạm thì giữ đúng mức đang đi. Mức đó đã bị gỡ khỏi danh sách (VD bỏ mốc 0,3% cho cổ phiếu) thì về
+  // mốc thấp nhất, giữ nữa là kẹt mãi ở mức không còn dùng. Bot chép y như vậy ở capSuggest (sl-reminder).
+  const land = (fired, target) => {
+    const dropped = !list.includes(base);
+    const pct = fired ? list[target] : dropped ? list[0] : base;
+    const action = pct > base ? "up" : pct < base ? "down" : "same";
+    // Luật bảo xuống mà ra số cao hơn mức cũ thì lý do thật cũng là mức cũ đã bỏ.
+    if (dropped && (!fired || (target === 0 && action === "up"))) reasons.splice(0, reasons.length, `mức ${fmtPctVN(base)} đã bỏ, về mốc thấp nhất`);
+    return { pct, action };
+  };
   // Khung nào chạm ngưỡng — để giao diện tô đúng ô đó.
   const hits = {};
   const { w1, w2, w4 } = stats.windows;
@@ -874,14 +889,13 @@ export function suggestNextTier(plan, m, stats, dd, dateStr) {
     let target = idx;
     let fired = false;
     if (dd && dd.level === "cut") { target = 0; fired = true; hits.dd = "hold"; reasons.push(`sụt vốn ${fmtPctVN(dd.pct, 1)}`); }
-    else if (!stats.active) { target = 0; fired = true; reasons.push("Cả tuần không có lệnh — tuần sau thử nước lại"); }
+    else if (!stats.active) { target = 0; fired = true; reasons.push("Cả tuần không có lệnh, tuần sau thử nước lại"); }
     else if (w1.n && w1.r > 0) {
-      if (dd && dd.level === "warn") reasons.push(`tuần lãi ${fmtRShort(w1.r)} nhưng đang cảnh báo sụt vốn ${fmtPctVN(dd.pct, 1)} — chưa lên`);
+      if (dd && dd.level === "warn") reasons.push(`tuần lãi ${fmtRShort(w1.r)} nhưng đang cảnh báo sụt vốn ${fmtPctVN(dd.pct, 1)}, chưa lên`);
       else { target = Math.min(list.length - 1, Math.floor(cur) + 1); fired = true; hits.w1 = "up"; reasons.push(`tuần lãi ${fmtRShort(w1.r)} → lên 1 mốc`); }
     } else if (w1.n && w1.r < 0) { target = Math.max(0, Math.ceil(cur) - 1); fired = true; hits.w1 = "down"; reasons.push(`tuần lỗ ${fmtRShort(w1.r)} → xuống 1 mốc`); }
-    else reasons.push(w1.n ? "Tuần hoà — giữ mốc" : "Tuần này chưa đóng lệnh nào — giữ mốc");
-    const pct = fired ? list[target] : base;
-    const action = pct > base ? "up" : pct < base ? "down" : "same";
+    else reasons.push(w1.n ? "Tuần hoà, giữ mốc" : "Tuần này chưa đóng lệnh nào, giữ mốc");
+    const { pct, action } = land(fired, target);
     if (action === "same" && fired && target === 0) reasons.push("đã ở mốc thấp nhất");
     if (action === "same" && fired && hits.w1 === "up") reasons.push("đã ở mốc cao nhất");
     const steps = Math.max(1, Math.abs(list.indexOf(pct) - (list.includes(base) ? list.indexOf(base) : idx)));
@@ -897,16 +911,23 @@ export function suggestNextTier(plan, m, stats, dd, dateStr) {
   if (w2.r <= rule.downW2 && w2.n) { down++; hits.w2 = "down"; reasons.push(`2 tuần ${fmtRShort(w2.r)} ≤ ${fmtRShort(rule.downW2)}`); }
   if (toHold) { target = 0; fired = true; } else if (down) { target = Math.max(0, (list[idx] === base ? idx : idx + 1) - down); fired = true; }
   else if (w1.r >= rule.upW1 && w4.r >= rule.upM) {
-    if (w1.n < rule.minUp) reasons.push(`1 tuần mới ${w1.n} lệnh — cần ${rule.minUp} lệnh mới tăng`);
-    else if (dd && dd.level === "warn") reasons.push(`đang cảnh báo sụt vốn ${fmtPctVN(dd.pct, 1)} — chưa tăng`);
+    if (w1.n < rule.minUp) reasons.push(`1 tuần mới ${w1.n} lệnh, cần ${rule.minUp} lệnh mới tăng`);
+    else if (dd && dd.level === "warn") reasons.push(`đang cảnh báo sụt vốn ${fmtPctVN(dd.pct, 1)}, chưa tăng`);
     else { target = Math.min(list.length - 1, idx + 1); fired = true; hits.w1 = "up"; hits.w4 = "up"; reasons.push(`1 tuần ${fmtRShort(w1.r)} ≥ ${fmtRShort(rule.upW1)}, 4 tuần ${fmtRShort(w4.r)}`); }
   }
-  // Không luật nào chạm thì giữ đúng mức đang đi, kể cả khi mức đó đã bị gỡ khỏi danh sách.
-  const pct = fired ? list[target] : base;
-  const action = pct > base ? "up" : pct < base ? "down" : "same";
+  const { pct, action } = land(fired, target);
   if (action === "same" && !reasons.length) reasons.push(w1.n || w4.n ? "Chưa chạm ngưỡng nào" : "Chưa có lệnh đóng trong 4 tuần");
   if (action === "same" && (toHold || down)) reasons.push("đã ở mức thấp nhất");
   const steps = Math.abs(list.indexOf(pct) - (list.includes(base) ? list.indexOf(base) : idx + (action === "down" ? 1 : 0)));
   return { base, pct, action, reasons, rule, hold: pct === m.holdTier, hits, steps };
 }
 
+// Mảng cổ phiếu (CP Mỹ, CP Việt Nam): luật mốc theo tuần chốt cho nhóm này. Mảng có chọn nhóm tài sản thì nhìn nhóm đã
+// chọn, không thì nhìn các lệnh của mảng; chưa có lệnh nào nhận ra được thì đoán theo tên.
+export function isStockMarket(plan, m, trades, accounts) {
+  const owns = marketTradeFilter(plan, m, accounts);
+  const groups = (m.assetGroups || []).length ? m.assetGroups
+    : trades.filter((t) => t && owns(t)).map((t) => (isAssetGroupKey(t.assetGroup) ? t.assetGroup : assetGroupOfSymbol(t.symbol, m.currency))).filter((g) => g !== "other");
+  const stock = groups.filter((g) => g === "us" || g === "vn").length;
+  return groups.length ? stock * 2 > groups.length : /stock|cổ phiếu/i.test(m.name || "");
+}

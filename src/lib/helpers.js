@@ -1,11 +1,13 @@
 import { supabase } from "../supabaseClient.js";
 import { isCodeQuery, isNumberQuery, codeMatches, parseTradeCode } from "./tradeCode.js";
+import { newStamp } from "./tradeSync.js";
 import { entryTypeLabel, slipOf, spreadPctOf } from "./spreadLog.js";
 import { DEFAULT_RESOURCES, GRADE_OPTIONS, LEGACY_DEFAULT_SYMBOLS, LEGACY_SYMBOL_ALIASES, NOTE_TYPES, structureScoreNumber, SYMBOL_CATALOG, SYMBOL_CATALOG_VERSION, WEEKDAY_LABEL } from "./constants.js";
 // Vòng import với assetGroups.js và fxKink.js là cố ý: hai bên chỉ gọi nhau bên trong hàm, không dùng lúc nạp module.
 import { assetGroupInfo, assetGroupOf } from "./assetGroups.js";
 import { fxKinkText } from "./fxKink.js";
-import { autoScheduleHours, DEFAULT_AUTO_QUIET, DEFAULT_AUTO_SLOTS, tfHours, tradeAutoHours } from "./candles.js";
+import { autoScheduleHours, DEFAULT_AUTO_QUIET, DEFAULT_AUTO_SLOTS, tfHours, tradeAutoHours, winterHours } from "./candles.js";
+import { isVnd } from "../../supabase/functions/_shared/currency.ts";
 
 // Đang ở trang/tab nào là trạng thái riêng của thiết bị, không phải dữ liệu người dùng —
 // để ở localStorage cho tức thì thay vì chờ ghi lên máy chủ mỗi lần đổi trang.
@@ -29,6 +31,14 @@ export function writeLocalUi(key, value) {
 
 export function uid() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+
+// Mã nội bộ cho lệnh máy tự tạo từ gói của sàn: suy ra từ số lệnh bên sàn, nên điện thoại và máy tính cùng mở, cùng nhận một
+// gói thì ra CÙNG một lệnh, gộp lại còn một dòng. Thiếu số, hoặc mã đó đã có lệnh dùng, thì lấy mã ngẫu nhiên như lệnh thường.
+export function brokerId(trades, ...parts) {
+  const bits = parts.map((p) => String(p || "").replace(/[^A-Za-z0-9]/g, ""));
+  const id = bits.join("-");
+  return bits.every(Boolean) && !(trades || []).some((t) => t && t.id === id) ? id : uid();
 }
 
 export const IN_TRADE_MAX_IMAGES = 2;
@@ -71,6 +81,20 @@ export function emptyTrade() {
     checklist: {},
     hasLesson: false, lessonNote: "",
   };
+}
+
+// Nhân bản chỉ chép phần VÀO LỆNH. Chép cả lãi lỗ thì thống kê đổi ngay mà không hay; chép cả số ticket thì sàn báo đóng
+// một lệnh là máy điền vào cả hai.
+const NOT_COPIED = ["code", "issues", "slLog", "exitDate", "exitTime", "exitLink", "exitImage", "profit", "fees", "partialExits",
+  "inTradeImages", "inTradeNote", "lateReviewNote", "lateReviewImages", "lateReviewDate", "lateReviewDone",
+  "inTradeSkill", "exitSkill", "ratingSkill", "skillNote", "tradeGrade", "reviewNote", "needsReview", "reviewReason", "reviewLog",
+  "hasMistake", "mistakeNote", "mistakeImages", "hasLesson", "lessonNote", "homeRun", "homeRunNote",
+  "ticket", "mt5Login", "mt5Name", "mt5Order", "mt5Closed", "mt5Draft", "brokerFilled", "entryTypeAuto", "spreadInfo", "spreadSrc", "spreadPct", "fillPrice"];
+export function duplicateTrade(t) {
+  const blank = emptyTrade();
+  const next = { ...t, id: blank.id, createdAt: blank.createdAt };
+  NOT_COPIED.forEach((k) => { if (k in blank) next[k] = blank[k]; else delete next[k]; });
+  return next;
 }
 
 export function emptyFlow(date) {
@@ -944,6 +968,22 @@ export function symbolFixLists(lists) {
 // Chữ gõ tìm mã khớp bất kể dấu "/" hay cách: "cadchf" tìm ra "CAD/CHF" và ngược lại.
 export const symbolSearchKey = (s) => untelexSymbol(s).replace(/[^A-Z0-9]/g, "");
 
+// Chữ để tìm: không phân biệt hoa thường và dấu ("Quá cao" = "qua cao"). Mỗi chữ vẫn ra đúng một chữ, nên vị trí tìm thấy
+// dùng lại được trên câu gốc để tô đậm.
+export const foldText = (s) => String(s || "").normalize("NFC").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
+
+// Tìm chữ q trong một nhóm câu. Bỏ dấu rồi thì "ngủ" dính cả "người", "lỗ" dính cả "lời": đã có chỗ đứng trọn từ thì chỉ lấy
+// những chỗ trọn từ, chưa có (đang gõ dở "spre") mới lấy chỗ khớp một phần. Trả hàm (câu) → vị trí, -1 = không có; null = chưa gõ gì.
+export function textFinder(q, texts) {
+  const key = foldText(q).trim();
+  if (!key) return null;
+  const part = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const edge = (c) => (/\w/.test(c) ? "\\b" : "");
+  const whole = new RegExp(edge(key[0]) + part + edge(key[key.length - 1]));
+  const re = texts.some((s) => whole.test(foldText(s))) ? whole : new RegExp(part);
+  return (s) => foldText(s).search(re);
+}
+
 // Có chữ tiếng Việt thì tức là bộ gõ đã can thiệp — dùng để báo cho người gõ biết.
 export function looksTelexed(raw) {
   return /[^\x00-\x7F]/.test(String(raw || ""));
@@ -1672,34 +1712,6 @@ export function markSetupCheckDone(log, { accountId, accountName, date, hour }, 
   return list.map((e, n) => (n === i ? { ...e, checkedAt: e.checkedAt || at } : e));
 }
 
-// setupCheckLog bị BA bên cùng ghi: cron nhắc (thêm một mục mỗi lần gửi tin), webhook Telegram
-// (đánh dấu đã kiểm tra khi bấm nút), và web (tick trong Lịch trình). Web giữ bản đọc lúc mở
-// trang; ghi đè thẳng bản đó là xóa sạch mọi thứ hai bên kia ghi trong lúc trang đang mở —
-// % hoàn thành tuần và chuỗi ngày tụt mà không hiểu vì sao.
-// Nên chỉ đẩy lên ĐÚNG những mục người dùng vừa đổi trên web (so `prev` với `next`), còn lại
-// lấy theo server.
-const checkKey = (e) => `${(e && e.accountId) || ""}|${(e && e.date) || ""}|${(e && e.hour) || ""}`;
-
-export function mergeSetupCheckLog(server, prev, next) {
-  if (!Array.isArray(server)) return next || [];
-  const before = new Map((prev || []).map((e) => [checkKey(e), e]));
-  const after = new Map((next || []).map((e) => [checkKey(e), e]));
-  const changed = new Map();
-  const removed = new Set();
-  after.forEach((e, k) => { if (JSON.stringify(before.get(k)) !== JSON.stringify(e)) changed.set(k, e); });
-  before.forEach((_, k) => { if (!after.has(k)) removed.add(k); });
-  const out = [];
-  const seen = new Set();
-  server.forEach((e) => {
-    const k = checkKey(e);
-    if (removed.has(k) || seen.has(k)) return;
-    seen.add(k);
-    out.push(changed.has(k) ? changed.get(k) : e);
-  });
-  changed.forEach((e, k) => { if (!seen.has(k)) out.push(e); });
-  return out;
-}
-
 // Danh sách mọi lịch đang tồn tại, để chỉnh thời gian dự kiến riêng cho từng cái —
 // kiểm tra setup của Forex-H3 tốn 40 phút trong khi VN Stock chỉ 10.
 export function timelineSources({ settings, watches, reminders, durations, openTrades }) {
@@ -1856,37 +1868,24 @@ export function setCurrentUserId(id) { currentUserId = id; }
 
 // Key mà lần ĐỌC gần nhất bị LỖI (mạng / máy chủ) — khác hẳn "máy chủ chưa có dòng nào". Đọc lỗi thì app chỉ đang cầm
 // giá trị mặc định (rỗng); ghi tiếp là đè bản rỗng lên dữ liệu thật (13/12 mất danh sách tài khoản kiểu này). Vì vậy
-// safeSet TỪ CHỐI ghi key đang nằm ở đây, cho tới khi đọc lại key đó thành công (các key đọc định kỳ tự hết; key chỉ đọc
-// lúc mở app thì phải tải lại trang — App hiện dải báo).
+// writeRow TỪ CHỐI ghi key đang nằm ở đây, cho tới khi đọc lại key đó thành công. Các mục đi qua keySync.js cũng ghi vào sổ
+// này khi chưa đọc được lần nào — App hiện dải báo và tự đọc lại.
 export const failedLoads = new Set();
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+// Đường truyền chết giữa chừng (đổi VPN, mất Wi-Fi) thì trình duyệt không tự bỏ cuộc: màn hình đứng "Đang tải" mãi. Quá giờ
+// thì cắt để thử lại; lần sau chờ lâu hơn vì có thể mạng chỉ chậm.
+const giveUpAfter = (ms) => { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; };
 
-// Dấu thời gian (updated_at) của từng key ở lần máy NÀY đọc / ghi gần nhất. Máy chủ mang dấu khác = máy khác (hoặc bot)
-// vừa ghi key đó → App kéo bản mới về trước khi người dùng sửa tiếp, thay vì ghi đè cả khối bằng bản cũ trong bộ nhớ.
-const knownStamps = new Map();
-const writingKeys = new Map(); // key → số lần ghi đang chạy (đừng kéo về đúng lúc đang ghi)
-const stampMs = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? t : 0; };
+// Có lần ghi nào đang trên đường tới máy chủ không — để hiện "Đang lưu…" và hỏi lại khi đóng tab. Mấy mục ghi ngầm thì không báo.
+export const QUIET_KEYS = new Set(["uiSettings", "mt5InboxSeen", "dnseInboxSeen", "backups"]);
+const writingKeys = new Map(); // key → số lần ghi đang chạy
+let savingListener = null;
+export const savingNow = () => [...writingKeys].some(([k, n]) => n > 0 && !QUIET_KEYS.has(k));
+export function onSaving(cb) { savingListener = cb; return () => { if (savingListener === cb) savingListener = null; }; }
 
-// Trong `keys`, key nào máy chủ đã đổi so với lần máy này đọc/ghi gần nhất. Trả null khi không hỏi được máy chủ.
-export async function keysChangedElsewhere(keys) {
-  if (!currentUserId || !keys.length) return [];
-  try {
-    const { data, error } = await supabase
-      .from("app_data")
-      .select("key, updated_at")
-      .eq("user_id", currentUserId)
-      .in("key", keys);
-    if (error) return null;
-    return (data || [])
-      .filter((r) => knownStamps.has(r.key) && !writingKeys.get(r.key) && stampMs(r.updated_at) !== stampMs(knownStamps.get(r.key)))
-      .map((r) => r.key);
-  } catch (e) {
-    return null;
-  }
-}
-
-export async function safeGet(key, fallback) {
-  if (!currentUserId) return fallback;
+// Một mục trên máy chủ: { value, stamp }, stamp null = chưa có dòng nào; null = đọc hỏng cả ba lần.
+export async function readRow(key) {
+  if (!currentUserId) return null;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const { data, error } = await supabase
@@ -1894,21 +1893,40 @@ export async function safeGet(key, fallback) {
         .select("value, updated_at")
         .eq("user_id", currentUserId)
         .eq("key", key)
+        .abortSignal(giveUpAfter(10000 * 2 ** attempt))
         .maybeSingle();
-      if (!error) {
-        failedLoads.delete(key);
-        knownStamps.set(key, data ? data.updated_at : null); // null = đã đọc và máy chủ CHƯA có dòng — máy khác tạo sau thì vẫn nhận ra
-        return data ? data.value : fallback;
-      }
+      if (!error) return data ? { value: data.value, stamp: data.updated_at } : { value: undefined, stamp: null };
     } catch (e) { /* thử lại */ }
     if (attempt < 2) await pause(400 * (attempt + 1));
   }
-  failedLoads.add(key);
   console.error("storage get failed", key);
-  return fallback;
+  return null;
 }
 
-// Chỉ đọc dấu thời gian lần ghi gần nhất (nhẹ, không tải giá trị) — để biết nơi khác vừa lưu chưa
+export async function safeGet(key, fallback) {
+  if (!currentUserId) return fallback;
+  const row = await readRow(key);
+  if (!row) { failedLoads.add(key); return fallback; }
+  failedLoads.delete(key);
+  return row.stamp ? row.value : fallback;
+}
+
+// Dấu thời gian lần ghi gần nhất của nhiều mục, một lượt hỏi (nhẹ, không tải giá trị): Map key → dấu. null = hỏi hỏng.
+export async function readStamps(keys) {
+  if (!currentUserId) return null;
+  try {
+    const { data, error } = await supabase
+      .from("app_data")
+      .select("key, updated_at")
+      .eq("user_id", currentUserId)
+      .in("key", keys)
+      .abortSignal(giveUpAfter(12000));
+    return error ? null : new Map((data || []).map((r) => [r.key, r.updated_at]));
+  } catch (e) {
+    return null;
+  }
+}
+
 // Mọi ô có key bắt đầu bằng `prefix` (vd "slMove:", "slHist:") — trả null khi lỗi, [] khi không có.
 export async function safeList(prefix) {
   if (!currentUserId) return null;
@@ -1925,40 +1943,81 @@ export async function safeList(prefix) {
   }
 }
 
-export async function safeGetStamp(key) {
-  if (!currentUserId) return { ok: false, stamp: null };
+// Nhiều ô biết trước tên, một lượt hỏi: Map key → giá trị (ô chưa có thì không nằm trong Map). null = hỏi lỗi, để nơi gọi
+// giữ số đang có thay vì hiểu nhầm là "không có gì".
+export async function safeGetMany(keys) {
+  if (!currentUserId) return null;
+  if (!keys.length) return new Map();
   try {
     const { data, error } = await supabase
       .from("app_data")
-      .select("updated_at")
+      .select("key, value")
       .eq("user_id", currentUserId)
-      .eq("key", key)
-      .maybeSingle();
-    if (error) return { ok: false, stamp: null };
-    return { ok: true, stamp: data ? data.updated_at : null };
+      .in("key", keys);
+    if (error) return null;
+    return new Map((data || []).map((r) => [r.key, r.value]));
   } catch (e) {
-    return { ok: false, stamp: null };
+    return null;
   }
 }
 
-export async function safeSet(key, value, stamp) {
+// Máy chủ từ chối CẢ khối nếu trong đó có một ký tự hỏng: nửa biểu tượng cảm xúc (cắt chữ đúng giữa 😀) hoặc ký tự 0 dán từ nơi
+// khác. Bỏ riêng ký tự đó đi, không thì từ lúc ấy cả mục không lưu được nữa.
+const BAD_CHAR = /[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]|\0/g;
+const mend = (v) => {
+  if (typeof v === "string") return v.replace(BAD_CHAR, (c) => (c.length === 2 ? c : ""));
+  if (Array.isArray(v)) return v.map(mend);
+  return v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, mend(x)])) : v;
+};
+export const storable = (v) => (/\\u(d[89a-f]|0000)/.test(JSON.stringify(v)) ? mend(v) : v);
+
+// Một lần ghi. `expect` = dấu thời gian phải còn đúng trên máy chủ (null = phải chưa có dòng nào): nơi khác vừa ghi thì KHÔNG
+// ghi, trả "conflict". Không truyền `expect` thì ghi thẳng.
+export async function writeRow(key, value, stamp, expect) {
   if (!currentUserId) return false;
   if (failedLoads.has(key)) { console.error("storage set blocked — key chưa tải được", key); return false; }
-  const at = stamp || new Date().toISOString();
   writingKeys.set(key, (writingKeys.get(key) || 0) + 1);
+  if (savingListener) savingListener();
   try {
-    const { error } = await supabase
-      .from("app_data")
-      .upsert({ user_id: currentUserId, key, value, updated_at: at }, { onConflict: "user_id,key" });
+    const row = { value: storable(value), updated_at: stamp || new Date().toISOString() };
+    const full = { user_id: currentUserId, key, ...row };
+    const table = supabase.from("app_data");
+    const ask = expect ? table.update(row).eq("user_id", currentUserId).eq("key", key).eq("updated_at", expect).select("key")
+      : expect === null ? table.upsert(full, { onConflict: "user_id,key", ignoreDuplicates: true }).select("key")
+        : table.upsert(full, { onConflict: "user_id,key" });
+    const { data, error } = await ask.abortSignal(giveUpAfter(60000));
     if (error) { console.error("storage set failed", key, error); return false; }
-    knownStamps.set(key, at);
-    return true;
+    return expect === undefined || (data || []).length ? true : "conflict";
   } catch (e) {
     console.error("storage set failed", key, e);
     return false;
   } finally {
     writingKeys.set(key, Math.max(0, (writingKeys.get(key) || 1) - 1));
+    if (savingListener) savingListener();
   }
+}
+
+// Sửa một ô mà App không giữ trong bộ lưu chung (bảng SL cổ phiếu VN, hàng chờ cảnh báo, lệnh hẹn…). Bot hoặc máy kia cũng ghi
+// mấy ô này, nên lần nào cũng đọc bản mới nhất, sửa trên bản đó và chỉ ghi khi chưa ai chen vào giữa; có người chen thì đọc
+// lại rồi sửa tiếp. `change(bản đang có)` trả bản mới, trả undefined là thôi không ghi; nó có thể được gọi mấy lần.
+// Trả { value } = bản trên máy chủ sau cùng, null = đọc / ghi hỏng.
+const editing = new Map(); // mỗi ô sửa từng lần một: bấm liền tay thì lần sau chờ lần trước ghi xong
+export function editRow(key, change) {
+  const run = async () => {
+    for (let i = 0; i < 6; i++) {
+      const row = await readRow(key);
+      if (!row) return null;
+      failedLoads.delete(key);
+      const next = change(row.stamp ? row.value : undefined);
+      if (next === undefined) return { value: row.value };
+      const ok = await writeRow(key, next, newStamp(), row.stamp);
+      if (ok !== "conflict") return ok ? { value: next } : null;
+    }
+    return null;
+  };
+  const p = (editing.get(key) || Promise.resolve()).then(run, run);
+  editing.set(key, p);
+  return p;
 }
 
 export function normalizeResources(rs) {
@@ -2266,6 +2325,16 @@ export function computeResult(trade) {
   };
 }
 
+// Nhãn Đánh giá: bạn chỉ chọn Tốt hay Tồi, nửa Thắng / Thua theo lãi sau phí. Sàn sửa lãi hay thêm phí làm lệnh đổi
+// dấu thì nhãn đổi theo, không còn "Tốt - Thắng" ở lệnh lỗ.
+export const gradeId = (side, outcome) => `${side}-${outcome === "loss" ? "thua" : "thang"}`;
+export function gradeOf(t) {
+  const g = t.tradeGrade || "";
+  if (!g) return "";
+  const { outcome } = computeResult(t);
+  return outcome === "win" || outcome === "loss" ? gradeId(g.startsWith("tot") ? "tot" : "toi", outcome) : g;
+}
+
 // Tiền một lệnh đã thực sự đưa vào tài khoản, kể cả khi lệnh còn đang chạy.
 //   - Lệnh đã đóng: kết quả cuối, đã gồm phí.
 //   - Lệnh còn mở: tổng các lần chốt bớt đã điền. Tiền này về tài khoản thật rồi, bỏ ra khỏi
@@ -2279,12 +2348,13 @@ export function bankedProfit(t) {
 
 // Cùng số tiền đó nhưng kèm ngày, cho đường cong vốn. Lệnh đã đóng vẫn gom về một mốc ở ngày
 // đóng như trước. Lệnh còn mở thì mỗi lần chốt bớt là một mốc riêng đúng ngày chốt — đó mới là
-// lúc tiền vào, dồn hết về ngày vào lệnh sẽ vẽ sai chỗ.
+// lúc tiền vào, dồn hết về ngày vào lệnh sẽ vẽ sai chỗ. `at` để xếp các mốc trong cùng một ngày.
 export function bankedEvents(t) {
   const r = computeResult(t);
-  if (r.status === "closed") return r.profit ? [{ date: dateKey(t), amount: r.profit }] : [];
+  const event = (exitDate, exitTime, amount) => ({ date: exitDate, at: closeKey({ exitDate, exitTime, createdAt: t.createdAt }), amount });
+  if (r.status === "closed") return r.profit ? [event(dateKey(t), t.exitTime, r.profit)] : [];
   return partialExitsOf(t)
-    .map((row) => ({ date: row.date || dateKey(t), amount: numOrNull(row.profit) }))
+    .map((row) => event(row.date || dateKey(t), row.time, numOrNull(row.profit)))
     .filter((e) => e.amount);
 }
 
@@ -2305,7 +2375,8 @@ export function accountsInFamily(accounts, name) {
 // thì gồm cả các tài khoản bên dưới. Mọi hàm tính số dư/đường cong/rủi ro đều nhận phạm vi này,
 // nhờ vậy thẻ "Forex" không còn hiện 0 lệnh trong khi bên dưới có hàng trăm.
 export function familyScope(account, accounts, fxRates) {
-  const members = accounts ? accountsInFamily(accounts, account && account.name) : [];
+  // Tài khoản thử nằm trong nhóm thì không cộng vào số của nhóm; xem riêng chính nó thì vẫn đủ.
+  const members = accounts ? accountsInFamily(accounts, account && account.name).filter((a) => !a.test || account.test || a.id === account.id) : [];
   const list = members.length ? members : [account].filter(Boolean);
   const currencies = new Set(list.map((a) => a.currency || "USD"));
   // Nhóm trộn nhiều loại tiền thì quy hết về USD — cộng thẳng số khác đơn vị là vô nghĩa.
@@ -2361,16 +2432,22 @@ export function accountBalance(account, ledger, trades, scope) {
   return bal;
 }
 
-export function accountOpenRisk(account, ledger, trades, scope) {
+// EA kéo SL lại gần thì chạm SL mất ít hơn lúc vào. `left` = Map id lệnh → phần rủi ro còn lại (lib/openSl.js); lệnh không có
+// trong đó thì tính đủ như lúc vào.
+const slShare = (t, left) => { const v = left ? left.get(t.id) : undefined; return Number.isFinite(v) ? v : 1; };
+
+// money / pct = rủi ro CÒN LẠI; entryMoney / entryPct = rủi ro lúc vào, để chỗ hiện nói được vì sao hai số khác nhau.
+export function accountOpenRisk(account, ledger, trades, scope, left) {
   const sc = scope || ownScope(account);
   const openTrades = trades.filter((t) => sc.names.has(t.account) && computeResult(t).status === "open");
   const balance = accountBalance(account, ledger, trades, sc);
   // Vẫn phải trả về vốn kể cả khi không có lệnh nào mở: totalOpenRisk cộng vốn của MỌI tài
   // khoản làm mẫu số, thiếu một cái là tổng ra NaN.
-  if (!openTrades.length) return { pct: 0, count: 0, money: 0, unmeasured: 0, balance, currency: sc.currency };
+  if (!openTrades.length) return { pct: 0, count: 0, money: 0, entryPct: 0, entryMoney: 0, unmeasured: 0, balance, currency: sc.currency };
   // Với một nhóm, KHÔNG cộng thẳng % của từng tài khoản con: 3% của tài khoản 1.000$ và 3% của
   // tài khoản 10.000$ không phải 6% của cả nhóm. Quy về tiền rồi mới chia cho vốn cả nhóm.
   let money = 0;
+  let entryMoney = 0;
   // Lệnh không ghi rủi ro thì cộng 0 — nhưng phải ĐẾM lại. Bỏ qua im lặng là con số cảnh báo
   // nói dối theo hướng nguy hiểm nhất: 4 lệnh cổ phiếu đang cầm mà badge hiện "0.00% · 4 lệnh"
   // đọc thành "đang mở nhưng không rủi ro gì", trong khi tiền vẫn nằm ngoài thị trường.
@@ -2379,17 +2456,22 @@ export function accountOpenRisk(account, ledger, trades, scope) {
     // Đã chốt bớt 50% thì chỉ còn nửa vị thế đang treo, đừng tính đủ rủi ro ban đầu.
     const share = openRiskShare(t);
     if (share <= 0) return;
+    const held = slShare(t, left);
+    const add = (v) => { const m = sc.convName(v * share, t.account); entryMoney += m; money += m * held; };
+    // SL đã qua giá vào thì không còn gì để mất, chưa ghi rủi ro cũng biết là 0.
+    const miss = () => { if (held > 0) unmeasured += 1; };
     const amt = numOrNull(t.riskAmount);
-    if (amt !== null) { money += sc.convName(amt * share, t.account); return; }
+    if (amt !== null) { add(amt); return; }
     const pct = numOrNull(t.riskPercent);
-    if (pct === null) { unmeasured += 1; return; }
+    if (pct === null) { miss(); return; }
     const own = sc.members.find((a) => a.name === t.account);
     // Có %risk nhưng tài khoản chưa có vốn thì cũng không quy ra tiền được.
     const ownBalance = own ? accountBalance(own, ledger, trades) : 0;
-    if (!own || !ownBalance) { unmeasured += 1; return; }
-    money += sc.convName((ownBalance * pct * share) / 100, t.account);
+    if (!own || !ownBalance) { miss(); return; }
+    add((ownBalance * pct) / 100);
   });
-  return { pct: balance ? (money / balance) * 100 : 0, count: openTrades.length, money, unmeasured, balance, currency: sc.currency };
+  const pctOf = (v) => (balance ? (v / balance) * 100 : 0);
+  return { pct: pctOf(money), count: openTrades.length, money, entryPct: pctOf(entryMoney), entryMoney, unmeasured, balance, currency: sc.currency };
 }
 
 // Tài khoản đã ngừng (VD "Hàng Hóa" sau khi hàng hóa chuyển sang đánh chung tài khoản Trading): lệnh
@@ -2424,24 +2506,35 @@ export function rootAccounts(accounts) {
   return list.filter((a) => !a.parentId || !list.some((p) => p.id === a.parentId));
 }
 
+// Tài khoản được tính vào các con số TỔNG (tổng vốn, rủi ro toàn bộ): bỏ tài khoản thử (kèm cả nhánh bên dưới) và tài khoản đã
+// ngừng không còn lệnh mở. Hai con số đứng cạnh nhau phải chia cho cùng một tổng, nên mọi chỗ cộng tổng đều lấy từ đây.
+export function countedAccounts(accounts, trades) {
+  const list = (accounts || []).filter((a) => a && a.name);
+  const test = new Set(list.filter((a) => a.test).flatMap((a) => [...accountFamily(list, a.name)]));
+  const busy = (a) => (trades || []).some((t) => t && t.account === a.name && computeResult(t).status === "open");
+  return list.filter((a) => !test.has(a.name) && (!a.closed || busy(a)));
+}
+
 // Rủi ro đang treo trên TẤT CẢ tài khoản gộp lại. Sáu tài khoản mỗi cái 3% không phải là bạn
 // đang chịu 3% — là 18% tài sản. Từng thẻ tài khoản chỉ nói phần của nó, không chỗ nào nói
 // con số toàn cục, mà đúng con số đó mới là thứ giết tài khoản trong một phiên xấu.
 // Cộng theo tài khoản gốc (mỗi gốc đã gộp cả nhánh) để không đếm trùng, không sót.
-export function totalOpenRisk(accounts, ledger, trades, fxRates) {
-  const list = (accounts || []).filter((a) => a && a.name);
+export function totalOpenRisk(accounts, ledger, trades, fxRates, left) {
+  const list = countedAccounts(accounts, trades);
   const roots = rootAccounts(list);
   const scopes = roots.map((a) => ({ a, sc: familyScope(a, list, fxRates) }));
   const mixed = new Set(scopes.map((x) => x.sc.currency)).size > 1;
   const currency = mixed ? "USD" : (scopes[0] && scopes[0].sc.currency) || "USD";
   let money = 0;
+  let entryMoney = 0;
   let equity = 0;
   let count = 0;
   let unmeasured = 0;
   scopes.forEach(({ a, sc }) => {
-    const r = accountOpenRisk(a, ledger, trades, sc);
+    const r = accountOpenRisk(a, ledger, trades, sc, left);
     const conv = (v) => (mixed ? toUSD(v, sc.currency, fxRates) : v);
     money += conv(r.money);
+    entryMoney += conv(r.entryMoney);
     equity += conv(r.balance);
     count += r.count;
     unmeasured += r.unmeasured || 0;
@@ -2452,7 +2545,7 @@ export function totalOpenRisk(accounts, ledger, trades, fxRates) {
   // tế đang treo 7%. Báo THIẾU một con số cảnh báo rủi ro là hướng sai nguy hiểm nhất, nên
   // vẫn cộng vào tiền rủi ro. Vốn thì không cộng được (tài khoản đó không còn để tính số dư),
   // nghĩa là % nghiêng về phía thận trọng — và thẻ nói thẳng ra là đang có bao nhiêu lệnh như vậy.
-  const known = new Set(list.map((a) => a.name));
+  const known = new Set((accounts || []).filter((a) => a && a.name).map((a) => a.name));
   const orphanTrades = (trades || []).filter(
     (t) => t && t.account && !known.has(t.account) && computeResult(t).status === "open"
   );
@@ -2468,9 +2561,11 @@ export function totalOpenRisk(accounts, ledger, trades, fxRates) {
   });
 
   const totalMoney = money + orphanMoney;
+  const totalEntry = entryMoney + orphanMoney;
   return {
     money: totalMoney, equity, count: count + orphanTrades.length, currency, mixed,
     pct: equity ? (totalMoney / equity) * 100 : 0,
+    entryMoney: totalEntry, entryPct: equity ? (totalEntry / equity) * 100 : 0,
     // Lệnh đang mở nhưng chưa ghi rủi ro — không nằm trong `money`, nên % bên trên chỉ nói
     // được phần đã đo. Cổ phiếu nhập từ sàn rơi hết vào đây vì sàn không biết SL của bạn.
     unmeasured: unmeasured + orphanUnknown,
@@ -2483,14 +2578,12 @@ const RISK_ALERT_LOSS_STREAK = 10;
 const RISK_ALERT_DRAWDOWN_PCT = 7;
 
 export function accountRiskAlert(account, ledger, trades) {
-  const closed = closedOf(trades)
-    .filter((x) => x.t.account === account.name)
-    .sort((a, b) => (dateKey(a.t) || "").localeCompare(dateKey(b.t) || "") || (a.t.createdAt || 0) - (b.t.createdAt || 0));
+  const closed = sortedByCloseDate(closedOf(trades).filter((x) => x.t.account === account.name));
 
   let consecutiveLosses = 0;
   for (let i = closed.length - 1; i >= 0; i--) {
     if (closed[i].r.outcome === "loss") consecutiveLosses++;
-    else break;
+    else if (closed[i].r.outcome === "win") break;
   }
 
   const curve = buildBalanceCurve(account, ledger, trades);
@@ -2520,8 +2613,7 @@ export function accountRiskAlert(account, ledger, trades) {
 // Lệnh hòa không làm đứt chuỗi và cũng không kéo dài nó: R của nó bằng 0 nên bỏ qua
 // hẳn cũng không mất gì, mà chuỗi thì đọc đúng như lúc ngồi trade.
 function sortedByCloseDate(closed) {
-  return [...closed].sort((a, b) =>
-    (dateKey(a.t) || "").localeCompare(dateKey(b.t) || "") || (a.t.createdAt || 0) - (b.t.createdAt || 0));
+  return [...closed].sort((a, b) => byCloseOrder(a.t, b.t));
 }
 
 // Sụt sâu nhất theo R (Max DD): đường R cộng dồn tụt từ đỉnh xuống đáy bao nhiêu — lệnh thắng xen giữa
@@ -2880,55 +2972,6 @@ export function streakErrorBreakdown(curve, errors, minLen) {
   };
 }
 
-export const STREAK_LADDER_CAP = 3;
-
-export function streakLadderLabel(key) {
-  if (key === 0) return "Lệnh mở đầu (chưa có chuỗi)";
-  const n = Math.abs(key);
-  const plus = n >= STREAK_LADDER_CAP ? "+" : "";
-  return key > 0 ? `Sau ${n}${plus} lệnh thắng` : `Sau ${n}${plus} lệnh thua`;
-}
-
-// Ngưỡng tâm lý: cùng một người, nhưng chất lượng lệnh sau 3 lần thua liên tiếp thường
-// khác hẳn lúc vừa thắng. Xếp mọi lệnh theo trạng thái NGAY TRƯỚC khi vào lệnh đó.
-export function streakLadder(closed) {
-  const sorted = sortedByCloseDate(closed);
-  const buckets = new Map();
-  let run = 0;
-  sorted.forEach((x) => {
-    const outcome = x.r.outcome;
-    if (outcome !== "win" && outcome !== "loss") return;
-    const key = Math.max(-STREAK_LADDER_CAP, Math.min(STREAK_LADDER_CAP, run));
-    if (!buckets.has(key)) buckets.set(key, []);
-    buckets.get(key).push(x);
-    run = outcome === "win" ? (run > 0 ? run + 1 : 1) : (run < 0 ? run - 1 : -1);
-  });
-
-  const rows = [];
-  for (let key = STREAK_LADDER_CAP; key >= -STREAK_LADDER_CAP; key--) {
-    const list = buckets.get(key) || [];
-    if (!list.length) continue;
-    const wins = list.filter((x) => x.r.outcome === "win").length;
-    const rrs = list.map((x) => x.r.rr).filter((v) => v !== null && Number.isFinite(v));
-    const psych = list.map((x) => Number(x.t.ratingPsychology) || 0).filter((v) => v > 0);
-    const graded = list.filter((x) => x.t.tradeGrade);
-    const bad = graded.filter((x) => {
-      const g = GRADE_OPTIONS.find((o) => o.id === x.t.tradeGrade);
-      return g && g.tone === "loss";
-    }).length;
-    rows.push({
-      key, label: streakLadderLabel(key), count: list.length,
-      winRate: (wins / list.length) * 100,
-      avgRR: rrs.length ? rrs.reduce((a, b) => a + b, 0) / rrs.length : null,
-      rCount: rrs.length,
-      avgPsych: psych.length ? psych.reduce((a, b) => a + b, 0) / psych.length : null,
-      badRate: graded.length ? (bad / graded.length) * 100 : null,
-      gradedCount: graded.length,
-    });
-  }
-  return rows;
-}
-
 export function computeRiskAlerts(resources, trades, ledger) {
   const accounts = (resources && resources.accounts) || [];
   return accounts
@@ -3049,9 +3092,13 @@ export function reviewShare(trades) {
 // Không tính vào % hoàn thành: Phiên, Bonus, Điểm cấu trúc (tùy chọn theo cặp/loại lệnh),
 // Lý do (quản trị vốn), Lý do vào lệnh (kiến thức), Nhận xét/Review (đánh giá giao dịch) và Checklist
 // — đây đều là các mục điền hoặc không tùy ý, không phản ánh mức độ điền đầy đủ của một lệnh.
+// Lệnh đang chạy chỉ đếm phần vào lệnh: các ô dưới đây phải đợi lúc thoát mới điền được, đếm luôn thì điền đủ rồi vẫn đỏ ở 67%.
+const EXIT_FIELDS_LATER = new Set(["exitDate", "profit", "exitVisual", "inTradeSkill", "exitSkill", "ratingSkill", "tradeGrade"]);
+export const isExiting = (t) => !!(t.exitDate || t.exitImage || t.exitLink || computeResult(t).status === "closed");
+
 export function tradeCompletionFields(t) {
   const filled = (v) => v !== "" && v !== null && v !== undefined && v !== 0;
-  return [
+  const all = [
     ["entryDate", !!t.entryDate],
     ["account", !!t.account],
     ["timeframe", !!t.timeframe],
@@ -3074,6 +3121,7 @@ export function tradeCompletionFields(t) {
     ["ratingPsychology", !!t.ratingPsychology],
     ["tradeGrade", !!t.tradeGrade],
   ];
+  return isExiting(t) ? all : all.filter(([k]) => !EXIT_FIELDS_LATER.has(k));
 }
 
 export function tradeCompletion(t) {
@@ -3137,12 +3185,12 @@ export function visibleFormSections(resources) {
 // Mỗi section còn thiếu mấy mục. Trả về Map id -> { missing, total } để mục lục vừa chấm dấu
 // vừa nói được là thiếu bao nhiêu.
 export function tradeSectionProgress(t) {
-  const missing = new Set(tradeCompletionFields(t).filter(([, ok]) => !ok).map(([k]) => k));
+  const state = new Map(tradeCompletionFields(t));
   const out = new Map();
   TRADE_FORM_SECTIONS.forEach((sec) => {
     out.set(sec.id, {
-      missing: sec.fields.filter((f) => missing.has(f)).length,
-      total: sec.fields.length,
+      missing: sec.fields.filter((f) => state.get(f) === false).length,
+      total: sec.fields.filter((f) => state.has(f)).length,
     });
   });
   return out;
@@ -3164,12 +3212,19 @@ export function brokerPending(t) {
   return !!(t && t.brokerFilled) && tradeCompletion(t).percent < 100;
 }
 
-// Lệnh đã đóng mà kết quả do sàn điền hộ (EA MT5 báo đóng, hoặc Đối chiếu Exness) và nhật ký
-// chưa ghi xong. Lệnh MT5 giữ dấu mt5Closed tới khi đủ 100% — lưu dở một lần vẫn còn trong danh
-// sách; dấu brokerFilled của file sàn thì lưu một lần là hết như trước.
+// Lệnh đã đóng mà nhật ký chưa ghi đủ 100%, dù kết quả do sàn điền hộ hay bạn nhập tay. Cùng một cách đếm với trang Kiểm tra dữ liệu
+// và tin nhắc trên Telegram (trước đây chỉ tính lệnh sàn báo về nên lệnh nhập tay còn thiếu thì không ai nhắc).
 export function awaitingJournal(t) {
-  if (!t || !(t.mt5Closed || t.brokerFilled)) return false;
-  return computeResult(t).status === "closed" && tradeCompletion(t).percent < 100;
+  return !!t && computeResult(t).status === "closed" && tradeCompletion(t).percent < 100;
+}
+
+// Lệnh máy vừa tạo từ sàn (dấu mt5Draft mất khi người dùng lưu lần đầu).
+export const freshFromBroker = (t) => !!(t && t.mt5Draft) && computeResult(t).status === "open";
+export const isWaitingTrade = (t) => freshFromBroker(t) || awaitingJournal(t);
+// Các lệnh đang chờ người ghi, đúng thứ tự nên ghi: lệnh mới vào trước (còn nhớ vì sao vào), rồi tới lệnh đóng lâu nhất.
+export function waitingTrades(trades) {
+  return (trades || []).filter(isWaitingTrade)
+    .sort((a, b) => (freshFromBroker(b) - freshFromBroker(a)) || String(dateKey(a) || a.entryDate).localeCompare(String(dateKey(b) || b.entryDate)));
 }
 
 // Mở lệnh ra lưu lại = đã tự soát, gỡ dấu. Lệnh điền đủ 100% cũng tự hết dấu qua brokerPending.
@@ -3187,6 +3242,15 @@ export function fmt(n) {
 
 export function dateKey(t) { return t.exitDate || t.entryDate || ""; }
 
+// Thứ tự đóng lệnh: ngày đóng, rồi giờ đóng, rồi lúc nhập. Chuỗi thua, Max DD và đường vốn đều phụ thuộc thứ tự này, nên chỗ nào
+// cần xếp lệnh đã đóng thì gọi hàm này, tự xếp kiểu khác là hai trang ra hai số (bot có bản chép: capCloseKey trong sl-reminder).
+// Lệnh chốt nhiều phần tính ở lần đóng cuối. Thiếu giờ thì coi như cuối ngày: mốc là "99:99", đừng đổi thành "~" vì
+// localeCompare xếp dấu câu trước chữ số.
+export function closeKey(t) {
+  return `${dateKey(t)} ${t.exitTime || "99:99"} ${String(t.createdAt || 0).padStart(14, "0")}`;
+}
+export function byCloseOrder(a, b) { return closeKey(a).localeCompare(closeKey(b)); }
+
 const FX_CURRENCIES = ["AUD", "CAD", "CHF", "EUR", "GBP", "JPY", "NZD", "USD", "XAU", "XAG"];
 
 export function isForexSymbol(symbol) {
@@ -3197,17 +3261,25 @@ export function isForexSymbol(symbol) {
   return FX_CURRENCIES.includes(s.slice(0, 3)) && FX_CURRENCIES.includes(s.slice(3, 6));
 }
 
-// Quy đổi phiên theo giờ Việt Nam (UTC+7) từ khung giờ phiên chuẩn quốc tế (UTC):
-// Tokyo 00:00–09:00, London 07:00–16:00, New York 12:00–21:00, London/NY chồng lấn 12:00–16:00.
-export function sessionFromTime(timeStr) {
+// Phiên theo giờ Việt Nam. London và New York đều mở 8h–17h giờ của họ: mùa hè là 14h–23h và 19h–4h, mùa đông trễ
+// thêm 1 tiếng (15h–24h và 20h–5h). Không truyền ngày thì coi như mùa hè.
+export function sessionFromTime(timeStr, dateStr) {
   if (!timeStr) return "";
   const [h, m] = timeStr.split(":").map(Number);
   if (Number.isNaN(h)) return "";
-  const mins = h * 60 + (Number.isNaN(m) ? 0 : m);
-  if (mins >= 7 * 60 && mins < 14 * 60) return "Á (Tokyo)";
-  if (mins >= 14 * 60 && mins < 19 * 60) return "Âu (London)";
-  if (mins >= 19 * 60 && mins < 23 * 60) return "Âu-Mỹ chồng lấn";
+  const at = h + (Number.isNaN(m) ? 0 : m) / 60;
+  const w = dateStr ? winterHours(dateStr) : { london: false, newYork: false };
+  const london = w.london ? 15 : 14, newYork = w.newYork ? 20 : 19;
+  if (at >= 7 && at < london) return "Á (Tokyo)";
+  if (at >= london && at < london + 9) return at >= newYork ? "Âu-Mỹ chồng lấn" : "Âu (London)";
   return "Mỹ (New York)";
+}
+
+// Phiên để thống kê. Forex có giờ vào thì suy từ ngày + giờ; phiên bạn tự chọn khác với máy điền thì giữ theo bạn.
+// Trước 23/12/2026 máy điền theo giờ mùa hè quanh năm, lệnh cũ mang giá trị đó được tính lại ở đây (không sửa dữ liệu).
+export function sessionOf(t) {
+  if (!t || !t.entryTime || !isForexSymbol(t.symbol)) return (t && t.session) || "";
+  return !t.session || t.session === sessionFromTime(t.entryTime) ? sessionFromTime(t.entryTime, t.entryDate) : t.session;
 }
 
 export function holdHours(t) {
@@ -3296,7 +3368,8 @@ export function skillEffectiveness(trades, skills, resources, fromDate) {
   };
 }
 
-// ---- Lỗi tốn bao nhiêu R ----
+// ---- Lỗi tốn bao nhiêu R: cách tính cũ, gập ở cuối trang ----
+// Cách đang dùng thì cộng R của mọi lệnh mang thẻ Có lỗi (lib/mistakeStats.js). Cách này so với lệnh sạch:
 // Tổng R của các lệnh có lỗi KHÔNG phải là cái giá của lỗi: lệnh có lỗi vẫn có thể thắng, và
 // lệnh sạch cũng thua. Cái giá thật là phần chênh so với việc làm đúng:
 //     (R trung bình lệnh sạch − R trung bình lệnh có lỗi) × số lệnh có lỗi
@@ -3313,7 +3386,6 @@ export const MISTAKE_BASES = [
   { id: "both", label: "Cả hai loại lỗi" },
 ];
 export const MISTAKE_MIN_SAMPLE = 5;
-const MISTAKE_WORST_SHOWN = 10;
 
 export function isMistakeTrade(t, basis) {
   if (!t) return false;
@@ -3401,25 +3473,20 @@ export function mistakeCost(trades, opts, resources) {
     }))
     .sort((a, b) => b.month.localeCompare(a.month));
 
-  const worst = flagged.filter(hasR)
-    .map((t) => ({ trade: t, rr: computeResult(t).rr }))
-    .sort((a, b) => a.rr - b.rr)
-    .slice(0, MISTAKE_WORST_SHOWN);
-
   const total = m.rCount + c.rCount;
   return {
     basis, from, reviewedOnly,
     mistake: m, clean: c, gapR, cost,
     share: total ? (m.rCount / total) * 100 : null,
     smallSample: m.rCount < MISTAKE_MIN_SAMPLE || c.rCount < MISTAKE_MIN_SAMPLE,
-    excluded, flaggedNoR, months, worst,
+    excluded, flaggedNoR, months,
   };
 }
 
 // ---- Kiểm tra sức khỏe nhật ký ----
 // Mỗi mục là một cách dữ liệu tự mâu thuẫn, kèm đúng những lệnh dính phải. Nhắc "còn 13 lệnh
 // chưa điền xong" mà không chỉ ra lệnh nào thiếu gì thì không ai đi sửa.
-const HEALTH_RR_TOLERANCE = 0.02;
+export const HEALTH_RR_TOLERANCE = 0.02;
 
 // Những trường của lệnh trỏ vào một danh sách trong Tài nguyên. Xóa/đổi tên trong Tài nguyên
 // mà lệnh cũ còn giữ tên cũ thì lệnh đó rơi khỏi mọi bộ lọc và thống kê theo chiều đó.
@@ -3435,7 +3502,8 @@ function resourceValues(resources, key) {
   return new Set(list.map((v) => (v && typeof v === "object" ? v.name : v)).filter(Boolean));
 }
 
-export function journalHealth(trades, resources, setupErrors, presets, skills) {
+// Mỗi mục: `short` ghép sau số lệnh để nói danh sách gửi sang Nhật ký ("3 lệnh thiếu rủi ro"). staleOpen: xem lib/staleOpen.js.
+export function journalHealth(trades, resources, setupErrors, presets, skills, staleOpen = []) {
   const all = trades || [];
   const checks = [];
   const add = (c) => { if (c.ids.length || c.always) checks.push(c); };
@@ -3444,27 +3512,32 @@ export function journalHealth(trades, resources, setupErrors, presets, skills) {
   const open = all.filter((t) => computeResult(t).status === "open");
 
   add({
-    id: "exitedNoProfit", tone: "loss",
+    id: "exitedNoProfit", tone: "loss", short: "đã thoát, chưa điền lợi nhuận",
     label: "Đã thoát nhưng chưa điền lợi nhuận",
     hint: 'App chỉ coi lệnh là "đã đóng" khi có lợi nhuận. Những lệnh này vẫn bị đếm là đang mở và nằm ngoài winrate, tổng R, lãi/lỗ.',
     ids: open.filter((t) => t.exitDate).map((t) => t.id),
-    filter: { result: "open" },
   });
 
   add({
-    id: "closedNoRisk", tone: "loss",
+    id: "staleOpen", tone: "loss", short: "ghi đang mở nhưng có vẻ đã đóng",
+    label: "Lệnh ghi đang mở nhưng có vẻ đã đóng",
+    hint: "Mở quá 30 ngày mà sàn không còn báo. Lệnh vẫn bị cộng vào rủi ro đang mở và nằm ngoài mọi thống kê. Bấm một lệnh để điền kết quả; nếu đúng là còn giữ thì cứ để nguyên.",
+    ids: staleOpen.map((x) => x.id),
+    notes: new Map(staleOpen.map((x) => [x.id, x.why])),
+  });
+
+  add({
+    id: "closedNoRisk", tone: "loss", short: "thiếu rủi ro",
     label: "Lệnh đã đóng nhưng thiếu Rủi ro (số tiền)",
     hint: "Không có risk thì không tính được R. Những lệnh này biến mất khỏi tổng R, RR trung bình, SQN và báo cáo tuần.",
     ids: closed.filter((t) => !numOrNull(t.riskAmount)).map((t) => t.id),
-    filter: { result: "closed" },
   });
 
   add({
-    id: "overStop", tone: "loss",
+    id: "overStop", tone: "loss", short: "thua vượt mức −1R",
     label: "Lệnh thua vượt mức −1R",
     hint: "Thua quá mức đã định nghĩa là SL không giữ đúng — trượt giá, gap, hoặc đã nới/gỡ. Mỗi lệnh ở đây là phần lỗ ngoài kế hoạch.",
     ids: closed.filter((t) => { const r = computeResult(t).rr; return r !== null && Number.isFinite(r) && r < -1 - HEALTH_RR_TOLERANCE; }).map((t) => t.id),
-    filter: { result: "closed", rrFrom: "", rrTo: "-1" },
   });
 
   const orphanIds = new Set();
@@ -3482,34 +3555,31 @@ export function journalHealth(trades, resources, setupErrors, presets, skills) {
     bad.forEach((count, value) => orphanDetail.push(`${label} "${value}" (${count} lệnh)`));
   });
   add({
-    id: "orphan", tone: "loss",
+    id: "orphan", tone: "loss", short: "trỏ tới giá trị không còn trong Tài nguyên",
     label: "Lệnh trỏ tới giá trị không còn trong Tài nguyên",
     hint: `Giá trị đã bị xóa hoặc đổi tên: ${orphanDetail.join(" · ")}. Lệnh giữ tên cũ sẽ rơi khỏi bộ lọc và mọi thống kê theo chiều đó.`,
     ids: Array.from(orphanIds),
   });
 
   add({
-    id: "brokerFilled", tone: "warn",
+    id: "brokerFilled", tone: "warn", short: "lấy kết quả từ file sàn, chưa soát",
     label: "Kết quả lấy từ file sàn, chưa mở lại soát",
     hint: 'Đối chiếu sàn đã điền hộ lợi nhuận nên lệnh chuyển sang "đã đóng" ngay và rời khỏi nhóm đang mở, nhưng phần bạn phải tự viết vẫn trống. Mở lệnh ra lưu lại một lần là hết dấu.',
     ids: all.filter(brokerPending).map((t) => t.id),
-    filter: { completion: "brokerPending" },
   });
 
   add({
-    id: "incomplete", tone: "warn",
-    label: "Lệnh chưa điền xong",
-    hint: "Chưa đạt 100% các mục của lệnh. Không sai số liệu, nhưng những chiều còn trống thì không phân tích được.",
-    ids: all.filter((t) => tradeCompletion(t).percent < 100).map((t) => t.id),
-    filter: { completion: "under100" },
+    id: "incomplete", tone: "warn", short: "chưa điền xong",
+    label: "Lệnh đã đóng chưa điền xong",
+    hint: "Chưa đạt 100% các mục của lệnh. Không sai số liệu, nhưng những chiều còn trống thì không phân tích được. Lệnh đang mở không tính, vì chưa thoát thì chưa thể điền đủ.",
+    ids: closed.filter((t) => tradeCompletion(t).percent < 100).map((t) => t.id),
   });
 
   add({
-    id: "unreviewedErrors", tone: "warn",
+    id: "unreviewedErrors", tone: "warn", short: "chưa soi lỗi setup",
     label: "Lệnh đã đóng nhưng chưa soi lỗi setup",
     hint: "Chưa soi thì không vào được mẫu số của bảng Lỗi theo setup — càng nhiều lệnh chưa soi, con số ở đó càng mỏng.",
     ids: (setupErrors || []).length ? closed.filter((t) => tradeErrorState(t) === "unreviewed").map((t) => t.id) : [],
-    filter: { setupError: "unreviewed" },
   });
 
   // Bộ lọc đã lưu trỏ tới thứ không còn tồn tại thì bấm vào ra danh sách rỗng mà không rõ vì sao.
@@ -3558,40 +3628,23 @@ export function closedOfUSD(trades, resources) {
   });
 }
 
-// Phí hoa hồng + qua đêm gộp lại. Chỉ những lệnh ĐÃ điền phí mới có ý nghĩa, nên đếm riêng
-// số lệnh đó — nhìn "tổng phí $33" mà không biết nó gom từ mấy lệnh thì dễ tưởng đã đủ.
+// Phí hoa hồng + qua đêm gộp lại. Tiền trước phí / sau phí cũng chỉ cộng của những lệnh ĐÃ điền phí: cộng lẫn lãi của lệnh
+// chưa điền thì phí trông nhẹ đi mấy lần. count vẫn đếm hết để thấy còn bao nhiêu lệnh chưa điền.
 export function feeStats(items) {
-  let fees = 0;
-  let withFee = 0;
-  let net = 0;
-  (items || []).forEach(({ r }) => {
-    const f = r.fees || 0;
-    fees += f;
-    if (f) withFee += 1;
-    net += r.profit || 0;
-  });
-  // Lãi gộp = kết quả trước khi trừ phí. Tỷ lệ chỉ có nghĩa khi lãi gộp dương.
-  const gross = net - fees;
-  return {
-    fees, withFee, count: (items || []).length, gross, net,
-    share: gross > 0 ? Math.abs(fees) / gross : null,
-    avg: withFee ? fees / withFee : null,
-  };
+  const paid = (items || []).filter(({ t }) => numOrNull(t.fees) !== null);
+  const fees = paid.reduce((s, { r }) => s + (r.fees || 0), 0);
+  const net = paid.reduce((s, { r }) => s + (r.profit || 0), 0);
+  return { fees, net, gross: net - fees, withFee: paid.length, count: (items || []).length, avg: paid.length ? fees / paid.length : null };
 }
 
 export function groupFeeStats(items, keyFn) {
-  const out = {};
-  (items || []).forEach(({ t, r }) => {
-    const key = keyFn(t) || "—";
-    if (!out[key]) out[key] = { key, count: 0, withFee: 0, fees: 0, net: 0 };
-    out[key].count += 1;
-    if (r.fees) out[key].withFee += 1;
-    out[key].fees += r.fees || 0;
-    out[key].net += r.profit || 0;
+  const by = new Map();
+  (items || []).forEach((x) => {
+    const key = keyFn(x.t) || "—";
+    if (!by.has(key)) by.set(key, []);
+    by.get(key).push(x);
   });
-  return Object.values(out)
-    .map((g) => ({ ...g, gross: g.net - g.fees }))
-    .sort((a, b) => Math.abs(b.fees) - Math.abs(a.fees));
+  return [...by].map(([key, list]) => ({ key, ...feeStats(list) })).sort((a, b) => Math.abs(b.fees) - Math.abs(a.fees));
 }
 
 export function groupStats(items, keyFn) {
@@ -3610,7 +3663,7 @@ export function groupStats(items, keyFn) {
 
 export function heatColor(value, max) {
   if (!value || !max) return "transparent";
-  const alpha = Math.min(0.85, 0.18 + 0.67 * (Math.abs(value) / max));
+  const alpha = Math.min(0.5, 0.12 + 0.38 * (Math.abs(value) / max)); // đậm hơn nữa thì chữ trên ô khó đọc
   const base = value >= 0 ? "76,175,125" : "224,97,90";
   return `rgba(${base},${alpha.toFixed(2)})`;
 }
@@ -3621,6 +3674,9 @@ export function formatVN(n) {
   if (Number.isNaN(num)) return "";
   return num.toLocaleString("vi-VN", { maximumFractionDigits: 4 });
 }
+
+// Sổ nạp / rút chỉ có ngày nên đứng đầu ngày đó, rồi tới các lệnh theo giờ đóng.
+const byEventOrder = (a, b) => (a.at || a.date || "").localeCompare(b.at || b.date || "");
 
 export function buildBalanceCurve(account, ledger, trades, scope) {
   const sc = scope || ownScope(account);
@@ -3637,9 +3693,9 @@ export function buildBalanceCurve(account, ledger, trades, scope) {
   });
   trades.forEach((t) => {
     if (!sc.names.has(t.account)) return;
-    bankedEvents(t).forEach((ev) => events.push({ date: ev.date, delta: sc.convName(ev.amount, t.account) }));
+    bankedEvents(t).forEach((ev) => events.push({ date: ev.date, at: ev.at, delta: sc.convName(ev.amount, t.account) }));
   });
-  events.sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  events.sort(byEventOrder);
   let bal = sc.initial;
   const points = [{ date: "Bắt đầu", balance: Number(bal.toFixed(2)) }];
   events.forEach((e) => { bal += e.delta; points.push({ date: e.date || "—", balance: Number(bal.toFixed(2)) }); });
@@ -3661,9 +3717,9 @@ export function buildTWRCurve(account, ledger, trades, scope) {
   });
   trades.forEach((t) => {
     if (!sc.names.has(t.account)) return;
-    bankedEvents(t).forEach((ev) => events.push({ date: ev.date, pnl: sc.convName(ev.amount, t.account) }));
+    bankedEvents(t).forEach((ev) => events.push({ date: ev.date, at: ev.at, pnl: sc.convName(ev.amount, t.account) }));
   });
-  events.sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  events.sort(byEventOrder);
 
   let periodStartBalance = sc.initial;
   let periodStartIndex = 100;
@@ -3742,7 +3798,7 @@ export function tradeSortValue(t, key, resources, tagsOf) {
     }
     case "review": return reviewRank(t);
     case "grade": {
-      const g = GRADE_OPTIONS.find((x) => x.id === t.tradeGrade);
+      const g = GRADE_OPTIONS.find((x) => x.id === gradeOf(t));
       return g ? (g.tone === "win" ? 0 : 1) : null;
     }
     case "completion": return tradeCompletion(t).percent;
@@ -3791,7 +3847,7 @@ const CSV_COLUMNS = [
   ["Spread/SL (%)", (t) => { const v = spreadPctOf(t); return v === null ? "" : v; }],
   ["Trượt giá (% R)", (t) => { const s = slipOf(t); return s ? Number(s.pctR.toFixed(2)) : ""; }],
   ["Khung TG", (t) => t.timeframe],
-  ["Phiên", (t) => t.session],
+  ["Phiên", (t) => sessionOf(t)],
   ["Setup", (t) => t.setup],
   ["Bonus", (t) => t.setupBonus],
   ["Nhận xét setup", (t) => t.setupNote],
@@ -3815,7 +3871,7 @@ const CSV_COLUMNS = [
   ["Thoát lệnh", (t) => t.exitSkill],
   ["Tâm lý", (t) => t.psychology],
   ["Điểm TB", (t) => { const s = avgPillarScore(t); return s === null ? "" : s.toFixed(2); }],
-  ["Đánh giá", (t) => (GRADE_OPTIONS.find((g) => g.id === t.tradeGrade) || {}).label || ""],
+  ["Đánh giá", (t) => (GRADE_OPTIONS.find((g) => g.id === gradeOf(t)) || {}).label || ""],
   ["Tiến độ %", (t) => tradeCompletion(t).percent],
   ["Biến thể setup", (t) => (t.setupVariant ? t.setupVariantNote || "Có" : "")],
   ["Home-run", (t) => (t.homeRun ? t.homeRunNote || "Có" : "")],
@@ -4019,7 +4075,7 @@ export function applyFilters(trades, filters, resources, tagsOf) {
     if (!filterMatches(t.setup, filters.setup)) return false;
     if (!filterMatches(t.psychology, filters.psychology)) return false;
     if (filters.asset && toFilterList(filters.asset).length && !filterMatches(assetGroupInfo(assetGroupOf(t, resources)).label, toFilterList(filters.asset))) return false;
-    if (filters.grade && !gradeMatches(t.tradeGrade, filters.grade)) return false;
+    if (filters.grade && !gradeMatches(gradeOf(t), filters.grade)) return false;
     if (filters.type && !(tagsOf ? tagsOf(t) : []).some((x) => x.id === filters.type)) return false;
     if (filters.setupError) {
       const state = tradeErrorState(t);
@@ -4119,52 +4175,6 @@ export function inRange(dateStr, range, customFrom, customTo) {
   return true;
 }
 
-export function buildInsights(closed) {
-  const insights = [];
-  const MIN = 3;
-  const bySetup = groupStats(closed, (t) => t.setup || "Chưa gắn setup");
-  const setupEntries = Object.entries(bySetup).filter(([, s]) => s.count >= MIN);
-  if (setupEntries.length) {
-    const best = [...setupEntries].sort((a, b) => b[1].totalR - a[1].totalR)[0];
-    const worst = [...setupEntries].sort((a, b) => a[1].totalR - b[1].totalR)[0];
-    if (best[1].totalR > 0) insights.push(`Setup "${best[0]}" đang hiệu quả nhất: tổng ${best[1].totalR.toFixed(2)}R sau ${best[1].count} lệnh, tỷ lệ thắng ${((best[1].wins / best[1].count) * 100).toFixed(0)}%.`);
-    if (worst[0] !== best[0] && worst[1].totalR < 0) insights.push(`Setup "${worst[0]}" đang kéo hiệu suất xuống: ${worst[1].totalR.toFixed(2)}R sau ${worst[1].count} lệnh — cân nhắc xem lại điều kiện vào lệnh của setup này.`);
-  }
-  const byWeekday = {};
-  closed.forEach((x) => {
-    const wd = weekdayIndex(x.t.entryDate);
-    if (wd === null) return;
-    if (!byWeekday[wd]) byWeekday[wd] = { count: 0, wins: 0, pnl: 0 };
-    byWeekday[wd].count += 1; byWeekday[wd].pnl += x.r.profit;
-    if (x.r.outcome === "win") byWeekday[wd].wins += 1;
-  });
-  const wdEntries = Object.entries(byWeekday).filter(([, s]) => s.count >= MIN);
-  if (wdEntries.length) {
-    const best = wdEntries.sort((a, b) => b[1].pnl - a[1].pnl)[0];
-    insights.push(`Bạn giao dịch tốt nhất vào ${WEEKDAY_LABEL[best[0]]}: lãi ${fmt(best[1].pnl)}, tỷ lệ thắng ${((best[1].wins / best[1].count) * 100).toFixed(0)}%.`);
-  }
-  const highRisk = closed.filter((x) => x.t.ratingRisk >= 4);
-  const lowRisk = closed.filter((x) => x.t.ratingRisk > 0 && x.t.ratingRisk <= 2);
-  if (highRisk.length >= MIN && lowRisk.length >= MIN) {
-    const wrHigh = (highRisk.filter((x) => x.r.outcome === "win").length / highRisk.length) * 100;
-    const wrLow = (lowRisk.filter((x) => x.r.outcome === "win").length / lowRisk.length) * 100;
-    if (Math.abs(wrHigh - wrLow) >= 10) {
-      insights.push(`Khi tự đánh giá quản trị vốn 4-5 sao, tỷ lệ thắng của bạn là ${wrHigh.toFixed(0)}%, so với chỉ ${wrLow.toFixed(0)}% khi tự chấm 1-2 sao — kỷ luật rủi ro đang ảnh hưởng rõ tới kết quả.`);
-    }
-  }
-  const buys = closed.filter((x) => x.t.direction === "buy");
-  const sells = closed.filter((x) => x.t.direction === "sell");
-  if (buys.length >= MIN && sells.length >= MIN) {
-    const wrBuy = (buys.filter((x) => x.r.outcome === "win").length / buys.length) * 100;
-    const wrSell = (sells.filter((x) => x.r.outcome === "win").length / sells.length) * 100;
-    if (Math.abs(wrBuy - wrSell) >= 15) {
-      insights.push(`Lệnh ${wrBuy > wrSell ? "Buy" : "Sell"} đang có tỷ lệ thắng cao hơn hẳn (${Math.max(wrBuy, wrSell).toFixed(0)}% so với ${Math.min(wrBuy, wrSell).toFixed(0)}%).`);
-    }
-  }
-  if (insights.length === 0) insights.push("Chưa đủ dữ liệu để đưa ra phân tích tự động đáng tin cậy — cần thêm lệnh đã đóng ở mỗi nhóm (tối thiểu 3 lệnh/nhóm).");
-  return insights.slice(0, 5);
-}
-
 export function keyForDim(t, dim) {
   if (dim === "symbol") return symbolStatKey(t.symbol) || "—";
   if (dim === "setup") return t.setup || "Chưa gắn setup";
@@ -4174,8 +4184,12 @@ export function keyForDim(t, dim) {
   return "—";
 }
 
+// Thắng bao nhiêu % thì hoà vốn, với cỡ thắng / thua hiện có. Tô đỏ tỉ lệ thắng dưới 50% là sai: thắng to gấp đôi thua thì chỉ cần 33%.
+export const breakEvenRate = (m) => (m && m.avgWin > 0 && m.avgLoss < 0 ? (-m.avgLoss / (m.avgWin - m.avgLoss)) * 100 : null);
+export const breakEvenText = (m) => { const v = breakEvenRate(m); return v === null ? undefined : `cần ${v.toFixed(1)}% để hoà vốn (theo tiền)`; };
+
 export function computeAdvancedMetrics(closed) {
-  const sorted = [...closed].sort((a, b) => dateKey(a.t).localeCompare(dateKey(b.t)));
+  const sorted = sortedByCloseDate(closed);
   const withR = sorted.filter((x) => x.r.rr !== null && Number.isFinite(x.r.rr));
   const wins = sorted.filter((x) => x.r.outcome === "win");
   const losses = sorted.filter((x) => x.r.outcome === "loss");
@@ -4204,7 +4218,7 @@ export function computeAdvancedMetrics(closed) {
   sorted.forEach((x) => {
     if (x.r.outcome === "win") { curWin += 1; maxWinStreak = Math.max(maxWinStreak, curWin); curLoss = 0; }
     else if (x.r.outcome === "loss") { curLoss += 1; maxLossStreak = Math.max(maxLossStreak, curLoss); curWin = 0; }
-    else { curWin = 0; curLoss = 0; }
+    // Lệnh hoà không làm đứt chuỗi, cùng luật với trang Chuỗi (buildStreakCurve), không thì hai trang ra hai số.
   });
 
   const winHolds = wins.map((x) => holdHours(x.t)).filter((v) => v !== null);
@@ -4233,7 +4247,12 @@ export function computeAdvancedMetrics(closed) {
   };
 }
 
-export function fmtR(v) { return v === null || v === undefined || !Number.isFinite(v) ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(2)}R`; }
+export function fmtR(v) {
+  if (v === null || v === undefined || !Number.isFinite(v)) return "—";
+  const s = v.toFixed(2);
+  if (Number(s) === 0) return "0.00R"; // xét sau khi làm tròn, không thì ra "-0.00R" hay "+0.00R"
+  return `${v > 0 ? "+" : ""}${s}R`;
+}
 
 // SQN (System Quality Number - Van Tharp): sqrt(n) * kỳ vọng(R) / độ lệch chuẩn(R).
 // Cần R-multiple mỗi lệnh (profit / riskAmount), nên chỉ tính được trên các lệnh có điền riskAmount.
@@ -4289,10 +4308,11 @@ export function riskOfRuin(burnX, riskPercent) {
 
 export function fmtHold(hours) {
   if (hours === null || hours === undefined || !Number.isFinite(hours)) return "—";
-  if (hours < 1) return `${Math.round(hours * 60)} phút`;
-  if (hours < 24) return `${hours.toFixed(1)} giờ`;
-  const days = Math.floor(hours / 24);
-  const remHours = Math.round(hours - days * 24);
+  // Làm tròn trước rồi mới tách ngày, kẻo ra "60 phút", "24.0 giờ", "4 ngày 24 giờ".
+  if (Math.round(hours * 60) < 60) return `${Math.round(hours * 60)} phút`;
+  if (hours < 23.95) return `${hours.toFixed(1)} giờ`;
+  const days = Math.floor(Math.round(hours) / 24);
+  const remHours = Math.round(hours) % 24;
   return remHours > 0 ? `${days} ngày ${remHours} giờ` : `${days} ngày`;
 }
 
@@ -4302,7 +4322,7 @@ export function fmtMoney(value, currency) {
   const neg = value < 0;
   const numStr = Math.abs(value).toLocaleString("en-US", { maximumFractionDigits: 2 });
   if (cur === "USD") return `${neg ? "-" : ""}$${numStr}`;
-  if (cur === "VND") return `${neg ? "-" : ""}${numStr}₫`;
+  if (isVnd(cur)) return `${neg ? "-" : ""}${numStr}₫`;
   return `${neg ? "-" : ""}${numStr} ${cur}`;
 }
 
@@ -4465,14 +4485,10 @@ export function applyProblemLogFilters(items, filters) {
   });
 }
 
-export function applyLessonFilters(items, filters) {
+export function applyLessonFilters(items, filters, find = textFinder(filters.q, items.flatMap((n) => [n.title, n.content]))) {
+  const k = find && symbolSearchKey(filters.q);
   return items.filter((n) => {
-    if (filters.q) {
-      const q = filters.q.toLowerCase();
-      const k = symbolSearchKey(filters.q);
-      const symHit = k && symbolSearchKey(n.symbol).includes(k);
-      if (!symHit && !(n.content || "").toLowerCase().includes(q) && !(n.title || "").toLowerCase().includes(q)) return false;
-    }
+    if (find && !(k && symbolSearchKey(n.symbol).includes(k)) && find(n.content) < 0 && find(n.title) < 0) return false;
     if (filters.category && !(n.categories || []).includes(filters.category)) return false;
     if (filters.level) {
       const lv = lessonLevel(n);

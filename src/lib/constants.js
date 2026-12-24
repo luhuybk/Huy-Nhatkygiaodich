@@ -175,16 +175,20 @@ export const CURRENCIES = ["USD", "VND", "EUR", "GBP", "JPY"];
 export const MAJOR_CURRENCIES = ["USD", "EUR", "GBP", "JPY", "AUD", "NZD", "CAD", "CHF"];
 
 export const THEME_PRESETS = {
-  dark: { bg: "#0a0b0d", surface: "#131519", surface2: "#191c21", border: "#252930", text: "#eae7e0", textDim: "#8d9198", win: "#4caf7d", loss: "#e0615a" },
-  light: { bg: "#f6f4f0", surface: "#ffffff", surface2: "#f1efe8", border: "#e2ddd0", text: "#211d17", textDim: "#726a5c", win: "#22935c", loss: "#c9403a" },
+  dark: { bg: "#0a0b0d", surface: "#131519", surface2: "#191c21", border: "#252930", text: "#eae7e0", textDim: "#8d9198", win: "#4caf7d", loss: "#e0615a", pending: "#cddc39" },
+  light: { bg: "#f6f4f0", surface: "#ffffff", surface2: "#f1efe8", border: "#e2ddd0", text: "#211d17", textDim: "#5b5448", win: "#156b40", loss: "#b5332d", pending: "#6b6200" },
 };
 
 export const ACCENT_PRESETS = { gold: "#d4a24e", green: "#2fae66", blue: "#4a90e2", purple: "#9b7fe0", red: "#e0615a" };
+// Cùng năm màu đó khi làm CHỮ trên nền sáng: bản gốc nhạt quá, đọc không ra.
+export const ACCENT_ON_LIGHT = { gold: "#80560d", green: "#1a7a4b", blue: "#1f63b5", purple: "#6a4bb8", red: "#b5332d" };
 
 export const DEFAULT_UI_SETTINGS = {
   mode: "dark", accent: "gold", journeySlogan: "Kỷ luật hôm nay, thành quả ngày mai.", defaultRemindersSeeded: false,
   // Ghi nhớ bộ lọc + kiểu sắp xếp của Nhật ký để rời trang quay lại không phải chọn lại
   journalFilters: {}, journalSort: [{ key: "entryDate", dir: "desc" }], journalColumns: null,
+  // Trang Kỳ vọng & R: id các lệnh đã bấm "Không phải vào lại", máy thôi ghép cặp cho chúng (bản thân lệnh không bị sửa)
+  notReentry: [],
 };
 
 export const DEFAULT_PRINCIPLES = { follow: [], avoid: [] };
@@ -202,7 +206,7 @@ export const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 export const WEEKDAY_LABEL = { 1: "Thứ 2", 2: "Thứ 3", 3: "Thứ 4", 4: "Thứ 5", 5: "Thứ 6", 6: "Thứ 7", 0: "Chủ nhật" };
 
 export const R_BUCKETS = [
-  { label: "< -1R", min: -Infinity, max: -1 },
+  { label: "≤ -1R", min: -Infinity, max: -1 },
   { label: "-1R → -0.7R", min: -1, max: -0.7 },
   { label: "-0.7R → -0.5R", min: -0.7, max: -0.5 },
   { label: "-0.5R → 0R", min: -0.5, max: 0 },

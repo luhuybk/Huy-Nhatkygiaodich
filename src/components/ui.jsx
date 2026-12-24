@@ -1,6 +1,7 @@
 import { Fragment, createContext, useCallback, useContext, useId, useState, useEffect, useMemo, useRef } from "react";
-import { Star, X, Trash2, ImagePlus, Link2, Check, ChevronDown, ChevronRight, Image as ImageIcon, AlertCircle, ShieldAlert, Pencil, Plus, SlidersHorizontal, Filter } from "lucide-react";
-import { canonicalSymbol, cleanFilters, formatVN, looksTelexed, missingFxAccounts, readLocalUi, setFilterList, groupResourceOptions, toFilterList, writeLocalUi, accountColor } from "../lib/helpers.js";
+import { Star, X, Trash2, ImagePlus, Link2, Check, ChevronDown, ChevronRight, Image as ImageIcon, AlertCircle, ShieldAlert, Pencil, Plus, SlidersHorizontal, Filter, History } from "lucide-react";
+import { draftText } from "../lib/formDraft.js";
+import { tradeImageShots, canonicalSymbol, cleanFilters, formatVN, looksTelexed, missingFxAccounts, readLocalUi, setFilterList, symbolStatKey, groupResourceOptions, toFilterList, writeLocalUi, accountColor } from "../lib/helpers.js";
 export { accountColor };
 import { uploadImageFile } from "../lib/storage.js";
 import { imageFromLink } from "../lib/printTrades.js";
@@ -107,6 +108,7 @@ export function ShotGallery({ shots, compact }) {
             <figure key={s.key} className="shot-card">
               {ok ? (
                 <button type="button" className="shot-thumb" title={`Xem to: ${s.label}`} onClick={() => setOpen({ ...s, src })}>
+                  <ImageIcon className="shot-wait" size={20} aria-hidden="true" />
                   <img src={src} alt={s.label} loading="lazy"
                     onError={() => setFailed((prev) => new Set(prev).add(s.key))} />
                 </button>
@@ -196,19 +198,20 @@ export function Switch({ checked, onChange, title, label }) {
   );
 }
 
-export function ConfirmButton({ onConfirm, icon: Icon = Trash2, className = "row-btn", label }) {
+// warn: câu ngắn hiện ở lần bấm đầu khi việc này kéo theo chỗ khác ("gỡ khỏi 4 lệnh").
+export function ConfirmButton({ onConfirm, icon: Icon = Trash2, className = "row-btn", label, warn = "" }) {
   const [confirming, setConfirming] = useState(false);
   useEffect(() => {
     if (!confirming) return;
-    const t = setTimeout(() => setConfirming(false), 2500);
+    const t = setTimeout(() => setConfirming(false), warn ? 5000 : 2500);
     return () => clearTimeout(t);
-  }, [confirming]);
+  }, [confirming]); // eslint-disable-line react-hooks/exhaustive-deps
   if (confirming) {
     return (
-      <button type="button" className={`${className} confirm-active`}
+      <button type="button" className={`${className} confirm-active ${warn ? "confirm-warn" : ""}`}
         onClick={(e) => { e.stopPropagation(); onConfirm(); setConfirming(false); }}
         aria-label="Xác nhận xóa" title="Bấm lần nữa để xác nhận xóa">
-        <Check size={13} />
+        <Check size={13} />{warn ? ` ${warn}` : null}
       </button>
     );
   }
@@ -235,8 +238,41 @@ export function DangerConfirmButton({ label, confirmLabel, onConfirm, disabled }
   );
 }
 
+// Form thêm / sửa gập sẵn để danh sách không bị đẩy xuống. Mở khi bấm nút, khi đang sửa (`editKey`) hoặc khi chưa có mục nào
+// (`always`); `count` đổi (vừa thêm hay xoá xong) thì gập lại. openFold(tên) mở từ trang khác, VD nút + cạnh ô chọn tài khoản.
+let foldWanted = "";
+export const openFold = (name) => { foldWanted = name; window.dispatchEvent(new CustomEvent("tj-fold", { detail: name })); };
+export function FoldForm({ name, label, editKey, always, count, children }) {
+  const [open, setOpen] = useState(() => foldWanted === name);
+  const box = useRef(null);
+  useEffect(() => {
+    foldWanted = "";
+    const onAsk = (e) => { if (e.detail === name) { foldWanted = ""; setOpen(true); } };
+    window.addEventListener("tj-fold", onAsk);
+    return () => window.removeEventListener("tj-fold", onAsk);
+  }, [name]);
+  const was = useRef(count);
+  useEffect(() => { if (was.current !== count) { was.current = count; setOpen(false); } }, [count]);
+  useEffect(() => { if ((open || editKey) && box.current) box.current.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [open, editKey]);
+  if (!open && !editKey && !always) return <button type="button" className="btn btn-ghost fold-open" onClick={() => setOpen(true)}><Plus size={14} /> {label}</button>;
+  return (
+    <div className="account-form" ref={box}>
+      {children}
+      {!editKey && !always ? <button type="button" className="row-btn fold-x" onClick={() => setOpen(false)} title="Gập lại" aria-label="Gập lại"><X size={16} /></button> : null}
+    </div>
+  );
+}
+
+// Không truyền onChange = chỉ để xem (hộp chi tiết lệnh): rê chuột hay bấm không làm sao nhấp nháy.
 export function StarRating({ value, onChange, size = 18 }) {
   const [hover, setHover] = useState(0);
+  if (!onChange) {
+    return (
+      <span className="stars-view" role="img" aria-label={`${value || 0} trên 5 sao`}>
+        {[1, 2, 3, 4, 5].map((n) => <Star key={n} size={size} color={value >= n ? "var(--accent)" : "var(--border)"} fill={value >= n ? "var(--accent)" : "none"} strokeWidth={1.5} />)}
+      </span>
+    );
+  }
   return (
     <div style={{ display: "flex", gap: 4 }}>
       {[1, 2, 3, 4, 5].map((n) => {
@@ -254,9 +290,23 @@ export function StarRating({ value, onChange, size = 18 }) {
   );
 }
 
+// Ô gồm nhiều nút (Buy / Sell, sao, nhãn chọn): bấm vào CHỮ bên cạnh thì trình duyệt tự bấm hộ nút đầu tiên — đổi số liệu
+// mà không hay (lệnh Sell thành Buy, 4 sao còn 1). Nhãn con bên trong (nút "Tải ảnh lên") thì để nguyên.
+const noStrayPress = (e) => {
+  const first = e.currentTarget.control;
+  if (first && first.tagName === "BUTTON" && !e.target.closest("button, input, select, textarea, a") && e.target.closest("label") === e.currentTarget) e.preventDefault();
+};
+
+// Ô chữ lưu khi rời ô. Nơi khác vừa đổi thì ô hiện theo (trừ lúc đang gõ dở); không gõ gì mà rời ô thì không ghi lại chữ cũ.
+export function BlurInput({ value, onSave, ...rest }) {
+  const [text, setText] = useState(null); // null = không gõ dở
+  const leave = () => { if (text !== null && text !== (value || "")) onSave(text); setText(null); };
+  return <input {...rest} value={text === null ? value || "" : text} onChange={(e) => setText(e.target.value)} onBlur={leave} />;
+}
+
 export function Field({ label, children, hint, required, incomplete, flow }) {
   return (
-    <label className="field" data-flow={flow}>
+    <label className="field" data-flow={flow} onClick={noStrayPress}>
       <span className="field-label">
         {label}{required ? <span className="req">*</span> : null}
         {incomplete ? <AlertCircle size={11} className="field-missing-icon" title="Chưa điền — đang ảnh hưởng tiến độ hoàn thành" /> : null}
@@ -494,11 +544,13 @@ export function MoneyInput({ value, onChange, placeholder, className }) {
 
 // Báo link ảnh dán trùng. App cấp chỉ mục mọi link đã lưu (LinkIndexProvider); mỗi form bọc trong
 // LinkScope để (1) không tự báo trùng với chính bản ghi đang sửa và (2) bắt được hai ô trong cùng
-// form dán cùng một link — VD ảnh vào lệnh dán luôn vào ô thoát lệnh — ngay cả khi chưa lưu.
+// form dán cùng một link ngay cả khi chưa lưu.
+// Form lệnh truyền thêm `symbol`: ảnh đang thuộc lệnh của mã khác thì báo đỏ, còn hai ô của chính lệnh đó chung một ảnh thì
+// không báo (lệnh vào ra trong ngày hay chụp một tấm cho cả hai).
 const LinkIndexContext = createContext(null);
 export const LinkIndexProvider = LinkIndexContext.Provider;
 const LinkScopeContext = createContext(null);
-export function LinkScope({ owner, children }) {
+export function LinkScope({ owner, symbol, children }) {
   const slots = useRef(new Map());
   const [ver, setVer] = useState(0);
   const set = useCallback((id, key) => {
@@ -508,7 +560,8 @@ export function LinkScope({ owner, children }) {
     setVer((v) => v + 1);
   }, []);
   const owners = Array.isArray(owner) ? owner.join("|") : owner || "";
-  const value = useMemo(() => ({ owners: owners.split("|").filter(Boolean), slots: slots.current, set, ver }), [owners, set, ver]);
+  const sym = symbol === undefined ? null : symbolStatKey(symbol);
+  const value = useMemo(() => ({ owners: owners.split("|").filter(Boolean), sym, slots: slots.current, set, ver }), [owners, sym, set, ver]);
   return <LinkScopeContext.Provider value={value}>{children}</LinkScopeContext.Provider>;
 }
 function useLinkDup(link) {
@@ -520,13 +573,43 @@ function useLinkDup(link) {
   useEffect(() => { if (set) set(id, key); }, [set, id, key]);
   useEffect(() => () => { if (set) set(id, ""); }, [set, id]);
   if (!key) return null;
-  const inForm = scope ? [...scope.slots.entries()].some(([k, v]) => k !== id && v === key) : false;
+  const inForm = scope && scope.sym === null ? [...scope.slots.entries()].some(([k, v]) => k !== id && v === key) : false;
   // Không có LinkScope thì không biết bản ghi nào đang sửa — báo trùng lúc đó dễ báo nhầm với chính nó.
   const others = scope ? linkUsedElsewhere(index, key, scope.owners) : [];
-  return inForm || others.length ? { inForm, others } : null;
+  const wrong = scope && scope.sym ? others.filter((e) => e.sym && e.sym !== scope.sym) : [];
+  // Chính lệnh này (hoặc một lệnh cùng mã) đã lưu sẵn ảnh đó thì chưa biết bên nào nhầm, đừng khẳng định là của lệnh kia.
+  const unsure = wrong.length > 0 && index.get(key).some((e) => e.sym === scope.sym || scope.owners.includes(e.owner));
+  return inForm || others.length ? { inForm, others, wrong, unsure } : null;
+}
+// Ảnh VỪA dán trong form lệnh mà đang thuộc lệnh của mã khác (before = bản lúc mở form: ảnh nằm sẵn từ trước thì không hỏi nữa,
+// trang Kiểm tra dữ liệu đã liệt kê). Trả chỗ đang dùng ảnh đó kèm ô vừa dán, hoặc null.
+export function useWrongShot() {
+  const index = useContext(LinkIndexContext);
+  return (t, before) => {
+    const sym = symbolStatKey(t.symbol);
+    if (!index || !sym) return null;
+    const old = new Set(tradeImageShots(before || {}).map((s) => linkKey(s.link)));
+    for (const s of tradeImageShots(t)) {
+      const key = linkKey(s.link);
+      if (!key || old.has(key)) continue;
+      const hit = linkUsedElsewhere(index, key, [`trade:${t.id}`]).find((e) => e.sym && e.sym !== sym);
+      if (hit) return { ...hit, key, slot: s.key, label: s.label };
+    }
+    return null;
+  };
 }
 const MAX_DUP_SHOWN = 2;
 function LinkDupNote({ dup }) {
+  if (dup.wrong.length) {
+    const { symbol, sym } = dup.wrong[0];
+    const codes = [...new Set(dup.wrong.filter((e) => e.sym === sym).map((e) => e.code))];
+    return (
+      <span className="imglink-dup imglink-wrong">
+        <AlertCircle size={13} />
+        <span>Ảnh này {dup.unsure ? "cũng là ảnh" : "là"} của {symbol}, lệnh {codes.map((c, i) => <Fragment key={c}>{i ? ", " : ""}<b>{c}</b></Fragment>)}{dup.unsure ? ". Một bên dán nhầm." : ""}</span>
+      </span>
+    );
+  }
   const shown = dup.others.slice(0, MAX_DUP_SHOWN);
   const more = dup.others.length - shown.length;
   return (
@@ -541,6 +624,12 @@ function LinkDupNote({ dup }) {
       </span>
     </span>
   );
+}
+
+// Hộp gắn ảnh ở Nhật ký (ShotPaste.jsx): chưa chọn lệnh nên mọi chỗ đang dùng link này đều phải báo.
+export function LinkUsedNote({ link }) {
+  const others = linkUsedElsewhere(useContext(LinkIndexContext), linkKey(link));
+  return others.length ? <LinkDupNote dup={{ inForm: false, others }} /> : null;
 }
 
 export function ImageOrLink({ link, image, onLinkChange, onImageChange, label }) {
@@ -572,6 +661,7 @@ export function ImageOrLink({ link, image, onLinkChange, onImageChange, label })
     onImageChangeRef.current(res.url);
   };
   const isUrl = link && /^https?:\/\//i.test(link.trim());
+  const notLink = link && link.trim() && !isUrl && !/^data:image\//i.test(link.trim());
   return (
     <div className="imglink">
       <div className="imglink-row">
@@ -610,6 +700,7 @@ export function ImageOrLink({ link, image, onLinkChange, onImageChange, label })
           </div>
         ) : null}
       </div>
+      {notLink ? <span className="error-text">"{link.trim().slice(0, 40)}" không phải link ảnh. Link phải bắt đầu bằng https://</span> : null}
       {dup ? <LinkDupNote dup={dup} /> : null}
       {err ? <span className="error-text">{err}</span> : null}
     </div>
@@ -944,8 +1035,25 @@ export function useAutoFocus(ref) {
 const dirtyModals = new Set();
 export function formModalDirty() { return dirtyModals.size > 0; }
 
+// Có bản viết dở từ lần trước (lib/formDraft.js): mời lấy lại, không tự ý đổ vào ô.
+export function DraftStrip({ draft }) {
+  if (!draft || !draft.found) return null;
+  const at = new Date(draft.found.at);
+  const text = draftText(draft.found.form).replace(/\s+/g, " ");
+  return (
+    <div className="draft-banner">
+      <History size={16} />
+      <span>
+        Có <b>bản viết dở</b> lúc {at.toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })}: “{text.length > 90 ? `${text.slice(0, 90)}…` : text}”
+      </span>
+      <button type="button" className="btn btn-primary" onClick={draft.restore}>Lấy lại</button>
+      <button type="button" className="btn btn-ghost" onClick={draft.drop}>Bỏ</button>
+    </div>
+  );
+}
+
 // `linkOwner`: bản ghi form đang sửa (VD "missed:<id>") — để ô dán link không báo trùng với chính nó.
-export function FormModal({ title, onClose, children, linkOwner }) {
+export function FormModal({ title, onClose, children, linkOwner, draft }) {
   const bodyRef = useRef(null);
   useAutoFocus(bodyRef);
   // Đã gõ / chọn / tải ảnh trong hộp mà bấm X là mất hết, không hỏi một câu. Bắt mọi sự kiện gõ nổi
@@ -975,6 +1083,7 @@ export function FormModal({ title, onClose, children, linkOwner }) {
             <button type="button" className="row-btn" onClick={close} aria-label="Đóng"><X size={18} /></button>
           )}
         </div>
+        {draft && draft.found ? <div className="modal-draft"><DraftStrip draft={draft} /></div> : null}
         <div className="modal-body" ref={bodyRef} onInput={markDirty} onChange={markDirty}>{linkOwner ? <LinkScope owner={linkOwner}>{children}</LinkScope> : children}</div>
       </div>
     </div>

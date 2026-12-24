@@ -8,7 +8,7 @@
 //   thinktraderSlDone               ô tick "Đã dời" của bạn trên web: { <ticket>: { key: "<nến>|<SL mới>", at: ms } }
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Bell, BellOff, Eye, EyeOff, HelpCircle, RefreshCw } from "lucide-react";
-import { computeResult, fmtR, readLocalUi, safeGet, safeList, safeSet, writeLocalUi } from "../lib/helpers.js";
+import { computeResult, editRow, fmtR, readLocalUi, safeGet, safeList, writeLocalUi } from "../lib/helpers.js";
 import { DetailGroup, Field, Switch } from "./ui.jsx";
 import { VnSlSection } from "./VnSl.jsx";
 import { Mt5PlansSection } from "./Mt5Plans.jsx";
@@ -165,10 +165,15 @@ function ThinkTraderSl({ data, trades, now }) {
   const rows = ttRows(data, trades).sort((a, b) => (a.ticker || "").localeCompare(b.ticker || ""));
   const onTick = (r, on) => {
     const live = new Set(rows.map((x) => String(x.ticket)));
-    const next = Object.fromEntries(Object.entries(done || {}).filter(([k]) => live.has(k) && k !== String(r.ticket)));
-    if (on) next[r.ticket] = { key: ttMoveKey(r), at: Date.now() };
-    setDone(next);
-    safeSet(TT_DONE_KEY, next);
+    const mark = { key: ttMoveKey(r), at: Date.now() };
+    const lay = (cur) => {
+      const next = Object.fromEntries(Object.entries(cur || {}).filter(([k]) => live.has(k) && k !== String(r.ticket)));
+      if (on) next[r.ticket] = mark;
+      return next;
+    };
+    const before = done;
+    setDone(lay);
+    editRow(TT_DONE_KEY, lay).then((x) => setDone(x ? x.value || {} : before)); // lưu hỏng thì trả dấu tick về như cũ
   };
   const at = (tt.at || 0) * 1000;
   const stale = at && now - at > ttStaleMs(now);

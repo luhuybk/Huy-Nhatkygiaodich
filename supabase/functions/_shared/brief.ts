@@ -35,7 +35,7 @@ const cap = (list: string[], n: number) => (list.length > n ? `${list.slice(0, n
 export function briefBody(o: {
   nowMs: number; news: NewsEvent[]; positions: SlPos[]; nameOf: (p: SlPos) => string;
   alarms: { name: string; bar: number }[]; repeats: BriefRepeat[]; hot: HotSymbol[];
-  result?: BriefResult | null; unfinished?: string[]; // unfinished = mã của lệnh sàn đã đóng mà nhật ký chưa ghi xong
+  result?: BriefResult | null; unfinished?: string[]; // unfinished = mã của lệnh đã đóng mà nhật ký chưa ghi xong
 }): string {
   const { nowMs } = o;
   const out: string[] = [];

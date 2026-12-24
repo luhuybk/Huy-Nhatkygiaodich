@@ -1,7 +1,5 @@
-// Danh sách lệnh lưu NGUYÊN KHỐI (app_data "trades"). Hai tab / hai máy cùng mở nhật ký thì tab cũ lưu
-// đè mất thay đổi của tab kia — 04/11 mất phần đóng của 4 lệnh MT5 như vậy.
-// Nay trước mỗi lần lưu app xem dấu thời gian trên máy chủ; khác dấu của lần lưu/đọc gần nhất = nơi khác
-// vừa ghi → tải bản đó về rồi gộp 3 bên theo từng lệnh, từng ô (mergeTrades), không ghi đè cả khối.
+// Phép gộp ba bên cho các mục lưu nguyên khối (danh sách lệnh, ghi chú, tài khoản, cài đặt…): bản lúc bắt đầu sửa, bản mình
+// vừa sửa, bản nơi khác vừa ghi. Việc đọc, gửi và khi nào phải gộp nằm ở keySync.js.
 
 // Dấu thời gian: thêm 3 chữ số micro giây ngẫu nhiên để hai máy lưu cùng một mili giây vẫn khác dấu.
 // Máy chủ trả dạng "…:07.537123+00:00" (bỏ số 0 cuối) — so theo giây + 6 chữ số lẻ.
@@ -12,8 +10,17 @@ function stampKey(v) {
   const m = String(v || "").match(/^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?/);
   return m ? `${m[1]}.${(m[2] || "").padEnd(6, "0").slice(0, 6)}` : String(v || "");
 }
+export const sameStamp = (a, b) => stampKey(a) === stampKey(b);
+export const stampTime = (v) => Date.parse(`${stampKey(v).slice(0, 23)}Z`) || 0;
 
-const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+// Giống nhau về nội dung. Không so chuỗi JSON: máy chủ (jsonb) trả các ô theo thứ tự khác lúc gửi lên, so chuỗi thì bản của
+// chính mình cũng bị coi là "nơi khác vừa sửa".
+export function same(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === b.length && a.every((x, i) => same(x, b[i]));
+  return Object.keys(a).every((k) => a[k] === undefined || same(a[k], b[k])) && Object.keys(b).every((k) => b[k] === undefined || a[k] !== undefined);
+}
 
 function byId(list) {
   const m = new Map();
@@ -27,37 +34,136 @@ export function mergeTrade(base, ours, theirs) {
   if (same(theirs, base)) return ours;
   const out = { ...theirs };
   new Set([...Object.keys(ours), ...Object.keys(base)]).forEach((k) => {
-    if (same(ours[k], base[k])) return;
+    if (same(ours[k], base[k]) || untyped(base[k], ours[k], theirs[k])) return;
     if (ours[k] === undefined) delete out[k];
     else out[k] = ours[k];
   });
   return out;
 }
 
-// base = bản mà `ours` được sửa ra từ đó; theirs = bản đang nằm trên máy chủ.
-// Lệnh nơi khác thêm → giữ; lệnh mình xoá → bỏ; lệnh nơi khác xoá mà mình không sửa → bỏ.
-// gone = id các lệnh người dùng vừa BẤM XOÁ ở máy này. Lệnh do máy khác thêm (không có trong base) mà mình xoá thì
-// nhìn y hệt "nơi khác mới thêm" → không có danh sách này là nó sống lại sau mỗi lần lưu.
-export function mergeTrades(base, ours, theirs, gone) {
-  if (!Array.isArray(theirs) || theirs === base || theirs === ours) return ours;
-  if (!Array.isArray(base)) return ours;
-  const dead = gone && gone.size ? gone : null;
-  if (ours === base) return dead ? theirs.filter((t) => !(t && dead.has(t.id))) : theirs;
-  const B = byId(base);
-  const T = byId(theirs);
-  const O = byId(ours);
+// Hai máy cùng TẠO một thứ mang cùng mã (điện thoại và máy tính cùng nhận một lệnh sàn): giữ một, ô nào bên này trống thì lấy
+// bên kia. Một bên đã mở ra ghi (hết cờ mt5Draft) mà bên kia còn nguyên bản máy tạo thì lấy bản đã ghi làm chính.
+const blank = (v) => v === undefined || v === null || v === "" || (Array.isArray(v) && !v.length);
+// Bản gốc chưa có ô này, bên này để trống: là ô trống lúc mới tạo chứ không phải mình vừa xoá chữ → nơi khác có ghi thì giữ của họ.
+const untyped = (base, ours, theirs) => base === undefined && blank(ours) && !blank(theirs);
+function joinNew(ours, theirs) {
+  if (!plain(ours) || !plain(theirs) || same(ours, theirs)) return ours;
+  const [main, side] = ours.mt5Draft && !theirs.mt5Draft ? [theirs, ours] : [ours, theirs];
+  const out = { ...side, ...main };
+  Object.keys(side).forEach((k) => { if (blank(main[k]) && !blank(side[k])) out[k] = side[k]; });
+  if (!main.mt5Draft) delete out.mt5Draft;
+  return out;
+}
+
+const plain = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+const numbers = (list) => list.some((x) => typeof x === "number"); // dãy số (các mức đi vốn) là một ô, không gộp từng số
+const canon = (v) => {
+  if (Array.isArray(v)) return `[${v.map(canon).join()}]`;
+  if (plain(v)) return `{${Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join()}}`;
+  return JSON.stringify(v) || "null";
+};
+// Nhận ra "cùng một dòng" giữa hai bản của một danh sách: theo mã; không có mã thì theo thứ nó nói về (lệnh đã tắt nhắc, lịch
+// nhắc của tài khoản + khung, lượt kiểm tra setup của tài khoản + ngày + giờ); còn lại (chữ, ảnh) thì theo chính nội dung.
+const rowKey = (x) => {
+  if (!plain(x)) return canon(x);
+  if (x.id) return `id ${x.id}`;
+  if (x.tradeId) return `lệnh ${x.tradeId}`;
+  if (x.accountId) return ["tk", x.accountId, x.timeframe, x.date, x.hour].map((v) => v || "").join("|");
+  return canon(x);
+};
+const keyed = (list) => {
+  const m = new Map();
+  (list || []).forEach((x) => { let k = rowKey(x); while (m.has(k)) k += "+"; m.set(k, x); }); // hai dòng y hệt nhau vẫn là hai dòng
+  return m;
+};
+
+// base = bản mà `ours` được sửa ra từ đó; theirs = bản đang nằm trên máy chủ; one = cách gộp một dòng hai bên cùng có;
+// still(o, b) = dòng này mình chưa sửa gì so với bản gốc.
+// Dòng nơi khác thêm → giữ; dòng mình xoá → bỏ; dòng nơi khác xoá mà mình không sửa → bỏ.
+function mergeList(base, ours, theirs, one, first, still = same) {
+  const [B, O, T] = [base, ours, theirs].map(keyed);
+  const keep = new Map();
+  O.forEach((o, k) => {
+    const b = B.get(k), t = T.get(k);
+    if (t !== undefined) keep.set(k, b !== undefined ? one(b, o, t) : first ? joinNew(t, o) : joinNew(o, t));
+    else if (b === undefined || !still(o, b)) keep.set(k, o); // mình thêm, hoặc nơi khác xoá mà mình vừa sửa
+  });
+  T.forEach((t, k) => { if (!O.has(k) && !B.has(k)) keep.set(k, t); });
+  // Thứ tự: mình không đổi chỗ dòng nào thì theo bản trên máy chủ (nơi khác có thể vừa kéo thả), không thì theo của mình.
+  // Dòng chỉ một bên có thì đứng sau dòng liền trước nó ở bên đó.
+  const common = (m) => [...m.keys()].filter((k) => B.has(k) && O.has(k) && T.has(k));
+  const was = common(B);
+  const [lead, side] = common(O).every((k, i) => k === was[i]) ? [T, O] : [O, T];
+  const out = [...lead.keys()].filter((k) => keep.has(k));
+  const placed = new Set(out);
+  let before = null;
+  side.forEach((_, k) => {
+    if (!keep.has(k)) return;
+    if (!placed.has(k)) { out.splice(before === null ? 0 : out.indexOf(before) + 1, 0, k); placed.add(k); }
+    before = k;
+  });
+  return out.map((k) => keep.get(k));
+}
+
+// Danh sách lệnh: gộp theo từng lệnh, trong một lệnh thì theo từng ô (cả ô chốt bớt là MỘT ô — hai máy cùng ghi một lần chốt
+// của sàn thì mỗi máy sinh một mã, gộp từng dòng là thành hai lần chốt).
+export function mergeTrades(base, ours, theirs) {
+  if (!Array.isArray(theirs) || !Array.isArray(base) || theirs === base || theirs === ours) return ours;
+  return ours === base ? theirs : mergeList(base, ours, theirs, mergeTrade, false, onlyCode);
+}
+// Mã lệnh do app tự cấp: nơi khác xoá lệnh mà bên này chỉ mới đổi mã của nó thì vẫn là xoá.
+const onlyCode = (o, b) => same(o.code === b.code ? o : { ...o, code: b.code }, b);
+
+// Cùng luật với mergeTrades cho các mục khác (ghi chú, tài khoản, cài đặt…): khối ô thì gộp từng ô, danh sách thì gộp từng
+// dòng. Cả hai nơi sửa cùng một ô thì lấy của mình.
+// first = lần đầu đọc được mục này, trước đó màn hình chỉ hiện giá trị mặc định: dòng hai bên cùng có (lịch nhắc của một tài
+// khoản) thì tin dòng trên máy chủ, vì dòng bên này dựng từ mặc định.
+export function mergeValue(base, ours, theirs, first) {
+  if (theirs === undefined || same(theirs, base)) return ours;
+  if (same(ours, base) || untyped(base, ours, theirs)) return theirs;
+  if (Array.isArray(ours) && Array.isArray(theirs)) {
+    if (numbers(ours) || numbers(theirs)) return ours;
+    return mergeList(Array.isArray(base) ? base : [], ours, theirs, (b, o, t) => mergeValue(b, o, t), first);
+  }
+  if (!plain(ours) || !plain(theirs)) return ours;
+  const b = plain(base) ? base : {};
+  const out = { ...theirs };
+  new Set([...Object.keys(ours), ...Object.keys(b)]).forEach((k) => {
+    const v = k in theirs || !same(ours[k], b[k]) ? mergeValue(b[k], ours[k], theirs[k], first) : undefined;
+    if (v === undefined) delete out[k]; else out[k] = v;
+  });
+  return out;
+}
+
+// Lần gửi tưởng hỏng (mạng đứt lúc chờ trả lời) có khi máy chủ đã nhận. `maybe` = các bản gửi như vậy (value, gửi lúc at), sửa
+// ra từ `base`. Trả `base` cộng những thay đổi đã thấy có trên máy chủ, để thay đổi tiếp theo tính từ đó: không thì thứ vừa
+// thêm rồi xoá bị hiểu là "nơi khác thêm" và sống lại.
+// Bản trên máy chủ ghi SAU lúc mình gửi (late) mà khác hẳn ở đúng ô đó thì lần sửa sau cùng thắng: lưu trên điện thoại rồi khoá
+// máy ngay (đã tới nơi mà không kịp nghe trả lời), sang máy tính sửa tiếp, mở lại điện thoại thì chữ cũ đừng đè lên chữ mới.
+export const landed = (base, maybe, theirs, wrote) => maybe.reduce((b, m) => arrived(b, m.value, theirs, wrote > m.at), base);
+function arrived(base, v, theirs, late) {
+  if (same(v, base)) return base;
+  if (same(v, theirs)) return v;
+  if (plain(v) && plain(theirs)) {
+    const out = plain(base) ? { ...base } : {};
+    new Set([...Object.keys(v), ...Object.keys(out)]).forEach((k) => {
+      const x = arrived(out[k], v[k], theirs[k], late);
+      if (x === undefined) delete out[k]; else out[k] = x;
+    });
+    return out;
+  }
+  if (!Array.isArray(v) || !Array.isArray(theirs) || numbers(v) || numbers(theirs)) return late && !same(theirs, base) ? v : base;
+  const [B, V, T] = [Array.isArray(base) ? base : [], v, theirs].map(keyed);
   const out = [];
-  for (const o of ours) {
-    const id = o && o.id;
-    const b = id ? B.get(id) : undefined;
-    const t = id ? T.get(id) : undefined;
-    if (!id || !b) { out.push(o); continue; }
-    if (!t) { if (!same(o, b)) out.push(o); continue; }
-    out.push(mergeTrade(b, o, t));
-  }
-  for (const t of theirs) {
-    if (t && t.id && !O.has(t.id) && !B.has(t.id) && !(dead && dead.has(t.id))) out.push(t);
-  }
+  V.forEach((x, k) => {
+    if (T.has(k) && !B.has(k) && plain(x) && x.id) {
+      // Dòng mới tạo trong bản gửi mà máy chủ cũng có. Cùng giờ tạo là bản gửi đã tới nơi; khác giờ là máy kia tự tạo lệnh sàn đó
+      // (mã cố định): coi như hai bên cùng tạo, để joinNew ghép.
+      if (same(x.createdAt, T.get(k).createdAt)) out.push(x);
+    } else if (T.has(k)) out.push(arrived(B.get(k), x, T.get(k), late));
+    else if (B.has(k)) out.push(late ? x : B.get(k)); // nơi khác xoá sau lúc mình gửi thì thôi, đừng dựng lại
+  });
+  B.forEach((x, k) => { if (!V.has(k) && T.has(k)) out.push(x); }); // đã xoá ở bản gửi mà máy chủ còn: bản gửi chưa tới
   return out;
 }
 
@@ -68,68 +174,4 @@ export function rebaseTrades(base, ours, now) {
   const left = byId(now);
   const had = byId(base);
   return mergeTrades(base, ours, now).filter((t) => !t || !t.id || left.has(t.id) || !had.has(t.id));
-}
-
-// Bộ lưu có hàng đợi (một lần ghi một lúc). io = { getStamp, get, set } — xem App.jsx.
-//   base      = bản mình biết đang nằm trên máy chủ
-//   inputBase = bản mà danh sách đang hiện trên màn hình được sửa ra từ đó
-//   stamp     = updated_at của `base` trên máy chủ (null = chưa biết → lần lưu đầu sẽ kiểm)
-//   gone      = id lệnh vừa bấm xoá ở máy này mà chưa chắc máy chủ đã hết (xem mergeTrades)
-const FAIL = { fail: true };
-export function createTradeSync(io) {
-  const s = { base: null, inputBase: null, stamp: null, chain: Promise.resolve(), gone: new Set() };
-  const queue = (fn) => {
-    const p = s.chain.then(fn, fn);
-    s.chain = p.catch(() => {});
-    return p;
-  };
-  // null = máy chủ không đổi (hoặc chưa có dòng nào) · FAIL = KHÔNG ĐỌC ĐƯỢC máy chủ. Đọc lỗi mà coi như "không ai đổi"
-  // rồi ghi là đè mất thay đổi của máy khác — phải báo lỗi để lần lưu này vào hàng chờ thử lại.
-  const changedOnServer = async () => {
-    const cur = await io.getStamp();
-    if (!cur || !cur.ok) return FAIL;
-    if (!cur.stamp) return null;
-    if (s.stamp && stampKey(cur.stamp) === stampKey(s.stamp)) return null;
-    const theirs = await io.get();
-    return Array.isArray(theirs) ? { theirs, stamp: cur.stamp } : FAIL;
-  };
-  return {
-    loaded(list) { s.base = list; s.inputBase = list; s.stamp = null; s.gone.clear(); },
-    // Người dùng bấm xoá các lệnh này (gọi TRƯỚC save). Lưu xong, máy chủ hết lệnh đó thì tự quên.
-    forget(ids) { (ids || []).forEach((id) => { if (id) s.gone.add(id); }); },
-    // Gộp để HIỂN THỊ (App dùng sau refresh / sau save) — cùng luật với lúc lưu, kể cả danh sách vừa xoá.
-    merge(base, ours, theirs) { return mergeTrades(base, ours, theirs, s.gone); },
-    // Trả { ok, value } — value khác `next` khi đã gộp thay đổi của nơi khác
-    save(next) {
-      return queue(async () => {
-        // Lệnh đã xoá mà lần lưu này có lại (Hoàn tác, khôi phục bản sao lưu) thì không còn là "đã xoá".
-        if (s.gone.size) (next || []).forEach((t) => { if (t && s.gone.has(t.id)) s.gone.delete(t.id); });
-        const gone = new Set(s.gone);
-        let value = s.inputBase ? mergeTrades(s.inputBase, next, s.base, gone) : next;
-        const server = s.base ? await changedOnServer() : null;
-        if (server === FAIL) return { ok: false, value };
-        if (server) value = mergeTrades(s.base, value, server.theirs, gone);
-        const stamp = newStamp();
-        const ok = await io.set(value, stamp);
-        if (ok) {
-          s.base = value; s.stamp = stamp; s.inputBase = next;
-          gone.forEach((id) => s.gone.delete(id)); // máy chủ vừa nhận bản không còn các lệnh này
-        }
-        return { ok, value };
-      });
-    },
-    // Quay lại tab: nơi khác vừa lưu thì kéo về. Trả { from, to } để App gộp vào danh sách đang hiện.
-    refresh() {
-      return queue(async () => {
-        if (!s.base) return null;
-        const server = await changedOnServer();
-        if (!server || server === FAIL) return null;
-        const from = s.base;
-        s.inputBase = from;
-        s.base = server.theirs;
-        s.stamp = server.stamp;
-        return { from, to: server.theirs };
-      });
-    },
-  };
 }

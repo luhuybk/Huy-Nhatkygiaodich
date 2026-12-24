@@ -1,27 +1,30 @@
 import { useState, useEffect, useCallback, useMemo, useRef, Suspense, lazy } from "react";
+import "./lib/fonts.js";
 import { supabase } from "./supabaseClient.js";
 import { openNavTab, useBackNav } from "./lib/useBackNav.js";
 import { AssetMatrixPage } from "./components/AssetMatrix.jsx";
 import { QuickJump } from "./components/QuickJump.jsx";
 import { PageErrorBoundary } from "./components/PageErrorBoundary.jsx";
 import { UpdateNotice } from "./components/UpdateNotice.jsx";
-import { discardActiveDraft } from "./lib/tradeDraft.js";
+import { discardActiveDraft, dropSent, undelivered } from "./lib/tradeDraft.js";
 import {
   BookOpen, PlusCircle, Database, LayoutDashboard, Star, StickyNote, Settings, Layers,
   Wallet, Hash, Grid3x3, Grid2x2, Target, TrendingUp, AlertTriangle, Ruler, PiggyBank,
   Shapes, GraduationCap, CalendarDays, LineChart as LineChartIcon, Bell, Menu, X, Gauge, ListChecks, Bug, Activity, CalendarRange, Stethoscope, TrendingDown, Scale,
   NotebookPen, Globe2, Search, Shield, Pin, PinOff, ChevronRight, LogOut, Coins, Printer, Megaphone } from "lucide-react";
 import "./styles.css";
-import { DEFAULT_RESOURCES, DEFAULT_UI_SETTINGS, DEFAULT_PRINCIPLES, THEME_PRESETS, ACCENT_PRESETS, SYMBOL_CATALOG_VERSION } from "./lib/constants.js";
+import { DEFAULT_RESOURCES, DEFAULT_UI_SETTINGS, DEFAULT_PRINCIPLES, THEME_PRESETS, ACCENT_ON_LIGHT, ACCENT_PRESETS, SYMBOL_CATALOG_VERSION } from "./lib/constants.js";
 import { migrateNoGo,
-  safeGet, safeGetStamp, safeSet, failedLoads, keysChangedElsewhere, normalizeResources, emptyTrade, emptyReminder, emptySlReminderSettings, accountOpenRisk,
+  safeGet, readRow, readStamps, writeRow, savingNow, onSaving, QUIET_KEYS, failedLoads, normalizeResources, emptyTrade, emptyReminder, emptySlReminderSettings, accountOpenRisk,
   setCurrentUserId, uid, RESOURCE_TRADE_FIELDS, renameInList, renameChecklistKey, renameInArrayField, renameSetupInErrors,
-  shouldSnapshot, makeSnapshot, pruneBackups, normalizeSymbolWatch, watchSymbolsNeedFix, readLocalUi, writeLocalUi, mergeSetupCheckLog, accountColor, emptyFlow, openAccounts, todayStr } from "./lib/helpers.js";
+  shouldSnapshot, makeSnapshot, pruneBackups, BACKUP_INTERVAL_DAYS, normalizeSymbolWatch, watchSymbolsNeedFix, readLocalUi, writeLocalUi, accountColor, emptyFlow, openAccounts, todayStr, isWaitingTrade, waitingTrades, duplicateTrade } from "./lib/helpers.js";
 import { ReminderBell } from "./components/ReminderBell.jsx";
 import { useNotifyUnread } from "./lib/notifyFeed.js";
-import { LinkIndexProvider, SloganBar, useStickyTab, formModalDirty } from "./components/ui.jsx";
+import { LinkIndexProvider, SloganBar, useStickyTab, formModalDirty, openFold } from "./components/ui.jsx";
 import { TradeTypeProvider } from "./components/TypeTags.jsx";
 import { buildLinkIndex } from "./lib/linkIndex.js";
+import { shotField } from "./lib/shotSlots.js";
+import { entryRiskNote, useHeldSl } from "./lib/openSl.js";
 import { countInlineImages, replaceInlineImages, uploadInlineImage } from "./lib/storage.js";
 import { normalizeJourneyLog } from "./lib/journeyLog.js";
 import { normalizeBinder } from "./lib/binder.js";
@@ -29,11 +32,13 @@ import { applyMt5Inbox, healMt5Accounts, MT5_INBOX_KEY, MT5_SEEN_KEY } from "./l
 import { attachFxCond, FX_LOG_KEY } from "./lib/fxAuto.js";
 import { applyEntryTypes, applyMt5Spreads, attachClicks, attachFills, attachSpreads, SPREAD_LOG_KEY } from "./lib/spreadLog.js";
 import { applyDnseInbox, DNSE_INBOX_KEY, DNSE_SEEN_KEY } from "./lib/dnseInbox.js";
-import { createTradeSync, mergeTrade, rebaseTrades } from "./lib/tradeSync.js";
+import { mergeTrade, mergeTrades, mergeValue, rebaseTrades } from "./lib/tradeSync.js";
+import { createKeySync } from "./lib/keySync.js";
 import { ensureTradeCodes, recodeAccount } from "./lib/tradeCode.js";
 import { defaultCapitalPlan, normalizeCapitalPlan, splitMultiAccountMarkets, syncLadderBases } from "./lib/capital.js";
 
 const Dashboard = lazy(() => import("./components/Dashboard.jsx").then((m) => ({ default: m.Dashboard })));
+const OverviewPage = lazy(() => import("./components/Overview.jsx").then((m) => ({ default: m.OverviewPage })));
 const GroupPerfPage = lazy(() => import("./components/GroupPerf.jsx").then((m) => ({ default: m.GroupPerfPage })));
 const Analysis = lazy(() => import("./components/Analysis.jsx").then((m) => ({ default: m.Analysis })));
 const TradeAnalysisPage = lazy(() => import("./components/TradeScores.jsx").then((m) => ({ default: m.TradeAnalysisPage })));
@@ -66,7 +71,7 @@ const ResourceManager = lazy(() => import("./components/Resources.jsx").then((m)
 const NotesSection = lazy(() => import("./components/Notes.jsx").then((m) => ({ default: m.NotesSection })));
 const SettingsSection = lazy(() => import("./components/Settings.jsx").then((m) => ({ default: m.SettingsSection })));
 const HealthCheckPage = lazy(() => import("./components/HealthCheck.jsx").then((m) => ({ default: m.HealthCheckPage })));
-import { PageHelp } from "./components/PageHelp.jsx";
+import { PageHelp, PageHelpButton, usePageHelp } from "./components/PageHelp.jsx";
 
 const NAV_GROUPS = [
   {
@@ -96,7 +101,7 @@ const NAV_GROUPS = [
       { key: "streaks", label: "Chuỗi thắng / thua", icon: Activity },
       { key: "systemquality", label: "Chất lượng hệ thống", icon: Gauge },
       { key: "edge", label: "Kỳ vọng & R", icon: Scale },
-      { key: "entrycost", label: "Spread & chi phí vào lệnh", icon: Coins },
+      { key: "entrycost", label: "Spread & chi phí", icon: Coins },
       { key: "mistakecost", label: "Lỗi tốn bao nhiêu R", icon: TrendingDown },
     ]
   },
@@ -149,8 +154,26 @@ function SideNav({ view, goTo }) {
       </div>
     );
   };
+  // Mở trang từ nút khác (ô Tìm nhanh, thẻ, nút Back) thì mục đang mở có thể nằm khuất dưới đáy menu: kéo nó vào tầm nhìn.
+  const boxRef = useRef(null);
+  const showActive = () => {
+    const box = boxRef.current, el = box && box.querySelector(".nav-active");
+    if (!el) return;
+    const b = box.getBoundingClientRect(), r = el.getBoundingClientRect();
+    if (r.top < b.top) box.scrollTop -= b.top - r.top + 8;
+    else if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom + 8;
+  };
+  // Phông chữ về sau lần vẽ đầu làm mỗi mục cao thêm vài px, mục đang mở lại tụt khỏi đáy. Safari không báo lúc phông tải xong
+  // (document.fonts "loadingdone") nên canh chiều cao của mục đang mở và của một mục thường: đổi là kéo lại.
+  useEffect(() => {
+    showActive();
+    if (!boxRef.current || !window.ResizeObserver) return undefined;
+    const ro = new ResizeObserver(showActive);
+    [".nav-active", ".nav-btn:not(.nav-active)"].forEach((q) => { const el = boxRef.current.querySelector(q); if (el) ro.observe(el); });
+    return () => ro.disconnect();
+  }, [view]);
   return (
-    <div className="nav">
+    <div className="nav" ref={boxRef}>
       {pins.length ? (
         <div className="nav-group nav-group-pins">
           <span className="nav-group-label"><Pin size={11} /> Ghim</span>
@@ -185,18 +208,67 @@ function LazyFallback() {
 }
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || "");
+// Tên các mục dữ liệu, để dải báo nói đúng phần nào chưa tải được.
+const LOAD_NAMES = {
+  trades: "Danh sách lệnh", resources: "Tài khoản và danh mục", ledger: "Nạp / rút", notes: "Ghi chú", lessons: "Bài học",
+  processImprovements: "Đánh giá quy trình", problemLogs: "Vấn đề kỹ thuật", newsLogs: "Tin tức", principles: "Nguyên tắc",
+  setupLibrary: "Thư viện setup", uiSettings: "Cài đặt giao diện", missedSetups: "Setup bị miss", skippedSetups: "Setup bị skip",
+  setupVariants: "Setup biến thể", reminders: "Nhắc việc", capitalAccounts: "Tài khoản vốn", capitalEntries: "Đường cong vốn thực tế",
+  capitalFlows: "Dòng tiền vốn", slReminderSettings: "Cài đặt nhắc SL", symbolWatches: "Mã đang canh", setupCheckLog: "Kiểm tra setup",
+  slMutedTrades: "Lệnh tắt nhắc", timelineDone: "Việc đã xong", setupErrors: "Bộ lỗi", skills: "Kỹ năng", journalFilterPresets: "Bộ lọc đã lưu",
+  tradingPlans: "Kế hoạch", capitalPlan: "Phân bổ vốn", journeyLog: "Log hành trình", printBinder: "Bìa còng", backups: "Bản sao lưu",
+};
 const NEW_TRADE_KEY = IS_MAC ? "⌘E" : "Ctrl+E";
 const NEW_TRADE_KEY_ALT = IS_MAC ? "⌘K" : "Ctrl+K";
 const QUICK_JUMP_KEY = IS_MAC ? "⌘J" : "Ctrl+J";
 
+// Chờ quá 4 giây thì nói rõ là do mạng, để khỏi tưởng app hỏng.
+function LoadingNote() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { const id = setTimeout(() => setSlow(true), 4000); return () => clearTimeout(id); }, []);
+  return (
+    <div className="empty-note load-note">
+      <p>Đang tải dữ liệu...</p>
+      {slow ? (
+        <>
+          <p>Mạng đang chậm hoặc chưa vào được máy chủ. App vẫn đang thử lại, dữ liệu của bạn vẫn còn nguyên.</p>
+          <button type="button" className="btn btn-ghost" onClick={() => window.location.reload()}>Tải lại trang</button>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+// Các mục App giữ, mỗi mục là một khối trên máy chủ (đọc, gửi, gộp với máy khác: lib/keySync.js). empty = khi chưa có gì,
+// norm = nắn bản đọc về cho đủ ô, merge = cách gộp riêng.
+const arr = (v) => (Array.isArray(v) ? v : []);
+const LIST = { empty: [], norm: arr };
+const filled = (empty) => ({ empty, norm: (v) => ({ ...empty, ...(v || {}) }) });
+const DATA_KEYS = {
+  trades: { ...LIST, merge: mergeTrades },
+  resources: { empty: DEFAULT_RESOURCES, norm: normalizeResources },
+  ledger: LIST, notes: LIST, lessons: LIST, processImprovements: LIST, problemLogs: LIST, newsLogs: LIST,
+  principles: filled(DEFAULT_PRINCIPLES), setupLibrary: LIST, uiSettings: filled(DEFAULT_UI_SETTINGS),
+  missedSetups: LIST, skippedSetups: LIST, setupVariants: LIST, reminders: LIST,
+  capitalAccounts: LIST, capitalEntries: LIST, capitalFlows: LIST, slReminderSettings: filled(emptySlReminderSettings()),
+  symbolWatches: { empty: [], norm: (v) => arr(v).map(normalizeSymbolWatch) }, setupCheckLog: LIST, slMutedTrades: LIST,
+  timelineDone: { empty: {}, norm: (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {}) },
+  setupErrors: LIST, skills: LIST, journalFilterPresets: LIST, tradingPlans: LIST,
+  // Bảng phân bổ vốn chưa tải được thì màn hình hiện bảng MẪU: phần sửa trên bảng mẫu không trộn vào bảng thật.
+  capitalPlan: { empty: null, norm: normalizeCapitalPlan, merge: (base, ours, theirs) => (!base && theirs ? theirs : mergeValue(base, ours, theirs)) },
+  journeyLog: { empty: null, norm: normalizeJourneyLog }, printBinder: { empty: null, norm: normalizeBinder },
+};
+// Hộp lệnh sàn và mấy sổ đi kèm: chỉ lượt tự kéo lệnh sàn dùng nên tải sau.
+const SEEN_KEYS = [MT5_SEEN_KEY, DNSE_SEEN_KEY]; // sổ gói đã xử lý
+const BROKER_KEYS = [MT5_INBOX_KEY, MT5_SEEN_KEY, DNSE_INBOX_KEY, DNSE_SEEN_KEY, SPREAD_LOG_KEY, FX_LOG_KEY];
+// Những mục nằm trong bản sao lưu.
+const BACKUP_KEYS = ["trades", "resources", "ledger", "notes", "lessons", "processImprovements", "problemLogs", "newsLogs", "skills", "journalFilterPresets",
+  "tradingPlans", "capitalPlan", "journeyLog", "principles", "setupLibrary", "setupErrors", "missedSetups", "skippedSetups", "setupVariants", "reminders",
+  "capitalAccounts", "capitalEntries", "capitalFlows", "slReminderSettings", "symbolWatches", "setupCheckLog", "printBinder"];
+
 function AppShell({ onSignOut, userEmail }) {
   const [loading, setLoading] = useState(true);
   const [trades, setTrades] = useState([]);
-  const tradeSync = useMemo(() => createTradeSync({
-    getStamp: () => safeGetStamp("trades"),
-    get: () => safeGet("trades", null),
-    set: (value, stamp) => safeSet("trades", value, stamp),
-  }), []);
   const [resources, setResources] = useState(DEFAULT_RESOURCES);
   const [ledger, setLedger] = useState([]);
   const [notes, setNotes] = useState([]);
@@ -235,112 +307,110 @@ function AppShell({ onSignOut, userEmail }) {
   const [view, setView] = useStickyTab("view", "dashboard", NAV_KEYS);
   const [activeAccount, setActiveAccount] = useState("");
   const [viewingTrade, setViewingTrade] = useState(null);
+  const [viewList, setViewList] = useState(null); // id các lệnh của danh sách vừa bấm, để lướt lệnh trước / sau trong hộp chi tiết
+  const viewTrade = useCallback((t, list) => {
+    setViewingTrade(t);
+    setViewList(Array.isArray(list) && list.length > 1 ? list.map((x) => x.id) : null);
+  }, []);
   const [editing, setEditing] = useState(null);
   const [saveState, setSaveState] = useState("");
   // Ghi hỏng thì giữ nguyên bản chưa lưu chứ không chỉ nhá một dòng chữ rồi thôi: người dùng
   // vẫn thấy thay đổi trên màn hình nên tưởng xong, đóng tab là mất. Giữ đến khi lưu được.
-  const [pendingSaves, setPendingSaves] = useState([]);
+  const [unsaved, setUnsaved] = useState([]); // mục gửi hỏng, đang chờ gửi lại
   const [retrying, setRetrying] = useState(false);
   // Key không tải được lúc mở app (lỗi mạng) — đang hiện bản trống/mặc định và bị khoá lưu (xem failedLoads ở helpers.js).
   const [loadFails, setLoadFails] = useState([]);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [backups, setBackups] = useState([]);
+  const [backups, setBackups] = useState(null); // null = chưa tải (chỉ tải khi vào Cài đặt hoặc sắp chụp bản mới)
   const [undo, setUndo] = useState(null);
+  const [lostSaves, setLostSaves] = useState([]); // lần lưu lệnh bị cắt giữa chừng ở phiên trước (đóng tab, tắt app)
   const [mt5Toast, setMt5Toast] = useState(null);
   const [imageMigration, setImageMigration] = useState(null);
   const undoTimerRef = useRef(null);
 
+  const setters = useRef({
+    trades: setTrades, resources: setResources, ledger: setLedger, notes: setNotes, lessons: setLessons, processImprovements: setProcessImprovements,
+    problemLogs: setProblemLogs, newsLogs: setNewsLogs, principles: setPrinciples, setupLibrary: setSetupLibrary, uiSettings: setUiSettings,
+    missedSetups: setMissedSetups, skippedSetups: setSkippedSetups, setupVariants: setSetupVariants, reminders: setReminders,
+    capitalAccounts: setCapitalAccounts, capitalEntries: setCapitalEntries, capitalFlows: setCapitalFlows, slReminderSettings: setSlReminderSettings,
+    symbolWatches: setSymbolWatches, setupCheckLog: setSetupCheckLog, slMutedTrades: setSlMutedTrades, timelineDone: setTaskDoneMap, setupErrors: setSetupErrors,
+    skills: setSkills, journalFilterPresets: setFilterPresets, tradingPlans: setTradingPlans, capitalPlan: setCapitalPlan, journeyLog: setJourneyLog,
+    printBinder: setPrintBinder, backups: setBackups,
+  }).current;
+  const watchSaves = useRef(() => {});
+  const sync = useMemo(() => {
+    const s = createKeySync({
+      read: async (key) => {
+        const row = await readRow(key);
+        if (row) failedLoads.delete(key); else if (!s.known(key)) failedLoads.add(key);
+        return row;
+      },
+      write: (key, value, stamp, expect) => writeRow(key, value === null ? {} : value, stamp, expect), // cột value không nhận null
+      stamps: readStamps,
+      show: (key, value) => { if (setters[key]) setters[key](value); },
+      sent: (key, value, at) => {
+        if (key !== "trades") return;
+        undelivered(value, at); // máy chủ đã nhận → dọn các bản "đang gửi"
+        SEEN_KEYS.forEach((k) => s.send(k)); // sổ "đã xử lý" lần trước gửi hỏng thì gửi lại liền: lệnh vừa xoá mà sổ chưa ghi là lần mở sau nó hiện lại
+      },
+      changed: () => watchSaves.current(),
+    }, {
+      ...DATA_KEYS, backups: LIST, ...Object.fromEntries(BROKER_KEYS.map((k) => [k, LIST])),
+      // Mã lệnh (H4-26-001…): lệnh nào chưa có mã, hoặc trùng mã với lệnh máy khác vừa thêm, thì cấp lại trước khi gửi. Chưa đọc
+      // được danh sách tài khoản thì khoan: cấp lúc đó là ra mã "TK-26-…" và giữ luôn.
+      trades: { ...DATA_KEYS.trades, tidy: (list) => (s.known("resources") ? ensureTradeCodes(list, s.local("resources").accounts) : list) },
+    });
+    return s;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const flashTimer = useRef(0);
+  const saved = useCallback(() => {
+    clearTimeout(flashTimer.current);
+    setSaveState("Đã lưu");
+    flashTimer.current = setTimeout(() => setSaveState(""), 1200);
+  }, []);
+  // Hiện lên màn hình và gửi. `from` = bản trên màn hình mà `next` được sửa ra từ đó. Trả true khi máy chủ đã nhận.
+  const saveKey = useCallback(async (key, next, from) => {
+    const ok = await sync.save(key, next, from);
+    if (ok) saved();
+    return ok;
+  }, [sync, saved]);
+
+  const loadBackups = useCallback(async () => {
+    await sync.load("backups");
+    if (!sync.known("backups")) return null;
+    setBackups(sync.local("backups"));
+    return sync.local("backups");
+  }, [sync]);
+
   useEffect(() => {
     (async () => {
-      const [ts, rs, lg, nt, ls, pi, pl, nl, pr, sl, us, ms, ss, sv, rm, ca, ce, cf, sr, sw, bk, scl, smt, tdn, se, sk, fp, tp, cp, jl, pb] = await Promise.all([
-        safeGet("trades", []),
-        safeGet("resources", DEFAULT_RESOURCES),
-        safeGet("ledger", []),
-        safeGet("notes", []),
-        safeGet("lessons", []),
-        safeGet("processImprovements", []),
-        safeGet("problemLogs", []),
-        safeGet("newsLogs", []),
-        safeGet("principles", DEFAULT_PRINCIPLES),
-        safeGet("setupLibrary", []),
-        safeGet("uiSettings", DEFAULT_UI_SETTINGS),
-        safeGet("missedSetups", []),
-        safeGet("skippedSetups", []),
-        safeGet("setupVariants", []),
-        safeGet("reminders", []),
-        safeGet("capitalAccounts", []),
-        safeGet("capitalEntries", []),
-        safeGet("capitalFlows", []),
-        safeGet("slReminderSettings", emptySlReminderSettings()),
-        safeGet("symbolWatches", []),
-        safeGet("backups", []),
-        safeGet("setupCheckLog", []),
-        safeGet("slMutedTrades", []),
-        safeGet("timelineDone", {}),
-        safeGet("setupErrors", []),
-        safeGet("skills", []),
-        safeGet("journalFilterPresets", []),
-        safeGet("tradingPlans", []),
-        safeGet("capitalPlan", null),
-        safeGet("journeyLog", null),
-        safeGet("printBinder", null),
+      const keys = Object.keys(DATA_KEYS);
+      const [raws, bk] = await Promise.all([
+        Promise.all(keys.map((k) => sync.load(k))),
+        readStamps(["backups"]), // 4 bản sao lưu nặng gấp mấy lần dữ liệu thật: lúc mở app chỉ hỏi lần chụp gần nhất, cần mới tải
       ]);
-      const normRs = normalizeResources(rs);
-      // Mã lệnh (H4-26-001…): lệnh nào chưa có mã thì cấp luôn và lưu — lần đầu là đánh số cả lệnh cũ.
-      const coded = ensureTradeCodes(ts, normRs.accounts);
-      setTrades(coded);
-      tradeSync.loaded(ts);
-      if (coded !== ts) {
-        const { ok, value } = await tradeSync.save(coded);
-        if (value !== coded) setTrades(value);
-        noteSave("trades", value, ok);
-      }
-      setResources(normRs);
+      const raw = Object.fromEntries(keys.map((k, i) => [k, raws[i]]));
+      keys.forEach((k) => setters[k](sync.local(k)));
+      // Máy chủ không trả dòng nào: tài khoản mới tinh, hoặc vừa mất phiên đăng nhập. Chưa rõ thì đừng tự ghi gì, cũng đừng chụp
+      // sao lưu (bản rỗng đẩy mất một bản tốt).
+      const any = keys.some((k) => sync.has(k));
+      const accounts = sync.local("resources").accounts;
+      // Lệnh nào chưa có mã thì cấp luôn và lưu — lần đầu là đánh số cả lệnh cũ.
+      const ts = sync.local("trades");
+      if (sync.known("resources") && ensureTradeCodes(ts, accounts) !== ts) await saveKey("trades", ts);
       // Danh sách mã vừa cập nhật theo SYMBOL_CATALOG: ghi lại ngay để chỉ cập nhật một lần, và bot /
       // máy khác đọc thẳng cơ sở dữ liệu cũng thấy đúng danh sách mới.
-      if (rs && (Number(rs.symbolCatalogV) || 0) < SYMBOL_CATALOG_VERSION) await safeSet("resources", normRs);
-      setLedger(lg);
-      setNotes(nt);
-      setLessons(ls);
-      setProcessImprovements(pi);
-      setProblemLogs(pl);
-      setNewsLogs(nl);
-      setJourneyLog(normalizeJourneyLog(jl));
-      setTradingPlans(Array.isArray(tp) ? tp : []);
+      if (sync.has("resources") && raw.resources && (Number(raw.resources.symbolCatalogV) || 0) < SYMBOL_CATALOG_VERSION) await saveKey("resources", sync.local("resources"));
       // Dữ liệu cũ có mảng "FX × 3 tài khoản": tách thành 3 mảng riêng và ghi lại một lần, để bot
       // Telegram (đọc thẳng cơ sở dữ liệu) cũng thấy đúng 3 mảng.
-      const cpNorm = normalizeCapitalPlan(cp);
-      const cpSplit = cpNorm ? splitMultiAccountMarkets(cpNorm, normalizeResources(rs).accounts) : { plan: null, changed: false };
-      setCapitalPlan(cpSplit.plan);
-      if (cpSplit.changed) await safeSet("capitalPlan", cpSplit.plan);
-      setSkills(sk);
-      setFilterPresets(fp);
-      setPrinciples({ ...DEFAULT_PRINCIPLES, ...pr });
-      setSetupLibrary(sl);
-      setMissedSetups(ms);
-      setSkippedSetups(ss);
-      setSetupVariants(sv);
-      setSetupErrors(Array.isArray(se) ? se : []);
-      setPrintBinder(normalizeBinder(pb));
-      setCapitalAccounts(ca);
-      setCapitalEntries(ce);
-      setCapitalFlows(cf);
-      setSlReminderSettings({ ...emptySlReminderSettings(), ...sr });
-      // Bản ghi cũ là 1 symbol/bản ghi; chuyển sang dạng nhóm nhiều symbol ngay lần mở đầu tiên
-      // để nút bấm trên Telegram khớp đúng từng symbol.
-      const rawWatches = Array.isArray(sw) ? sw : [];
-      const normalizedWatches = rawWatches.map(normalizeSymbolWatch);
-      setSymbolWatches(normalizedWatches);
-      setBackups(Array.isArray(bk) ? bk : []);
-      setSetupCheckLog(Array.isArray(scl) ? scl : []);
-      setSlMutedTrades(Array.isArray(smt) ? smt : []);
-      setTaskDoneMap(tdn && typeof tdn === "object" && !Array.isArray(tdn) ? tdn : {});
-      // Ghi lại khi có bản ghi dạng cũ, hoặc symbol đã lỡ dính dấu Telex ("Ạ" thay vì "AJ") —
-      // bot Telegram đọc thẳng từ cơ sở dữ liệu, sửa trong bộ nhớ thôi thì tin nhắc vẫn ra "Ạ".
-      if (rawWatches.some((w) => !Array.isArray(w.symbols) || watchSymbolsNeedFix(w))) await safeSet("symbolWatches", normalizedWatches);
-
-      const mergedUi = { ...DEFAULT_UI_SETTINGS, ...us };
-      if (!mergedUi.defaultRemindersSeeded) {
+      const cp = sync.local("capitalPlan");
+      const cpSplit = cp ? splitMultiAccountMarkets(cp, accounts) : { changed: false };
+      if (cpSplit.changed) await saveKey("capitalPlan", cpSplit.plan);
+      // Theo dõi mã: bản ghi cũ là 1 symbol/bản ghi, hoặc symbol đã lỡ dính dấu Telex ("Ạ" thay vì "AJ") — ghi lại dạng nhóm
+      // nhiều symbol ngay, vì bot Telegram đọc thẳng từ cơ sở dữ liệu, sửa trong bộ nhớ thôi thì tin nhắc vẫn ra "Ạ".
+      if (sync.known("symbolWatches") && arr(raw.symbolWatches).some((w) => !Array.isArray(w.symbols) || watchSymbolsNeedFix(w))) await saveKey("symbolWatches", sync.local("symbolWatches"));
+      const ui = sync.local("uiSettings"), rm = sync.local("reminders");
+      if (any && sync.known("uiSettings") && sync.known("reminders") && !ui.defaultRemindersSeeded) {
         const hasSimilar = (keyword) => rm.some((r) => (r.title || "").toLowerCase().includes(keyword));
         const candidates = [
           { keyword: "quy trình", title: "Cải thiện quy trình giao dịch tuần này" },
@@ -349,219 +419,141 @@ function AppShell({ onSignOut, userEmail }) {
         const seededReminders = candidates
           .filter((c) => !hasSimilar(c.keyword))
           .map((c) => ({ ...emptyReminder(), id: uid(), title: c.title, frequency: "weekly", weekday: 0 }));
-        const nextReminders = seededReminders.length ? [...rm, ...seededReminders] : rm;
-        const nextUi = { ...mergedUi, defaultRemindersSeeded: true };
-        setReminders(nextReminders);
-        setUiSettings(nextUi);
-        if (seededReminders.length) await safeSet("reminders", nextReminders);
-        await safeSet("uiSettings", nextUi);
-      } else {
-        setReminders(rm);
-        setUiSettings(mergedUi);
+        if (seededReminders.length) await saveKey("reminders", [...rm, ...seededReminders]);
+        await saveKey("uiSettings", { ...ui, defaultRemindersSeeded: true });
       }
       setLoadFails([...failedLoads]);
       setLoading(false);
 
-      // Tự chụp một bản sao lưu nếu bản gần nhất đã quá 7 ngày.
-      const currentBackups = Array.isArray(bk) ? bk : [];
-      if (shouldSnapshot(currentBackups, Date.now())) {
-        const snap = makeSnapshot({
-          trades: ts, resources: rs, ledger: lg, notes: nt, lessons: ls,
-          processImprovements: pi, problemLogs: pl, newsLogs: nl, principles: pr, skills: sk, journalFilterPresets: fp,
-          tradingPlans: tp, capitalPlan: cp, journeyLog: jl,
-          setupLibrary: sl, missedSetups: ms, skippedSetups: ss, setupVariants: sv, reminders: rm,
-          capitalAccounts: ca, capitalEntries: ce, capitalFlows: cf,
-          slReminderSettings: sr, symbolWatches: sw, setupCheckLog: scl,
-          // Lệnh lưu lỗi bằng id trỏ vào bộ này. Bản sao lưu tay có, bản tự động thì trước đây
-          // thiếu — khôi phục từ bản tự động là mọi dấu tick lỗi trỏ vào khoảng không.
-          setupErrors: Array.isArray(se) ? se : [],
-          printBinder: normalizeBinder(pb),
-        }, Date.now());
-        const nextBackups = pruneBackups([snap, ...currentBackups]);
-        setBackups(nextBackups);
-        await safeSet("backups", nextBackups);
-      }
+      // Tự chụp một bản sao lưu nếu bản gần nhất đã quá 7 ngày. Còn mục tải hỏng thì thôi: chụp lúc đó là một bản thiếu dữ
+      // liệu đẩy mất một bản tốt.
+      const due = any && !failedLoads.size && bk && !(Date.now() - Date.parse(bk.get("backups") || 0) < BACKUP_INTERVAL_DAYS * 86400000);
+      const currentBackups = due ? await loadBackups() : null;
+      if (currentBackups && shouldSnapshot(currentBackups, Date.now())) await takeSnapshot(currentBackups);
     })();
-  }, []);
-
-  // safeSet trả false khi ghi lên Supabase thất bại (mất mạng, hết phiên, RLS...).
-  // Mỗi key hỏng giữ lại đúng bản mới nhất — ghi đè bản cũ cùng key vì bản sau đã bao gồm
-  // bản trước, thử lại cả hai chỉ tốn công. Lưu được thì tự rút khỏi hàng chờ.
-  const noteSave = (key, value, ok) => {
-    if (ok === false) {
-      setPendingSaves((prev) => [...prev.filter((x) => x.key !== key), { key, value, at: Date.now() }]);
-      setSaveState("");
-      return;
-    }
-    setPendingSaves((prev) => (prev.some((x) => x.key === key) ? prev.filter((x) => x.key !== key) : prev));
-    setSaveState("Đã lưu");
-    setTimeout(() => setSaveState(""), 1200);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Chụp một bản sao lưu. Gửi hỏng thì bỏ luôn bản vừa chụp: để nó xếp hàng thì bấm lại vài lần là mấy bản chụp hỏng đẩy hết các
+  // bản cũ còn tốt (chỉ giữ 4 bản).
+  const takeSnapshot = async (list) => {
+    const snap = makeSnapshot(Object.fromEntries(BACKUP_KEYS.map((k) => [k, sync.local(k)])), Date.now());
+    const ok = await saveKey("backups", pruneBackups([snap, ...list]), list);
+    if (!ok) sync.drop("backups");
+    return ok;
   };
 
+  // Ghi hỏng (mất mạng, hết phiên…) thì bản chưa lưu vẫn nằm trong sync, dải báo hiện cho tới khi gửi được; bấm nút này là thử ngay.
   const retrySaves = async () => {
-    if (retrying || !pendingSaves.length) return;
     setRetrying(true);
-    const queue = pendingSaves;
-    const stillBad = [];
-    for (const item of queue) {
-      const ok = item.key === "trades" ? (await tradeSync.save(item.value)).ok : await safeSet(item.key, item.value);
-      if (!ok) stillBad.push(item);
-    }
-    // Trong lúc đang thử lại người dùng vẫn có thể sửa tiếp và hỏng thêm — giữ lại những key
-    // mới rơi vào hàng chờ, chỉ gỡ đúng những key vừa lưu được.
-    // Key vừa lưu lại được mà trong lúc đó có bản MỚI HƠN hỏng tiếp (at lớn hơn) thì giữ bản mới — gỡ đi là bản mới
-    // không bao giờ lên máy chủ, mở lại app là mất.
-    const savedAt = new Map(queue.filter((x) => !stillBad.includes(x)).map((x) => [x.key, x.at]));
-    setPendingSaves((prev) => [
-      ...prev.filter((x) => !(savedAt.has(x.key) && x.at <= savedAt.get(x.key))),
-      ...stillBad.filter((x) => !prev.some((p) => p.key === x.key)),
-    ]);
-    setRetrying(false);
-    if (!stillBad.length) { setSaveState("Đã lưu"); setTimeout(() => setSaveState(""), 1200); }
+    try { await sync.retry(); } finally { setRetrying(false); }
+    if (!sync.failed().length) saved();
   };
 
-  // Đóng tab khi còn thay đổi chưa lên máy chủ là mất hẳn — trình duyệt hỏi lại một câu.
+  const signOut = async () => {
+    const left = () => sync.unsent().some((k) => !QUIET_KEYS.has(k));
+    if (left()) await Promise.race([sync.retry(), new Promise((done) => setTimeout(done, 5000))]); // thường chỉ là đang gửi dở: chờ nó xong
+    if (left() && !window.confirm("Còn thay đổi chưa lưu được lên máy chủ. Đăng xuất bây giờ là mất phần đó. Vẫn đăng xuất?")) return;
+    onSignOut();
+  };
+  // Đóng tab khi còn thay đổi chưa lên máy chủ (lưu hỏng, hoặc đang trên đường gửi) là mất hẳn — trình duyệt hỏi lại một câu.
   useEffect(() => {
-    if (!pendingSaves.length) return undefined;
-    const warn = (e) => { e.preventDefault(); e.returnValue = ""; };
+    const warn = (e) => {
+      if (savingNow() || sync.unsent().some((k) => !QUIET_KEYS.has(k)) || sync.failed().some((k) => !SEEN_KEYS.includes(k))) { e.preventDefault(); e.returnValue = ""; }
+    };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [pendingSaves.length]);
+  }, [sync]);
+  // Mạng yếu, gửi quá 0,4 giây thì hiện "Đang lưu…" để biết là chưa xong. Mục gửi hỏng thì vào dải báo.
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    let timer = 0;
+    const look = () => {
+      const failed = sync.failed();
+      setUnsaved((was) => (was.join() === failed.join() ? was : failed));
+      if (savingNow() || sync.unsent().some((k) => !QUIET_KEYS.has(k) && !failed.includes(k))) { if (!timer) timer = setTimeout(() => setSaving(true), 400); return; }
+      clearTimeout(timer);
+      timer = 0;
+      setSaving(false);
+    };
+    watchSaves.current = look;
+    const off = onSaving(look);
+    look();
+    return () => { clearTimeout(timer); watchSaves.current = () => {}; off(); };
+  }, [sync]);
 
-  // Lưu qua tradeSync: nơi khác (tab / máy khác) vừa lưu thì gộp theo từng lệnh, từng ô — không ghi đè
-  // cả khối (lib/tradeSync.js). Đã gộp thì cập nhật lại danh sách đang hiện.
-  const accountsRef = useRef(resources.accounts);
-  accountsRef.current = resources.accounts;
-  // Bản mới nhất mà lượt tự kéo lệnh sàn (pullMt5) đọc. persistTrades đặt danh sách mới vào đây NGAY lúc bấm lưu, trước khi
-  // chờ mạng: lượt kéo ghi nhiều lần liền nhau, lần sau mà tính từ danh sách cũ là xoá ngược việc vừa làm.
-  const mt5StateRef = useRef({ trades, resources, loading, busy: false });
-  mt5StateRef.current = { ...mt5StateRef.current, trades, resources, loading, capitalPlan, ledger };
-  // Trả true khi máy chủ đã nhận.
-  const persistTrades = useCallback(async (input) => {
-    const next = ensureTradeCodes(input, accountsRef.current);
-    mt5StateRef.current.trades = next;
-    setTrades(next);
-    const { ok, value } = await tradeSync.save(next);
-    if (value !== next) setTrades((cur) => (cur === next ? value : tradeSync.merge(next, cur, value)));
-    noteSave("trades", value, ok);
-    return ok;
-  }, [tradeSync]);
+  // Bậc vốn tự tăng (Phân bổ vốn): lệnh đóng / nạp thêm / sang tuần mới làm vốn chạm mốc thì đặt lại "Vốn phân chia" của mảng —
+  // form vào lệnh, tin MT5 và bot Telegram đều đọc ô đó. Cả ba phần phải là bản mới nhất: tính từ danh sách lệnh rỗng hay cũ là
+  // bậc tụt lại, đè lên bậc máy khác vừa đặt.
+  const ladderDay = todayStr();
+  const fitLadder = useCallback(() => {
+    if (!["capitalPlan", "trades", "resources"].every(sync.fresh)) return;
+    const plan = sync.local("capitalPlan");
+    const next = syncLadderBases(plan, sync.local("trades"), sync.local("resources"), todayStr());
+    if (next) saveKey("capitalPlan", next, plan);
+  }, [sync, saveKey]);
+
   // Lệnh mới khớp trên MT5 (EA trên VPS gửi về) thành lệnh trong nhật ký — xem lib/mt5Inbox.js.
   // Đọc lúc mở app, lúc quay lại tab và mỗi phút khi tab đang mở, để vào lệnh trên điện thoại thì
   // nhật ký đang mở trên máy tính cũng thấy ngay.
-  // Các key ngoài "trades" lưu NGUYÊN KHỐI — ai lưu sau thắng. Tab máy tính mở từ hôm qua mà tối thêm ghi chú / nạp rút /
-  // sửa phân bổ vốn trên điện thoại thì sáng sửa tiếp ở máy tính là đè mất phần của điện thoại. Nên mỗi lượt kéo (mở app,
-  // quay lại tab, mỗi phút) hỏi máy chủ key nào vừa bị NƠI KHÁC ghi (máy khác, bot) rồi tải bản đó về trước.
-  const arr = (v) => (Array.isArray(v) ? v : []);
-  const fxLogRef = useRef(null); // sổ xu hướng FX máy tính (lib/fxAuto.js); null = chưa đọc được lần nào
-  const otherKeysRef = useRef({});
-  otherKeysRef.current = {
-    resources: (v) => { const n = normalizeResources(v); setResources(n); return n; },
-    ledger: (v) => { setLedger(arr(v)); return arr(v); },
-    notes: (v) => setNotes(arr(v)),
-    lessons: (v) => setLessons(arr(v)),
-    processImprovements: (v) => setProcessImprovements(arr(v)),
-    problemLogs: (v) => setProblemLogs(arr(v)),
-    newsLogs: (v) => setNewsLogs(arr(v)),
-    principles: (v) => setPrinciples({ ...DEFAULT_PRINCIPLES, ...(v || {}) }),
-    setupLibrary: (v) => setSetupLibrary(arr(v)),
-    uiSettings: (v) => { if (uiSaveRef.current.value === null) setUiSettings({ ...DEFAULT_UI_SETTINGS, ...(v || {}) }); },
-    missedSetups: (v) => setMissedSetups(arr(v)),
-    skippedSetups: (v) => setSkippedSetups(arr(v)),
-    setupVariants: (v) => setSetupVariants(arr(v)),
-    reminders: (v) => setReminders(arr(v)),
-    capitalAccounts: (v) => setCapitalAccounts(arr(v)),
-    capitalEntries: (v) => setCapitalEntries(arr(v)),
-    capitalFlows: (v) => setCapitalFlows(arr(v)),
-    slReminderSettings: (v) => setSlReminderSettings({ ...emptySlReminderSettings(), ...(v || {}) }),
-    symbolWatches: (v) => setSymbolWatches(arr(v).map(normalizeSymbolWatch)),
-    backups: (v) => setBackups(arr(v)),
-    setupCheckLog: (v) => setSetupCheckLog(arr(v)),
-    slMutedTrades: (v) => setSlMutedTrades(arr(v)),
-    timelineDone: (v) => setTaskDoneMap(v && typeof v === "object" && !Array.isArray(v) ? v : {}),
-    setupErrors: (v) => setSetupErrors(arr(v)),
-    skills: (v) => setSkills(arr(v)),
-    journalFilterPresets: (v) => setFilterPresets(arr(v)),
-    tradingPlans: (v) => setTradingPlans(arr(v)),
-    capitalPlan: (v) => { const n = normalizeCapitalPlan(v); setCapitalPlan(n); return n; },
-    journeyLog: (v) => setJourneyLog(normalizeJourneyLog(v)),
-    printBinder: (v) => setPrintBinder(normalizeBinder(v)),
-    [FX_LOG_KEY]: (v) => { fxLogRef.current = arr(v); return arr(v); }, // chỉ đọc: máy Mac ghi thêm thì kéo về
-  };
-  const pendingKeysRef = useRef([]);
-  pendingKeysRef.current = pendingSaves.map((x) => x.key);
-  // Trả { key: giá trị mới } cho những key vừa kéo về. Key đang chờ lưu lại (lưu hỏng) thì để yên — bản trên máy này mới hơn.
-  const pullOtherKeys = useCallback(async () => {
-    const reg = otherKeysRef.current;
-    const changed = await keysChangedElsewhere(Object.keys(reg));
-    const got = {};
-    if (!changed || !changed.length) return got;
-    await Promise.all(changed.filter((k) => !pendingKeysRef.current.includes(k)).map(async (k) => {
-      const v = await safeGet(k, undefined);
-      if (v === undefined || failedLoads.has(k)) return;
-      got[k] = reg[k](v);
-    }));
-    return got;
-  }, []);
+  const pullRef = useRef({ loading, busy: false });
+  pullRef.current.loading = loading;
   const pullMt5 = useCallback(async () => {
-    const st = mt5StateRef.current;
+    const st = pullRef.current;
     if (st.loading || st.busy || document.hidden) return;
     st.busy = true;
     try {
-      // Tab để lâu / máy khác vừa lưu: kéo bản mới về trước, để màn hình không hiện danh sách cũ
-      const fresh = await tradeSync.refresh();
-      if (fresh) {
-        setTrades((cur) => tradeSync.merge(fresh.from, cur, fresh.to));
-        mt5StateRef.current.trades = tradeSync.merge(fresh.from, mt5StateRef.current.trades, fresh.to);
-      }
-      const others = await pullOtherKeys();
-      ["resources", "capitalPlan", "ledger"].forEach((k) => { if (others[k]) mt5StateRef.current[k] = others[k]; });
+      // Mạng về rồi thì tự làm lại phần hỏng, khỏi chờ người bấm. Rồi hỏi máy chủ mục nào vừa bị NƠI KHÁC ghi (máy khác, bot) để
+      // kéo về, cả mục lúc mở app chưa tải được: màn hình không đứng ở bản cũ.
+      await sync.retry();
+      const heard = await sync.pull();
+      setLoadFails((prev) => (prev.some((k) => !failedLoads.has(k)) ? prev.filter((k) => failedLoads.has(k)) : prev));
+      if (!heard) return;
+      fitLadder(); // lúc từng phần đang về thì chưa tính, giờ mới đủ
+      await Promise.all(BROKER_KEYS.map((k) => sync.load(k))); // lần đầu mới tải, sau đó đã có trong lượt kéo ở trên
+      // Từ đây tới lúc ghi không chờ mạng: tính hết mọi phần rồi ghi MỘT lần.
+      const trades0 = sync.local("trades"), resources0 = sync.local("resources");
+      // Chưa có danh sách lệnh / tài khoản / phân bổ vốn mới nhất thì chưa nhận lệnh sàn: gắn nhầm tài khoản, tính nhầm % rủi ro.
+      if (!["trades", "resources", "capitalPlan", "ledger"].every(sync.fresh)) return;
+      // Danh sách tài khoản RỖNG trong khi lệnh cũ có ghi tài khoản: lệnh sàn mới sẽ vào nhật ký KHÔNG có tài khoản
+      // (13/12: XZNUSD ra mã TK-26-001). Bỏ lượt này, chờ lượt sau.
+      if (!arr(resources0.accounts).length && trades0.some((t) => t && String(t.account || "").trim())) return;
+      // Sổ "đã xử lý" đọc hỏng, hoặc đang cầm bản cũ, thì bỏ phần đó. Hiểu nhầm là "chưa nhận gói này" thì lệnh đã xoá sống lại.
+      const got = (...keys) => keys.every((k) => sync.fresh(k));
       const toast = { added: [], linked: [], closed: [], partial: [] };
-      // Danh sách tài khoản RỖNG trong khi lệnh cũ có ghi tài khoản = lúc mở app lần tải "resources" bị lỗi mạng (safeGet
-      // trả bộ mặc định, không báo gì) → lệnh sàn mới sẽ vào nhật ký KHÔNG có tài khoản (13/12: XZNUSD ra mã TK-26-001).
-      // Tải lại danh sách; vẫn rỗng thì bỏ lượt này, chờ lượt sau — không tạo lệnh thiếu tài khoản.
-      let accountsOk = true;
-      {
-        const cur = mt5StateRef.current;
-        if (!((cur.resources && cur.resources.accounts) || []).length && (cur.trades || []).some((t) => t && String(t.account || "").trim())) {
-          const rs = await safeGet("resources", null);
-          if (rs && Array.isArray(rs.accounts) && rs.accounts.length) {
-            const norm = normalizeResources(rs);
-            setResources(norm);
-            mt5StateRef.current.resources = norm;
-          } else accountsOk = false;
-        }
-      }
-      const inbox = accountsOk ? await safeGet(MT5_INBOX_KEY, []) : [];
-      if (Array.isArray(inbox) && inbox.length) {
-        // Sổ "đã xử lý" đọc hỏng thì safeGet trả danh sách rỗng — tưởng chưa nhận gói nào là mọi lệnh đã xoá sống lại. Chờ lượt sau.
-        const seen = await safeGet(MT5_SEEN_KEY, []);
-        const cur = mt5StateRef.current;
-        const r = failedLoads.has(MT5_SEEN_KEY) ? null : applyMt5Inbox(inbox, Array.isArray(seen) ? seen : [], cur.trades, cur.resources, { capitalPlan: cur.capitalPlan, ledger: cur.ledger });
+      const ctx = { capitalPlan: sync.local("capitalPlan") || capitalPlanDraft, ledger: sync.local("ledger") };
+      const seenNext = {};
+      // Gói đã thành lệnh trên màn hình mà lệnh chưa lên được máy chủ: chưa ghi vào sổ "đã xử lý" (lỡ đóng tab, lần mở sau vẫn
+      // nhận lại được), chỉ nhớ ở đây để khỏi nhận lần nữa. Không nhớ thì lệnh bạn vừa xoá trong lúc mất mạng lại hiện ra.
+      const held = st.held || (st.held = {});
+      const seenOf = (key) => {
+        const now = sync.local(key);
+        if (!held[key]) return now;
+        const all = [...new Set([...now, ...held[key]])];
+        seenNext[key] = [all, now];
+        return all;
+      };
+      let list = trades0;
+      const inbox = sync.local(MT5_INBOX_KEY);
+      if (got(MT5_INBOX_KEY, MT5_SEEN_KEY) && inbox.length) {
+        const seen0 = sync.local(MT5_SEEN_KEY);
+        const r = applyMt5Inbox(inbox, seenOf(MT5_SEEN_KEY), list, resources0, ctx);
         if (r) {
-          // Lệnh chưa lên được máy chủ thì chưa đánh dấu "đã xử lý": lỡ đóng tab, lần mở sau vẫn nhận lại được.
-          const saved = r.added.length || r.linked.length || r.closed.length || r.filled.length
-            ? await persistTrades(r.trades) : !pendingKeysRef.current.includes("trades");
-          if (saved) await safeSet(MT5_SEEN_KEY, r.seen);
+          if (r.added.length || r.linked.length || r.closed.length || r.filled.length) list = r.trades;
+          seenNext[MT5_SEEN_KEY] = [r.seen, seen0];
           toast.added.push(...r.added.filter((t) => !r.closed.includes(t)));
           toast.linked.push(...r.linked);
           toast.closed.push(...r.closed);
         }
         // Lệnh MT5 chưa có tài khoản: ghi số MT5 của lệnh; đã khai số đó ở trang Tài khoản thì lệnh tự nhận tài khoản
-        const before = mt5StateRef.current.trades;
-        const healed = healMt5Accounts(inbox, before, mt5StateRef.current.resources, { capitalPlan: mt5StateRef.current.capitalPlan, ledger: mt5StateRef.current.ledger });
-        if (healed !== before) {
-          await persistTrades(healed);
-        }
+        list = healMt5Accounts(inbox, list, resources0, ctx);
       }
       // Lệnh khớp trên DNSE (function dnse-sync hỏi DNSE Open API) — xem lib/dnseInbox.js
-      const dInbox = accountsOk ? await safeGet(DNSE_INBOX_KEY, []) : [];
-      if (Array.isArray(dInbox) && dInbox.length) {
-        const dSeen = await safeGet(DNSE_SEEN_KEY, []);
-        const cur = mt5StateRef.current;
-        const d = failedLoads.has(DNSE_SEEN_KEY) ? null : applyDnseInbox(dInbox, Array.isArray(dSeen) ? dSeen : [], cur.trades, cur.resources);
+      const dInbox = sync.local(DNSE_INBOX_KEY);
+      if (got(DNSE_INBOX_KEY, DNSE_SEEN_KEY) && dInbox.length) {
+        const seen0 = sync.local(DNSE_SEEN_KEY);
+        const d = applyDnseInbox(dInbox, seenOf(DNSE_SEEN_KEY), list, resources0);
         if (d) {
-          if (await persistTrades(d.trades)) await safeSet(DNSE_SEEN_KEY, d.seen);
+          list = d.trades;
+          seenNext[DNSE_SEEN_KEY] = [d.seen, seen0];
           toast.added.push(...d.added.filter((t) => !d.closed.includes(t)));
           toast.linked.push(...d.linked);
           toast.closed.push(...d.closed);
@@ -569,69 +561,82 @@ function AppShell({ onSignOut, userEmail }) {
         }
       }
       // Số đo spread / SL lúc bấm nút điền lệnh (Exness / ThinkTrader) → gắn vào lệnh vừa khớp — xem lib/spreadLog.js
-      const sLogRaw = await safeGet(SPREAD_LOG_KEY, []);
-      const sLog = Array.isArray(sLogRaw) ? sLogRaw : [];
-      {
-        const cur = mt5StateRef.current.trades;
-        // + giá sàn đúng lúc bấm nút xác nhận (dòng "click") → đo trượt giá của sàn
-        // + lệnh không qua nút (điện thoại): Spread/SL theo số EA v2.97 gửi kèm gói khớp
-        // + kiểu vào lệnh (thị trường / limit / stop): theo MT5 nếu EA có gửi, không thì theo chế độ lúc bấm nút
-        const withSpread = applyEntryTypes(applyMt5Spreads(attachClicks(sLog, attachSpreads(sLog, cur))));
-        // Giá khớp thật của lệnh Exness (lịch sử SL của EA) → đo trượt giá so với lúc bấm nút
-        const withFill = await attachFills(withSpread, mt5StateRef.current.resources.accounts, (k) => safeGet(k, null));
-        // attachFills đọc mạng — trong lúc đó người dùng có thể vừa lưu / thêm / xoá lệnh
-        if (withFill !== cur) await persistTrades(rebaseTrades(cur, withFill, mt5StateRef.current.trades));
-      }
+      // + giá sàn đúng lúc bấm nút xác nhận (dòng "click") → đo trượt giá của sàn
+      // + lệnh không qua nút (điện thoại): Spread/SL theo số EA v2.97 gửi kèm gói khớp
+      // + kiểu vào lệnh (thị trường / limit / stop): theo MT5 nếu EA có gửi, không thì theo chế độ lúc bấm nút
+      const sLog = sync.local(SPREAD_LOG_KEY);
+      list = applyEntryTypes(applyMt5Spreads(attachClicks(sLog, attachSpreads(sLog, list))));
       // Xu hướng Base / Quote + ĐCT máy tính đúng phút khớp → điền ô còn trống của lệnh FX — xem lib/fxAuto.js
-      if (!fxLogRef.current) {
-        const v = await safeGet(FX_LOG_KEY, []);
-        if (!failedLoads.has(FX_LOG_KEY)) fxLogRef.current = arr(v);
-      }
-      {
-        const cur = mt5StateRef.current.trades;
-        const withFx = attachFxCond(fxLogRef.current, cur);
-        if (withFx !== cur) await persistTrades(withFx);
-      }
+      list = attachFxCond(sync.known(FX_LOG_KEY) ? sync.local(FX_LOG_KEY) : null, list);
+      Object.entries(seenNext).forEach(([k, [next]]) => { held[k] = next; });
+      const ok = list !== trades0 ? await saveKey("trades", list, trades0) : !sync.unsent().includes("trades");
+      if (ok) await Promise.all(Object.entries(seenNext).map(([k, [next, from]]) => { delete held[k]; return sync.save(k, next, from); }));
       if (toast.added.length || toast.linked.length || toast.closed.length || toast.partial.length) setMt5Toast(toast);
+      // Giá khớp thật của lệnh Exness (lịch sử SL của EA) → đo trượt giá so với lúc bấm nút. Đọc mạng từng lệnh nên để sau
+      // cùng; trong lúc đó người dùng có thể vừa lưu / thêm / xoá lệnh.
+      const before = sync.local("trades");
+      const withFill = await attachFills(before, resources0.accounts, (k) => safeGet(k, null));
+      const now = sync.local("trades");
+      if (withFill !== before) await saveKey("trades", rebaseTrades(before, withFill, now), now);
     } finally {
-      mt5StateRef.current.busy = false;
+      st.busy = false;
     }
-  }, [persistTrades, tradeSync, pullOtherKeys]);
+  }, [sync, saveKey, capitalPlanDraft, fitLadder]);
   useEffect(() => {
     if (loading) return undefined;
     pullMt5();
     const onShow = () => { if (!document.hidden) pullMt5(); };
     document.addEventListener("visibilitychange", onShow);
     window.addEventListener("focus", onShow);
+    window.addEventListener("online", onShow);
     const id = setInterval(onShow, 60000);
-    return () => { document.removeEventListener("visibilitychange", onShow); window.removeEventListener("focus", onShow); clearInterval(id); };
+    return () => { document.removeEventListener("visibilitychange", onShow); window.removeEventListener("focus", onShow); window.removeEventListener("online", onShow); clearInterval(id); };
   }, [loading, pullMt5]);
 
-  const persistResources = useCallback(async (next) => { setResources(next); noteSave("resources", next, await safeSet("resources", next)); }, []);
-  const persistLedger = useCallback(async (next) => { setLedger(next); noteSave("ledger", next, await safeSet("ledger", next)); }, []);
-  const persistNotes = useCallback(async (next) => { setNotes(next); noteSave("notes", next, await safeSet("notes", next)); }, []);
-  const persistLessons = useCallback(async (next) => { setLessons(next); noteSave("lessons", next, await safeSet("lessons", next)); }, []);
-  const persistProcessImprovements = useCallback(async (next) => { setProcessImprovements(next); noteSave("processImprovements", next, await safeSet("processImprovements", next)); }, []);
-  const persistProblemLogs = useCallback(async (next) => { setProblemLogs(next); noteSave("problemLogs", next, await safeSet("problemLogs", next)); }, []);
-  const persistNewsLogs = useCallback(async (next) => { setNewsLogs(next); noteSave("newsLogs", next, await safeSet("newsLogs", next)); }, []);
-  const persistJourneyLog = useCallback(async (next) => { setJourneyLog(next); noteSave("journeyLog", next, await safeSet("journeyLog", next)); }, []);
-  const persistTradingPlans = useCallback(async (next) => { setTradingPlans(next); noteSave("tradingPlans", next, await safeSet("tradingPlans", next)); }, []);
-  const persistCapitalPlan = useCallback(async (next) => { setCapitalPlan(next); noteSave("capitalPlan", next, await safeSet("capitalPlan", next)); }, []);
-  // Bậc vốn tự tăng (Phân bổ vốn): lệnh đóng / nạp thêm / sang tuần mới làm vốn chạm mốc thì đặt lại
-  // "Vốn phân chia" của mảng — form vào lệnh, tin MT5 và bot Telegram đều đọc ô đó. Chỉ chạy khi đã
-  // tải ĐƯỢC lệnh, không thì đường vốn rỗng và bậc tụt về vốn gốc.
-  const ladderDay = todayStr();
+  // "Sàn vừa thêm…" tự tắt sau 20 giây đang nhìn (dải trong Nhật ký vẫn nhắc các lệnh đó), khỏi che màn hình điện thoại mãi.
   useEffect(() => {
-    if (loading || !capitalPlanSaved || failedLoads.has("trades") || failedLoads.has("resources")) return;
-    const next = syncLadderBases(capitalPlanSaved, trades, resources, ladderDay);
-    if (next) persistCapitalPlan(next);
-  }, [loading, capitalPlanSaved, trades, resources, ladderDay, persistCapitalPlan]);
-  const persistSkills = useCallback(async (next) => { setSkills(next); noteSave("skills", next, await safeSet("skills", next)); }, []);
-  const persistFilterPresets = useCallback(async (next) => { setFilterPresets(next); noteSave("journalFilterPresets", next, await safeSet("journalFilterPresets", next)); }, []);
-  const persistPrinciples = useCallback(async (next) => { setPrinciples(next); noteSave("principles", next, await safeSet("principles", next)); }, []);
-  const persistSetupLibrary = useCallback(async (next) => { setSetupLibrary(next); noteSave("setupLibrary", next, await safeSet("setupLibrary", next)); }, []);
-  const persistPrintBinder = useCallback(async (next) => { setPrintBinder(next); noteSave("printBinder", next, await safeSet("printBinder", next)); }, []);
-  const persistSetupErrors = useCallback(async (next) => { setSetupErrors(next); noteSave("setupErrors", next, await safeSet("setupErrors", next)); }, []);
+    if (!mt5Toast) return undefined;
+    let left = 20;
+    const id = setInterval(() => { if (document.visibilityState === "visible" && --left <= 0) setMt5Toast(null); }, 1000);
+    return () => clearInterval(id);
+  }, [mt5Toast]);
+  // Còn phần chưa tải / chưa gửi được thì thử lại dày hơn, khỏi chờ hết phút.
+  const stuck = !loading && (loadFails.length > 0 || unsaved.length > 0);
+  const unsavedShown = unsaved.filter((k) => !SEEN_KEYS.includes(k)); // sổ gói đã xử lý là việc ngầm, không báo
+  useEffect(() => {
+    if (!stuck) return undefined;
+    const id = setInterval(pullMt5, 10000);
+    return () => clearInterval(id);
+  }, [stuck, pullMt5]);
+  const tradesReady = !loading && !loadFails.includes("trades");
+  useEffect(() => { if (tradesReady) setLostSaves(undelivered(sync.local("trades"))); }, [tradesReady]);
+  const settleLost = (keep) => {
+    if (keep) {
+      const back = undelivered(trades).map((x) => x.trade); // tính lại theo danh sách lúc này: sàn có thể vừa điền thêm
+      persistTrades([...trades.map((t) => back.find((x) => x.id === t.id) || t), ...back.filter((t) => !trades.some((x) => x.id === t.id))]);
+    } else lostSaves.forEach((x) => dropSent(x.trade.id));
+    setLostSaves([]);
+  };
+
+  // Mỗi hàm nhớ bản đang hiện lúc nút được vẽ ra: bấm từ một màn hình chưa kịp vẽ lại thì vẫn chỉ đắp đúng phần vừa đổi.
+  const persistTrades = useCallback((next) => saveKey("trades", next, trades), [saveKey, trades]);
+  const persistResources = useCallback((next) => saveKey("resources", next, resources), [saveKey, resources]);
+  const persistLedger = useCallback((next) => saveKey("ledger", next, ledger), [saveKey, ledger]);
+  const persistNotes = useCallback((next) => saveKey("notes", next, notes), [saveKey, notes]);
+  const persistLessons = useCallback((next) => saveKey("lessons", next, lessons), [saveKey, lessons]);
+  const persistProcessImprovements = useCallback((next) => saveKey("processImprovements", next, processImprovements), [saveKey, processImprovements]);
+  const persistProblemLogs = useCallback((next) => saveKey("problemLogs", next, problemLogs), [saveKey, problemLogs]);
+  const persistNewsLogs = useCallback((next) => saveKey("newsLogs", next, newsLogs), [saveKey, newsLogs]);
+  const persistJourneyLog = useCallback((next) => saveKey("journeyLog", next, journeyLog), [saveKey, journeyLog]);
+  const persistTradingPlans = useCallback((next) => saveKey("tradingPlans", next, tradingPlans), [saveKey, tradingPlans]);
+  const persistCapitalPlan = useCallback((next) => saveKey("capitalPlan", next, capitalPlanSaved), [saveKey, capitalPlanSaved]);
+  useEffect(() => { if (!loading) fitLadder(); }, [loading, capitalPlanSaved, trades, resources, ladderDay, fitLadder]);
+  const persistSkills = useCallback((next) => saveKey("skills", next, skills), [saveKey, skills]);
+  const persistFilterPresets = useCallback((next) => saveKey("journalFilterPresets", next, filterPresets), [saveKey, filterPresets]);
+  const persistPrinciples = useCallback((next) => saveKey("principles", next, principles), [saveKey, principles]);
+  const persistSetupLibrary = useCallback((next) => saveKey("setupLibrary", next, setupLibrary), [saveKey, setupLibrary]);
+  const persistPrintBinder = useCallback((next) => saveKey("printBinder", next, printBinder), [saveKey, printBinder]);
+  const persistSetupErrors = useCallback((next) => saveKey("setupErrors", next, setupErrors), [saveKey, setupErrors]);
   // 30/11: bản tách "Đừng vào" (29/11) gộp lại vào bộ lỗi — chuyển dữ liệu cũ một lần sau khi tải xong.
   useEffect(() => {
     if (loading) return;
@@ -640,184 +645,126 @@ function AppShell({ onSignOut, userEmail }) {
     if (r.errors.some((e, i) => e !== setupErrors[i])) persistSetupErrors(r.errors);
     if (r.trades.some((t, i) => t !== trades[i])) persistTrades(r.trades);
   }, [loading, setupErrors, trades, persistSetupErrors, persistTrades]);
-  // uiSettings đổi theo từng phím (ô tìm kiếm Nhật ký): gom lại 0,6 giây mới ghi một lần, và lưu hỏng thì báo như key khác.
-  const uiSaveRef = useRef({ timer: null, value: null });
+  // uiSettings đổi theo từng phím (ô tìm kiếm Nhật ký): hiện ngay, gom lại 0,6 giây mới gửi một lần.
+  const uiTimer = useRef(0);
   const flushUiSettings = useCallback(async () => {
-    const s = uiSaveRef.current;
-    if (s.timer) { clearTimeout(s.timer); s.timer = null; }
-    if (s.value === null) return;
-    const v = s.value;
-    s.value = null;
-    noteSave("uiSettings", v, await safeSet("uiSettings", v));
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    clearTimeout(uiTimer.current);
+    if (!sync.unsent().includes("uiSettings")) return;
+    await sync.send("uiSettings");
+    if (!sync.unsent().includes("uiSettings")) saved();
+  }, [sync, saved]);
   const persistUiSettings = useCallback((next) => {
-    setUiSettings(next);
-    const s = uiSaveRef.current;
-    s.value = next;
-    if (s.timer) clearTimeout(s.timer);
-    s.timer = setTimeout(flushUiSettings, 600);
-  }, [flushUiSettings]);
+    sync.put("uiSettings", next, uiSettings);
+    clearTimeout(uiTimer.current);
+    uiTimer.current = setTimeout(flushUiSettings, 600);
+  }, [sync, uiSettings, flushUiSettings]);
   useEffect(() => {
     const onHide = () => { if (document.hidden) flushUiSettings(); };
     document.addEventListener("visibilitychange", onHide);
     window.addEventListener("pagehide", flushUiSettings);
     return () => { document.removeEventListener("visibilitychange", onHide); window.removeEventListener("pagehide", flushUiSettings); };
   }, [flushUiSettings]);
-  const persistMissedSetups = useCallback(async (next) => { setMissedSetups(next); noteSave("missedSetups", next, await safeSet("missedSetups", next)); }, []);
-  const persistSkippedSetups = useCallback(async (next) => { setSkippedSetups(next); noteSave("skippedSetups", next, await safeSet("skippedSetups", next)); }, []);
-  const persistSetupVariants = useCallback(async (next) => { setSetupVariants(next); noteSave("setupVariants", next, await safeSet("setupVariants", next)); }, []);
+  const persistMissedSetups = useCallback((next) => saveKey("missedSetups", next, missedSetups), [saveKey, missedSetups]);
+  const persistSkippedSetups = useCallback((next) => saveKey("skippedSetups", next, skippedSetups), [saveKey, skippedSetups]);
+  const persistSetupVariants = useCallback((next) => saveKey("setupVariants", next, setupVariants), [saveKey, setupVariants]);
   // Công cụ "Mã viết chưa chuẩn" (trang Kiểm tra) đổi mã cả ở các danh sách này, không chỉ ở lệnh.
   const symbolListSavers = useMemo(() => ({ missed: persistMissedSetups, skipped: persistSkippedSetups, variants: persistSetupVariants, lessons: persistLessons }),
     [persistMissedSetups, persistSkippedSetups, persistSetupVariants, persistLessons]);
   const symbolLists = useMemo(() => ({ missed: missedSetups, skipped: skippedSetups, variants: setupVariants, lessons }),
     [missedSetups, skippedSetups, setupVariants, lessons]);
-  const persistReminders = useCallback(async (next) => { setReminders(next); noteSave("reminders", next, await safeSet("reminders", next)); }, []);
-  const persistCapitalAccounts = useCallback(async (next) => { setCapitalAccounts(next); noteSave("capitalAccounts", next, await safeSet("capitalAccounts", next)); }, []);
-  const persistCapitalEntries = useCallback(async (next) => { setCapitalEntries(next); noteSave("capitalEntries", next, await safeSet("capitalEntries", next)); }, []);
-  const persistCapitalFlows = useCallback(async (next) => { setCapitalFlows(next); noteSave("capitalFlows", next, await safeSet("capitalFlows", next)); }, []);
-  const persistSlReminderSettings = useCallback(async (next) => { setSlReminderSettings(next); noteSave("slReminderSettings", next, await safeSet("slReminderSettings", next)); }, []);
-  // symbolWatches bị CẢ HAI phía cùng ghi: web (sửa symbol/giờ) và Edge Function (bấm nút trên Telegram).
-  // Ghi đè thẳng sẽ nuốt mất trạng thái hoãn/xong vừa bấm trên điện thoại, nên đọc lại bản trên server
-  // rồi chỉ giữ nguyên các trường do server làm chủ.
-  const watchChainRef = useRef(Promise.resolve());
-  const persistSymbolWatches = useCallback((next, prev) => {
-    // Hiện NGAY (trước khi hỏi máy chủ): bấm 2 chip liên tiếp thì lần sau phải dựng từ bản đã có lần trước. Các lần ghi
-    // xếp hàng nối nhau — không thì lần sau đọc máy chủ trước khi lần trước ghi xong rồi đè mất.
-    setSymbolWatches(next);
-    const run = async () => {
-    const server = await safeGet("symbolWatches", null);
-    let merged = next;
-    if (Array.isArray(server)) {
-      merged = next.map((w) => {
-        const remote = server.find((x) => x.id === w.id);
-        const before = (prev || []).find((x) => x.id === w.id);
-        if (!remote || !before) return w;
-        // Trạng thái "đã ngừng theo dõi" nằm ở TỪNG SYMBOL, do nút bấm trên Telegram ghi.
-        // Chỉ lấy giá trị server cho những symbol mà lần sửa này người dùng không đụng tới —
-        // nếu họ vừa bật lại một symbol trên web thì ý muốn đó phải thắng.
-        return {
-          ...w,
-          symbols: (w.symbols || []).map((sym) => {
-            const remoteSym = (remote.symbols || []).find((x) => x.id === sym.id);
-            const beforeSym = (before.symbols || []).find((x) => x.id === sym.id);
-            if (!remoteSym || !beforeSym) return sym;
-            return sym.done === beforeSym.done ? { ...sym, done: !!remoteSym.done } : sym;
-          }),
-        };
-      });
-    }
-    setSymbolWatches((cur) => (cur === next ? merged : cur)); // đã có lần bấm mới hơn thì giữ bản đó, lượt ghi kế sẽ gộp
-    noteSave("symbolWatches", merged, await safeSet("symbolWatches", merged));
-    };
-    const p = watchChainRef.current.then(run, run);
-    watchChainRef.current = p.catch(() => {});
-    return p;
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // slMutedTrades cũng bị cả hai phía ghi: webhook Telegram THÊM khi bấm "Kết thúc lệnh",
-  // web chỉ BỎ khi bật nhắc lại. Ghi đè thẳng sẽ nuốt mất lệnh vừa tắt trên điện thoại,
-  // nên đọc lại bản server rồi chỉ gỡ đúng những id người dùng vừa bỏ.
-  const persistSlMutedTrades = useCallback(async (next) => {
-    const removed = new Set(
-      slMutedTrades.filter((m) => !next.some((n) => n.tradeId === m.tradeId)).map((m) => m.tradeId)
-    );
-    const server = await safeGet("slMutedTrades", null);
-    const merged = Array.isArray(server) ? server.filter((m) => !removed.has(m.tradeId)) : next;
-    setSlMutedTrades(merged);
-    noteSave("slMutedTrades", merged, await safeSet("slMutedTrades", merged));
-  }, [slMutedTrades]);
-  // Xem mergeSetupCheckLog: cron + webhook cũng ghi khóa này. `replace` dùng cho nhập file và
-  // xóa toàn bộ — lúc đó ý muốn là thay nguyên danh sách, không phải gộp.
-  const persistSetupCheckLog = useCallback(async (next, opts) => {
-    let merged = next;
-    if (!(opts && opts.replace)) {
-      const server = await safeGet("setupCheckLog", null);
-      merged = mergeSetupCheckLog(server, setupCheckLog, next);
-    }
-    setSetupCheckLog(merged);
-    noteSave("setupCheckLog", merged, await safeSet("setupCheckLog", merged));
-  }, [setupCheckLog]);
-  // Chỉ web ghi khoá này, Edge Function chỉ đọc — nên ghi đè thẳng là an toàn.
-  const persistTaskDone = useCallback(async (next) => { setTaskDoneMap(next); noteSave("timelineDone", next, await safeSet("timelineDone", next)); }, []);
+  const persistReminders = useCallback((next) => saveKey("reminders", next, reminders), [saveKey, reminders]);
+  const persistCapitalAccounts = useCallback((next) => saveKey("capitalAccounts", next, capitalAccounts), [saveKey, capitalAccounts]);
+  const persistCapitalEntries = useCallback((next) => saveKey("capitalEntries", next, capitalEntries), [saveKey, capitalEntries]);
+  const persistCapitalFlows = useCallback((next) => saveKey("capitalFlows", next, capitalFlows), [saveKey, capitalFlows]);
+  // Mấy mục dưới đây bot Telegram cũng ghi: nút hoãn / xong từng mã, "Kết thúc lệnh", đã kiểm tra setup. Gộp chỉ đắp đúng dòng,
+  // đúng ô vừa sửa trên web, nên phần bấm trên điện thoại vẫn còn.
+  const persistSlReminderSettings = useCallback((next) => saveKey("slReminderSettings", next, slReminderSettings), [saveKey, slReminderSettings]);
+  const persistSymbolWatches = useCallback((next) => saveKey("symbolWatches", next, symbolWatches), [saveKey, symbolWatches]);
+  const persistSlMutedTrades = useCallback((next) => saveKey("slMutedTrades", next, slMutedTrades), [saveKey, slMutedTrades]);
+  const persistSetupCheckLog = useCallback((next) => saveKey("setupCheckLog", next, setupCheckLog), [saveKey, setupCheckLog]);
+  const persistTaskDone = useCallback((next) => saveKey("timelineDone", next, taskDone), [saveKey, taskDone]);
 
   // Giao dịch (và setup miss/skip) tham chiếu tài khoản bằng TÊN, không phải id.
   // Nên khi đổi tên tài khoản phải đổi luôn tên trong mọi bản ghi cũ, nếu không toàn bộ
   // lịch sử của tài khoản đó bị mồ côi: sai số dư, sai P&L, nhắc dời SL không tìm thấy lệnh mở.
-  const handleAccountsChange = useCallback(async (nextAccounts) => {
+  const handleAccountsChange = useCallback((nextAccounts) => {
     const renames = new Map();
     nextAccounts.forEach((a) => {
       const old = resources.accounts.find((x) => x.id === a.id);
       if (old && old.name && a.name && old.name !== a.name) renames.set(old.name, a.name);
     });
 
-    await persistResources({ ...resources, accounts: nextAccounts });
-    if (!renames.size) return;
+    // Đưa hết lên màn hình và gửi cùng lúc. Chờ mục này xong mới tới mục kia thì tắt app giữa chừng là lệnh còn mang tên cũ.
+    const jobs = [persistResources({ ...resources, accounts: nextAccounts })];
+    if (!renames.size) return Promise.all(jobs);
 
     const rename = (name) => (renames.has(name) ? renames.get(name) : name);
     const touchedTrades = trades.filter((t) => renames.has(t.account));
-    if (touchedTrades.length) await persistTrades(trades.map((t) => (renames.has(t.account) ? { ...t, account: rename(t.account) } : t)));
-    if (missedSetups.some((m) => renames.has(m.account))) await persistMissedSetups(missedSetups.map((m) => (renames.has(m.account) ? { ...m, account: rename(m.account) } : m)));
-    if (skippedSetups.some((s) => renames.has(s.account))) await persistSkippedSetups(skippedSetups.map((s) => (renames.has(s.account) ? { ...s, account: rename(s.account) } : s)));
+    if (touchedTrades.length) jobs.push(persistTrades(trades.map((t) => (renames.has(t.account) ? { ...t, account: rename(t.account) } : t))));
+    if (missedSetups.some((m) => renames.has(m.account))) jobs.push(persistMissedSetups(missedSetups.map((m) => (renames.has(m.account) ? { ...m, account: rename(m.account) } : m))));
+    if (skippedSetups.some((s) => renames.has(s.account))) jobs.push(persistSkippedSetups(skippedSetups.map((s) => (renames.has(s.account) ? { ...s, account: rename(s.account) } : s))));
 
     // Lịch nhắc lưu kèm accountName để hiển thị/dự phòng — đồng bộ luôn cho khớp.
     const syncSchedules = (list) => (list || []).map((sc) => (renames.has(sc.accountName) ? { ...sc, accountName: rename(sc.accountName) } : sc));
     const needsSchedSync = [...(slReminderSettings.schedules || []), ...(slReminderSettings.setupCheckSchedules || [])].some((sc) => renames.has(sc.accountName));
     if (needsSchedSync) {
-      await persistSlReminderSettings({
+      jobs.push(persistSlReminderSettings({
         ...slReminderSettings,
         schedules: syncSchedules(slReminderSettings.schedules),
         setupCheckSchedules: syncSchedules(slReminderSettings.setupCheckSchedules),
-      });
+      }));
     }
+    return Promise.all(jobs);
   }, [resources, trades, missedSetups, skippedSetups, slReminderSettings, persistResources, persistTrades, persistMissedSetups, persistSkippedSetups, persistSlReminderSettings]);
 
   // Tài nguyên (Setup, Tâm lý, Checklist...) cũng được lệnh tham chiếu bằng TÊN.
   // Đổi tên một mục thì phải đổi theo trong mọi lệnh / setup miss / skip / bài học đã ghi.
-  const handleResourcesChange = useCallback(async (nextResources, rename) => {
-    await persistResources(nextResources);
-    if (!rename || !rename.resourceKey || rename.renamedFrom === rename.renamedTo) return;
+  const handleResourcesChange = useCallback((nextResources, rename) => {
+    const jobs = [persistResources(nextResources)]; // gửi cùng lúc với các bản ghi đổi tên theo, như ở trên
+    if (!rename || !rename.resourceKey || rename.renamedFrom === rename.renamedTo) return Promise.all(jobs);
 
     const map = RESOURCE_TRADE_FIELDS[rename.resourceKey];
-    if (!map) return;
+    if (!map) return Promise.all(jobs);
     const { renamedFrom: from, renamedTo: to } = rename;
 
     if (map.checklistKey) {
       const r = renameChecklistKey(trades, from, to);
-      if (r.changed) await persistTrades(r.items);
+      if (r.changed) jobs.push(persistTrades(r.items));
     }
     if (map.trade) {
       const r = renameInList(trades, map.trade, from, to);
-      if (r.changed) await persistTrades(r.items);
+      if (r.changed) jobs.push(persistTrades(r.items));
     }
     if (map.missed) {
       const r = renameInList(missedSetups, map.missed, from, to);
-      if (r.changed) await persistMissedSetups(r.items);
+      if (r.changed) jobs.push(persistMissedSetups(r.items));
     }
     if (map.skipped) {
       const r = renameInList(skippedSetups, map.skipped, from, to);
-      if (r.changed) await persistSkippedSetups(r.items);
+      if (r.changed) jobs.push(persistSkippedSetups(r.items));
     }
     if (map.variant) {
       const r = renameInList(setupVariants, map.variant, from, to);
-      if (r.changed) await persistSetupVariants(r.items);
+      if (r.changed) jobs.push(persistSetupVariants(r.items));
     }
     if (map.lessonArray) {
       const r = renameInArrayField(lessons, map.lessonArray, from, to);
-      if (r.changed) await persistLessons(r.items);
+      if (r.changed) jobs.push(persistLessons(r.items));
     }
     // Loại vấn đề nằm trong từng vấn đề của lệnh (t.issues[].type).
     if (map.tradeIssues && trades.some((t) => (t.issues || []).some((x) => x && x.type === from))) {
-      await persistTrades(trades.map((t) => ((t.issues || []).some((x) => x && x.type === from)
-        ? { ...t, issues: t.issues.map((x) => (x && x.type === from ? { ...x, type: to } : x)) } : t)));
+      jobs.push(persistTrades(trades.map((t) => ((t.issues || []).some((x) => x && x.type === from)
+        ? { ...t, issues: t.issues.map((x) => (x && x.type === from ? { ...x, type: to } : x)) } : t))));
     }
     // Bộ lỗi gắn vào setup bằng TÊN, nên đổi tên setup mà quên chỗ này là cả bộ lỗi
     // treo lại ở tên cũ, còn lệnh mang tên mới thì không thấy lỗi nào để tick.
     if (rename.resourceKey === "setups") {
       const r = renameSetupInErrors(setupErrors, from, to);
-      if (r.changed) await persistSetupErrors(r.items);
+      if (r.changed) jobs.push(persistSetupErrors(r.items));
       const rs = renameInArrayField(skills, ["setups"], from, to);
-      if (rs.changed) await persistSkills(rs.items);
+      if (rs.changed) jobs.push(persistSkills(rs.items));
     }
+    return Promise.all(jobs);
   }, [trades, missedSetups, skippedSetups, setupVariants, lessons, setupErrors, skills, persistResources, persistTrades, persistMissedSetups, persistSkippedSetups, persistSetupVariants, persistLessons, persistSetupErrors, persistSkills]);
 
   // Chuyển toàn bộ lệnh của một tài khoản sang tài khoản khác (hoặc bỏ trống) trước khi xóa tài khoản đó.
@@ -827,15 +774,15 @@ function AppShell({ onSignOut, userEmail }) {
   }, [trades, persistTrades]);
   // Ngừng tài khoản: đánh dấu ngừng (lệnh cũ giữ nguyên), chuyển số dư còn lại bằng một dòng "Chuyển
   // vốn", tắt lịch nhắc của nó để bot thôi gửi, và bỏ mảng vốn chỉ gắn riêng nó.
-  const handleStopAccount = useCallback(async ({ accountId, transferTo, amount, offSchedules, dropMarkets }) => {
+  const handleStopAccount = useCallback(({ accountId, transferTo, amount, offSchedules, dropMarkets }) => {
     const today = todayStr();
-    await handleAccountsChange(resources.accounts.map((a) => (a.id === accountId ? { ...a, closed: true, closedAt: today } : a)));
+    const jobs = [handleAccountsChange(resources.accounts.map((a) => (a.id === accountId ? { ...a, closed: true, closedAt: today } : a)))];
     if (transferTo && amount > 0) {
-      await persistLedger([...ledger, { ...emptyFlow(today), type: "transfer", accountId, toAccountId: transferTo, amount: String(amount), note: "Ngừng tài khoản — chuyển số dư còn lại" }]);
+      jobs.push(persistLedger([...ledger, { ...emptyFlow(today), type: "transfer", accountId, toAccountId: transferTo, amount: String(amount), note: "Ngừng tài khoản — chuyển số dư còn lại" }]));
     }
     if (offSchedules) {
       const off = (list) => (list || []).map((sc) => (sc && sc.accountId === accountId ? { ...sc, enabled: false } : sc));
-      await persistSlReminderSettings({ ...slReminderSettings, schedules: off(slReminderSettings.schedules), setupCheckSchedules: off(slReminderSettings.setupCheckSchedules) });
+      jobs.push(persistSlReminderSettings({ ...slReminderSettings, schedules: off(slReminderSettings.schedules), setupCheckSchedules: off(slReminderSettings.setupCheckSchedules) }));
     }
     if (dropMarkets && capitalPlan) {
       const drop = new Set(capitalPlan.markets.filter((m) => (m.accountIds || []).length && m.accountIds.every((id) => id === accountId)).map((m) => m.id));
@@ -845,9 +792,10 @@ function AppShell({ onSignOut, userEmail }) {
           const rest = Object.fromEntries(Object.entries(v || {}).filter(([id]) => !drop.has(id)));
           if (Object.keys(rest).length) picks[k] = rest;
         });
-        await persistCapitalPlan({ ...capitalPlan, markets: capitalPlan.markets.filter((m) => !drop.has(m.id)), picks });
+        jobs.push(persistCapitalPlan({ ...capitalPlan, markets: capitalPlan.markets.filter((m) => !drop.has(m.id)), picks }));
       }
     }
+    return Promise.all(jobs);
   }, [resources.accounts, ledger, slReminderSettings, capitalPlan, handleAccountsChange, persistLedger, persistSlReminderSettings, persistCapitalPlan]);
 
   // Chuyển lệnh của một tài khoản sang nhiều tài khoản theo khung của từng lệnh ({ "H4": "Trading - Ngắn", … }).
@@ -862,7 +810,26 @@ function AppShell({ onSignOut, userEmail }) {
     if (changed) await persistTrades(next);
   }, [trades, persistTrades]);
 
-  const handleSaveTrade = (t) => {
+  // Ghi lần lượt: `queue` = id các lệnh còn phải mở, null = đang mở lẻ một lệnh. Mỗi lệnh chỉ qua một lần, kể cả khi lưu
+  // xong vẫn còn thiếu (VD chưa có ảnh thoát) — không thì cứ quay vòng ở một lệnh.
+  const [queue, setQueue] = useState(null);
+  const closingRef = useRef(false); // đã lưu / hủy, đang chờ lùi về trang cũ
+  const waitingIds = (list, id) => waitingTrades(list).filter((x) => x.id !== id).map((x) => x.id);
+  const startQueue = (ids) => {
+    const list = ids.filter((id) => trades.some((x) => x.id === id));
+    if (!list.length) return;
+    setQueue(list.slice(1));
+    setEditing(trades.find((x) => x.id === list[0]));
+    setView("form");
+  };
+  // Lưu / hủy xong thì về đúng trang và đúng chỗ đang xem trước lúc mở form, dòng vừa sửa sáng lên một nhịp.
+  const closeForm = (id, only) => {
+    closingRef.current = true;
+    setQueue(null);
+    leaveForm("journal", { only, after: () => { closingRef.current = false; setEditing(null); if (id) flashTradeRow(id); } });
+  };
+  const handleSaveTrade = (t, goNext) => {
+    if (closingRef.current) return;
     const cur = trades.find((x) => x.id === t.id);
     // Form giữ bản chụp lúc MỞ. Trong lúc form mở, máy có thể vừa điền thêm vào chính lệnh này (MT5 báo đóng, spread, giá
     // khớp, máy khác sửa) — thay nguyên lệnh bằng bản form là mất phần đó. Chỉ đắp những ô form ĐÃ SỬA lên bản mới nhất.
@@ -870,34 +837,52 @@ function AppShell({ onSignOut, userEmail }) {
     const saved = cur && base && cur !== base ? mergeTrade(base, t, cur) : t;
     const next = cur ? trades.map((x) => (x.id === t.id ? saved : x)) : [...trades, t];
     persistTrades(next);
-    setEditing(null);
-    setView("journal");
+    const rest = goNext ? (queue || waitingIds(next, t.id)).filter((id) => next.some((x) => x.id === id)) : [];
+    if (rest.length) { setQueue(rest.slice(1)); setEditing(next.find((x) => x.id === rest[0])); return; }
+    closeForm(t.id, !cur); // lệnh mới thì luôn về Nhật ký để thấy nó nằm trong danh sách
   };
   // Xóa lệnh là hành động không hoàn tác được và dữ liệu này không thể dựng lại từ đâu khác,
   // nên giữ bản vừa xóa 10 giây kèm nút "Hoàn tác".
-  const offerUndo = (removed, label) => {
+  const offerUndo = (removed, label, added = [], { shot, errs } = {}) => {
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
-    setUndo({ trades: removed, label });
+    setUndo({ trades: removed, label, added, shot, errs });
     undoTimerRef.current = setTimeout(() => setUndo(null), 10000);
   };
   const runUndo = () => {
     if (!undo) return;
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
-    const existing = new Set(trades.map((t) => t.id));
-    persistTrades([...trades, ...undo.trades.filter((t) => !existing.has(t.id))]);
+    if (undo.shot) {
+      // Chỉ gỡ khi ô vẫn là đúng ảnh vừa gắn: trong 10 giây đó bạn có thể đã đổi sang ảnh khác.
+      const { id, field, value } = undo.shot;
+      handleUpdateTrades(trades.filter((t) => t.id === id && t[field] === value).map((t) => ({ ...t, [field]: "" })));
+    } else if (undo.errs) {
+      // Trả lỗi setup về đúng chỗ cũ và tick lại ở những lệnh từng có nó; ô nào bạn vừa tick thêm trong lúc đó thì giữ.
+      const list = [...setupErrors];
+      undo.errs.errors.forEach(({ e, at }) => { if (!list.some((x) => x.id === e.id)) list.splice(Math.min(at, list.length), 0, e); });
+      persistSetupErrors(list);
+      const gone = new Set(undo.errs.errors.map(({ e }) => e.id));
+      const back = (was, now = []) => [...was.filter((id) => gone.has(id) || now.includes(id)), ...now.filter((id) => !was.includes(id))];
+      const old = new Map(undo.errs.ticks.map((x) => [x.id, x]));
+      const fixed = trades.filter((t) => old.has(t.id)).map((t) => ({ ...t, setupErrors: back(old.get(t.id).setupErrors, t.setupErrors), noGoHits: back(old.get(t.id).noGoHits, t.noGoHits) }));
+      if (fixed.length) handleUpdateTrades(fixed);
+    } else {
+      const existing = new Set(trades.map((t) => t.id));
+      const drop = new Set(undo.added);
+      persistTrades([...trades.filter((t) => !drop.has(t.id)), ...undo.trades.filter((t) => !existing.has(t.id))]);
+    }
     setUndo(null);
   };
 
   const handleDelete = (id) => {
     const removed = trades.filter((t) => t.id === id);
-    tradeSync.forget([id]);
+    dropSent(id);
     persistTrades(trades.filter((t) => t.id !== id));
     if (removed.length) offerUndo(removed, `Đã xóa lệnh ${removed[0].symbol || ""}`.trim());
   };
   const handleBulkDelete = (ids) => {
     const idSet = new Set(ids);
     const removed = trades.filter((t) => idSet.has(t.id));
-    tradeSync.forget(ids);
+    ids.forEach(dropSent);
     persistTrades(trades.filter((t) => !idSet.has(t.id)));
     if (removed.length) offerUndo(removed, `Đã xóa ${removed.length} lệnh`);
   };
@@ -916,33 +901,53 @@ function AppShell({ onSignOut, userEmail }) {
   };
   const handleDuplicateTrades = (ids) => {
     const idSet = new Set(ids);
-    // Vấn đề (lệch SL với sàn...) là của đúng lệnh gốc — bản sao không mang theo.
-    const copies = trades.filter((t) => idSet.has(t.id)).map((t) => ({ ...t, id: uid(), createdAt: Date.now(), issues: [], code: "" }));
-    if (copies.length) persistTrades([...trades, ...copies]);
+    const copies = trades.filter((t) => idSet.has(t.id)).map(duplicateTrade);
+    if (!copies.length) return;
+    persistTrades([...trades, ...copies]);
+    offerUndo([], `Đã nhân bản ${copies.length === 1 ? `lệnh ${copies[0].symbol}` : `${copies.length} lệnh`}: chỉ chép phần vào lệnh, chưa có kết quả`, copies.map((t) => t.id));
   };
   const startNew = () => {
     const t = emptyTrade();
     if (activeAccount) t.account = activeAccount;
+    setQueue(null);
     setEditing(t);
     setView("form");
   };
   // Mở form bằng bản MỚI NHẤT trong danh sách (hộp chi tiết có thể đang cầm bản cũ hơn).
-  const openEditForm = (t) => { setEditing((t && trades.find((x) => x.id === t.id)) || t); setView("form"); };
-  const startEdit = (t) => { setViewingTrade(t); };
+  const openEditForm = (t) => {
+    setQueue(null);
+    setEditing((t && trades.find((x) => x.id === t.id)) || t);
+    setView("form");
+  };
+  const startEdit = viewTrade;
+
+  const viewAt = viewList && viewingTrade ? viewList.indexOf(viewingTrade.id) : -1;
+  const viewNav = viewAt < 0 ? null : {
+    at: viewAt, total: viewList.length,
+    go: (d) => { // lệnh vừa bị xoá thì bỏ qua, sang lệnh kế nữa
+      for (let i = viewAt + d; i >= 0 && i < viewList.length; i += d) {
+        const next = trades.find((t) => t.id === viewList[i]);
+        if (next) { setViewingTrade(next); return; }
+      }
+    },
+  };
 
   // Nút Back / Forward của chuột, trình duyệt, vuốt trên điện thoại.
-  const formDirtyRef = useBackNav({ view, setView, viewingTrade, setViewingTrade, editing, trades, onNavigate: () => setMobileNavOpen(false), isModalDirty: formModalDirty });
+  const { formDirtyRef, leaveForm } = useBackNav({ view, setView, viewingTrade, setViewingTrade, editing, trades, onNavigate: () => setMobileNavOpen(false), isModalDirty: formModalDirty });
 
   // Phím tắt thêm giao dịch: ⌘E (tay trái, cạnh ⌘) hoặc ⌘K ở mọi nơi, hoặc phím N khi không gõ trong ô nào.
   // Không dùng ⌘N / ⌘T / ⌘W / ⌘Q: trình duyệt giữ để mở / đóng cửa sổ, tab — trang web không chặn được.
   // ⌘E của Chrome / Safari chỉ là "tìm theo chữ đang chọn", chặn được. So theo e.code để bộ gõ tiếng
   // Việt hay bàn phím khác kiểu không làm lệch phím.
+  // Hộp thêm bài học / setup… đang gõ dở: mọi đường rời đi (phím N, ⌘E, ô Tìm nhanh) đều hỏi như nút Back.
+  const okToLeaveModal = () => !formModalDirty() || window.confirm("Đang gõ dở trong hộp chưa lưu. Rời đi và bỏ phần đang gõ?");
   const newTradeRef = useRef(null);
   newTradeRef.current = () => {
     if (view === "form" && formDirtyRef.current) {
       if (!window.confirm("Lệnh đang sửa chưa lưu. Bỏ các thay đổi và mở lệnh mới?")) return;
       discardActiveDraft();
     }
+    if (!okToLeaveModal()) return;
     setViewingTrade(null);
     setMobileNavOpen(false);
     startNew();
@@ -962,6 +967,12 @@ function AppShell({ onSignOut, userEmail }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  // Con trỏ còn nằm trong ô số mà lăn chuột thì trình duyệt đổi luôn con số (0,6 → 0,55) thay vì cuộn trang. Rời ô là hết.
+  useEffect(() => {
+    const onWheel = (e) => { const el = document.activeElement; if (el && el.type === "number" && el === e.target) el.blur(); };
+    document.addEventListener("wheel", onWheel, { capture: true, passive: true });
+    return () => document.removeEventListener("wheel", onWheel, { capture: true });
+  }, []);
   // Ô nhảy nhanh: phím / (khi không gõ trong ô nào) hoặc ⌘J / Ctrl+J ở mọi nơi.
   const [quickOpen, setQuickOpen] = useState(false);
   useEffect(() => {
@@ -979,11 +990,13 @@ function AppShell({ onSignOut, userEmail }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   const quickGo = (key, tab) => {
+    if (!okToLeaveModal()) return;
     setViewingTrade(null);
     if (tab) openNavTab(tab[0], tab[1]);
     goTo(key);
   };
   const quickFilterSymbol = (sym) => {
+    if (!okToLeaveModal()) return;
     setViewingTrade(null);
     persistUiSettings({ ...uiSettings, journalFilters: { q: sym } });
     goTo("journal");
@@ -996,14 +1009,40 @@ function AppShell({ onSignOut, userEmail }) {
     if (!byId.size) return;
     persistTrades(trades.map((x) => (byId.has(x.id) ? byId.get(x.id) : x)));
   };
+  // Gắn ảnh từ hộp "Ảnh này của lệnh nào?" (ShotPaste.jsx). Đắp đúng một ô lên bản MỚI NHẤT của lệnh: lúc hộp đang mở, máy có
+  // thể vừa điền giờ thoát, spread vào chính lệnh này. Ô đã có ảnh thì trả false, không đè.
+  const handleAttachShot = (id, slot, shot) => {
+    const cur = trades.find((t) => t.id === id);
+    const field = shotField(cur, slot, shot);
+    if (!field) return false;
+    const value = shot.link || shot.image;
+    handleUpdateTrades([{ ...cur, [field]: value }]);
+    offerUndo([], `Đã gắn ${slot === "entry" ? "ảnh lúc vào" : "ảnh lúc thoát"} cho ${[cur.symbol, cur.code].filter(Boolean).join(" · ") || "lệnh"}`, [], { shot: { id, field, value } });
+    return true;
+  };
 
-  const handleImportAll = (data) => {
-    if (data.trades) {
-      // Khôi phục = danh sách đúng như bản sao lưu: lệnh đang có mà bản sao lưu không có là bị bỏ, đừng để lần gộp kéo lại.
-      const keep = new Set(data.trades.map((t) => t && t.id));
-      tradeSync.forget(trades.filter((t) => !keep.has(t.id)).map((t) => t.id));
-      persistTrades(data.trades);
-    }
+  // Vừa thay danh sách lệnh bằng một bản cũ. Lệnh sàn đang có mà bản cũ chưa có (khớp sau ngày chụp) hoặc chưa gắn số lệnh sàn,
+  // hoặc nay đã đóng mà bản cũ ghi còn mở: gỡ khỏi sổ "đã xử lý" để lượt kéo sau nhận lại. Lệnh bạn đã tự xoá thì không đụng tới.
+  const receiveAgain = async (list) => {
+    // So cả theo số lệnh của sàn: cùng một lệnh nhận lại sau lần khôi phục trước thì mang mã khác.
+    const old = new Map();
+    arr(list).forEach((t) => [t.id, t.ticket && `mt5 ${t.ticket}`, t.dnsePos && `dnse ${t.dnsePos}`].forEach((k) => { if (k) old.set(k, t); }));
+    const was = (t) => old.get(t.id) || old.get(`mt5 ${t.ticket}`) || old.get(`dnse ${t.dnsePos}`);
+    const redo = trades.filter((t) => !was(t) || ["exitDate", "ticket", "dnsePos"].some((k) => t[k] && !was(t)[k]));
+    const tickets = new Set(redo.map((t) => String(t.ticket || "")).filter(Boolean));
+    await Promise.all([MT5_INBOX_KEY, ...SEEN_KEYS].map((k) => sync.load(k)));
+    const again = new Set([
+      ...(sync.local(MT5_INBOX_KEY)).filter((x) => x && tickets.has(String(x.ticket || ""))).map((x) => x.id),
+      ...redo.map((t) => t.dnsePos).filter(Boolean),
+    ]);
+    // Danh sách lệnh lên máy chủ xong mới đụng tới sổ: máy khác đang mở app mà thấy sổ mới trong khi còn giữ danh sách cũ (lệnh
+    // vẫn nằm đó) thì ghi "đã xử lý" trở lại, và lệnh không về nữa.
+    await sync.send("trades");
+    await Promise.all(SEEN_KEYS.filter((k) => sync.known(k) && sync.local(k).some((x) => again.has(x)))
+      .map((k) => sync.save(k, sync.local(k).filter((x) => !again.has(x)))));
+  };
+  const handleImportAll = async (data) => {
+    if (data.trades) persistTrades(data.trades); // khôi phục = đúng như bản sao lưu: lệnh đang có mà bản đó không có là bị bỏ
     if (data.resources) persistResources(normalizeResources(data.resources));
     if (data.ledger) persistLedger(data.ledger);
     if (data.notes) persistNotes(data.notes);
@@ -1034,26 +1073,27 @@ function AppShell({ onSignOut, userEmail }) {
         telegramBotToken: data.slReminderSettings.telegramBotToken || slReminderSettings.telegramBotToken || "",
       });
     }
-    if (data.symbolWatches) persistSymbolWatches(data.symbolWatches, symbolWatches);
-    if (data.setupCheckLog) persistSetupCheckLog(data.setupCheckLog, { replace: true });
+    if (data.symbolWatches) persistSymbolWatches(data.symbolWatches);
+    if (data.setupCheckLog) persistSetupCheckLog(data.setupCheckLog);
     if (data.setupErrors) persistSetupErrors(data.setupErrors);
     if (data.skills) persistSkills(data.skills);
     if (data.printBinder) persistPrintBinder(normalizeBinder(data.printBinder));
     if (data.journalFilterPresets) persistFilterPresets(data.journalFilterPresets);
+    if (data.trades) await receiveAgain(data.trades);
   };
   // Ảnh cũ vẫn nằm dạng base64 trong dữ liệu. Đẩy hết lên Storage rồi thay bằng đường dẫn,
   // nếu không thì phần phình cũ còn nguyên, chỉ là không phình thêm.
   const imageSources = [
-    ["trades", trades, persistTrades],
-    ["lessons", lessons, persistLessons],
-    ["setupLibrary", setupLibrary, persistSetupLibrary],
-    ["problemLogs", problemLogs, persistProblemLogs],
-    ["newsLogs", newsLogs, persistNewsLogs],
-    ["tradingPlans", tradingPlans, persistTradingPlans],
-    ["skills", skills, persistSkills],
-    ["missedSetups", missedSetups, persistMissedSetups],
-    ["skippedSetups", skippedSetups, persistSkippedSetups],
-    ["setupVariants", setupVariants, persistSetupVariants],
+    ["trades", trades],
+    ["lessons", lessons],
+    ["setupLibrary", setupLibrary],
+    ["problemLogs", problemLogs],
+    ["newsLogs", newsLogs],
+    ["tradingPlans", tradingPlans],
+    ["skills", skills],
+    ["missedSetups", missedSetups],
+    ["skippedSetups", skippedSetups],
+    ["setupVariants", setupVariants],
   ];
   const inlineImageCount = imageSources.reduce((n, [, list]) => n + countInlineImages(list), 0);
 
@@ -1062,17 +1102,22 @@ function AppShell({ onSignOut, userEmail }) {
     let done = 0;
     let failed = 0;
     let lastError = "";
+    const urls = new Map(); // ảnh đã lên kho → đường dẫn
     const upload = async (dataUrl) => {
+      if (urls.has(dataUrl)) return urls.get(dataUrl);
       const res = await uploadInlineImage(dataUrl);
-      if (res.url) { done += 1; return res.url; }
+      if (res.url) { done += 1; urls.set(dataUrl, res.url); return res.url; }
       failed += 1;
       lastError = res.error || "";
       return dataUrl; // giữ ảnh cũ, thà phình còn hơn mất
     };
-    for (const [, list, persist] of imageSources) {
+    for (const [key, list] of imageSources) {
       if (!countInlineImages(list)) continue;
-      const next = await replaceInlineImages(list, upload);
-      await persist(next);
+      await replaceInlineImages(list, upload);
+      // Đẩy ảnh mất cả phút, trong lúc đó bạn có thể đã sửa tiếp: thay đường dẫn vào bản ĐANG CÓ, không phải bản lúc bấm nút.
+      const now = sync.local(key);
+      const next = await replaceInlineImages(now, async (d) => urls.get(d) || d);
+      await saveKey(key, next, now);
     }
     setImageMigration({
       running: false, done, failed,
@@ -1082,25 +1127,26 @@ function AppShell({ onSignOut, userEmail }) {
     });
   };
 
-  const handleRestoreBackup = (id) => {
-    const snap = backups.find((b) => b.id === id);
-    if (snap && snap.data) handleImportAll(snap.data);
-  };
+  // Trả "" khi xong, hoặc lý do không làm được. Nhập / khôi phục / xoá đều chụp bản đang có trước để còn đường lùi.
   const handleBackupNow = async () => {
-    const snap = makeSnapshot({
-      trades, resources, ledger, notes, lessons, processImprovements, problemLogs, newsLogs, skills,
-      journalFilterPresets: filterPresets, tradingPlans, capitalPlan: capitalPlanSaved, journeyLog,
-      principles, setupLibrary, setupErrors, missedSetups, skippedSetups, setupVariants, reminders,
-      capitalAccounts, capitalEntries, capitalFlows, slReminderSettings, symbolWatches, setupCheckLog, printBinder,
-    }, Date.now());
-    const next = pruneBackups([snap, ...backups]);
-    setBackups(next);
-    noteSave("backups", next, await safeSet("backups", next));
+    if (loadFails.some((k) => failedLoads.has(k))) return "Chưa tải đủ dữ liệu (mạng lỗi lúc mở app) nên chưa chụp được bản đầy đủ. Đợi mạng ổn rồi thử lại.";
+    const list = backups || await loadBackups();
+    if (!list) return "Chưa đọc được các bản sao lưu cũ (mạng lỗi). Thử lại sau ít phút.";
+    if (!(await takeSnapshot(list))) return "Chưa lưu được bản sao lưu lên máy chủ. Kiểm tra mạng rồi thử lại.";
+    return "";
+  };
+  const handleRestoreBackup = async (id) => {
+    const snap = (backups || []).find((b) => b.id === id);
+    if (!snap || !snap.data) return "Không đọc được bản sao lưu này.";
+    const failed = await handleBackupNow();
+    if (failed) return failed;
+    await handleImportAll(snap.data);
+    return "";
   };
 
   const handleResetAll = async () => {
-    await handleBackupNow(); // chụp lại trước khi xóa để còn đường lùi
-    tradeSync.forget(trades.map((t) => t.id));
+    const failed = await handleBackupNow();
+    if (failed) { window.alert(failed); return; }
     persistTrades([]);
     persistResources(DEFAULT_RESOURCES);
     persistLedger([]);
@@ -1113,9 +1159,7 @@ function AppShell({ onSignOut, userEmail }) {
     persistNewsLogs([]);
     persistJourneyLog(normalizeJourneyLog(null));
     persistTradingPlans([]);
-    // Ghi {} chứ không ghi bảng mẫu: normalizeCapitalPlan coi là "chưa từng lưu".
-    setCapitalPlan(null);
-    safeSet("capitalPlan", {});
+    persistCapitalPlan(null); // "chưa từng lưu", không ghi bảng mẫu
     persistSkills([]);
     persistFilterPresets([]);
     persistPrinciples(DEFAULT_PRINCIPLES);
@@ -1125,7 +1169,7 @@ function AppShell({ onSignOut, userEmail }) {
     persistMissedSetups([]);
     persistSkippedSetups([]);
     persistSetupVariants([]);
-    persistSetupCheckLog([], { replace: true });
+    persistSetupCheckLog([]);
     persistSlMutedTrades([]);
     persistReminders([]);
     persistCapitalAccounts([]);
@@ -1134,20 +1178,44 @@ function AppShell({ onSignOut, userEmail }) {
     setView("dashboard");
   };
 
-  const goTo = (key) => { setView(key); setMobileNavOpen(false); };
+  // Danh sách lệnh trang khác gửi sang Nhật ký để xem: { ids, short }. Không lưu, không đụng bộ lọc đã lưu. Sửa một lệnh trong
+  // danh sách rồi quay về thì vẫn còn; sang trang khác hay mở một lệnh ngoài danh sách là bỏ, kẻo lệnh vừa ghi bị giấu mất.
+  const [journalPick, setJournalPick] = useState(null);
+  useEffect(() => {
+    if (view !== "journal" && !(view === "form" && journalPick && editing && journalPick.ids.includes(editing.id))) setJournalPick(null);
+  }, [view, editing]); // eslint-disable-line react-hooks/exhaustive-deps
+  const goTo = (key) => { setView(key); setMobileNavOpen(false); setJournalPick(null); };
   // Mở thẳng một nhóm ở trang Hiệu suất: dim = "symbol" | "setup" | "structure" | "weekday".
-  const openPerfGroup = (dim, key) => {
-    if (dim === "symbol") openNavTab("perfView-symbol", "symbol");
+  // scope = [tài khoản, khoảng thời gian, từ, đến, nhóm tài sản] đang lọc ở trang gọi, để nhóm mở ra đúng những lệnh đang xem.
+  const openPerfGroup = (dim, key, viewId, scope) => {
+    if (viewId || dim === "symbol") openNavTab(`perfView-${dim}`, viewId || "symbol");
     openNavTab(`perfPick-${dim}`, key);
+    openNavTab(`perfScope-${dim}`, scope ? JSON.stringify(scope) : "");
     goTo(`${dim}perf`);
   };
 
+  // Tổng quan có hai bản: bản cũ vẫn là mặc định cho tới khi người dùng chọn hẳn bản mới.
+  const [newDash, setNewDash] = useState(() => readLocalUi("dashNew", "0") === "1");
+  const pickDash = (v) => { setNewDash(v); writeLocalUi("dashNew", v ? "1" : "0"); };
+  const goFromOverview = (to, arg) => {
+    if (to === "journal") { openNavTab("journalTab", "list"); goTo("journal"); return; }
+    if (to === "issues" || to === "plans" || to === "lessons") { writeLocalUi("journeyTab", to === "issues" ? "problems" : to === "plans" ? "plan" : "lessons"); goTo("lessons"); return; }
+    if (to === "report") { writeLocalUi("reportMode", arg); goTo("weeklyreport"); return; }
+    goTo(to);
+  };
+
+  const [helpOpen, setHelpOpen] = usePageHelp(view);
+  const shortAccountName = (n) => n.replace(/^Trading\s*-\s*/i, "").replace(/\s*Stock\b/i, "");
+  // Rủi ro đang mở tính theo SL EA đang giữ (lib/openSl.js), dùng chung cho nhãn ở đây, trang Tài khoản và form lệnh.
+  const slLeft = useHeldSl(trades, resources.accounts, !loading);
   const openRiskBadges = resources.accounts
-    .map((a) => ({ account: a, risk: accountOpenRisk(a, ledger, trades) }))
+    .map((a) => ({ account: a, risk: accountOpenRisk(a, ledger, trades, undefined, slLeft) }))
     .filter((x) => x.risk.count > 0);
 
   const palette = THEME_PRESETS[uiSettings.mode] || THEME_PRESETS.dark;
-  const accentHex = ACCENT_PRESETS[uiSettings.accent] || ACCENT_PRESETS.gold;
+  const onLight = palette === THEME_PRESETS.light;
+  const accents = onLight ? ACCENT_ON_LIGHT : ACCENT_PRESETS;
+  const accentHex = accents[uiSettings.accent] || accents.gold;
   // Thanh trạng thái của điện thoại (khi cài app lên màn hình chính) theo màu nền giao diện sáng / tối.
   useEffect(() => {
     const meta = document.querySelector('meta[name="theme-color"]');
@@ -1165,6 +1233,14 @@ function AppShell({ onSignOut, userEmail }) {
     // và bản khôi phục sau này mất sạch ảnh.
     backups,
   };
+  // Quét ảnh thừa phải có ĐỦ mọi thứ còn trỏ tới ảnh: các bản sao lưu (bình thường không tải sẵn) và chữ viết dở trên máy này.
+  // Thiếu một phần là ảnh đang dùng bị coi là thừa rồi bị xoá hẳn → trả null để màn hình báo chưa quét được.
+  const imageScanData = async () => {
+    const bk = backups || await loadBackups();
+    if (!bk || failedLoads.size) return null;
+    const drafts = Object.keys(localStorage).filter((k) => /^tj-(trade|form)-/.test(k)).map((k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } });
+    return { ...allData, backups: bk, drafts };
+  };
 
   // Mọi link ảnh đã lưu — ô dán link trong form dò ở đây để báo dán trùng.
   const linkIndex = useMemo(
@@ -1181,6 +1257,10 @@ function AppShell({ onSignOut, userEmail }) {
     "--accent-rgb": rgbChannels(accentHex),
     "--win-rgb": rgbChannels(palette.win),
     "--loss-rgb": rgbChannels(palette.loss),
+    "--pending": palette.pending, "--pending-rgb": rgbChannels(palette.pending),
+    "--on-accent": onLight ? "#ffffff" : "#1a1206", "--warn": onLight ? "#8a5a00" : "#e0a84a",
+    // Nền sáng: màu bạn tự chọn cho tài khoản, nhóm… thường quá nhạt để đọc chữ, pha thêm màu chữ cho đậm.
+    "--tone-mix": onLight ? "45%" : "100%", "--date-icon": onLight ? "none" : "invert(1) brightness(1.6)",
   };
 
   return (
@@ -1209,13 +1289,13 @@ function AppShell({ onSignOut, userEmail }) {
               <option value="">Tất cả tài khoản</option>
               {openAccounts(resources.accounts, activeAccount).map((a) => <option key={a.id} value={a.name}>{a.name}</option>)}
             </select>
-            <button type="button" className="quickadd-btn" title="Thêm tài khoản" onClick={() => goTo("accounts")}><PlusCircle size={16} /></button>
+            <button type="button" className="quickadd-btn" title="Thêm tài khoản" onClick={() => { openFold("account"); goTo("accounts"); }}><PlusCircle size={16} /></button>
           </div>
           <SideNav view={view} goTo={goTo} />
           {/* Điện thoại: Đăng xuất + email chuyển vào cuối menu cho thanh trên gọn lại. */}
           <div className="sidebar-foot">
             <span className="field-hint">{userEmail}</span>
-            <button type="button" className="btn btn-ghost btn-xs" onClick={onSignOut}><LogOut size={13} /> Đăng xuất</button>
+            <button type="button" className="btn btn-ghost btn-xs" onClick={signOut}><LogOut size={13} /> Đăng xuất</button>
           </div>
         </div>
 
@@ -1234,34 +1314,34 @@ function AppShell({ onSignOut, userEmail }) {
                 <span className="field-hint">Không có lệnh đang mở</span>
               ) : openRiskBadges.map(({ account, risk }) => (
                 <span key={account.id} className={`open-risk-badge ${risk.pct >= 5 ? "open-risk-high" : ""}`}
-                  title={risk.unmeasured
-                    ? `${risk.unmeasured}/${risk.count} lệnh chưa ghi rủi ro nên không nằm trong ${risk.pct.toFixed(2)}% — con số thật cao hơn`
-                    : "Tổng rủi ro đang treo trên tài khoản này"}>
-                  <AlertTriangle size={12} /> {account.name}: {risk.pct.toFixed(2)}% ({risk.count} lệnh)
+                  title={`${account.name}: ${risk.count} lệnh đang mở, cùng chạm SL bây giờ thì mất ${risk.pct.toFixed(2)}%${entryRiskNote(risk) ? ` (${entryRiskNote(risk, true)})` : ""}.${
+                    risk.unmeasured ? ` ${risk.unmeasured}/${risk.count} lệnh chưa ghi rủi ro nên không nằm trong số này, con số thật cao hơn.` : ""}`}>
+                  <i className="acct-dot" style={{ background: accountColor(account.name, resources.accounts) }} /> {shortAccountName(account.name)} <b>{risk.pct.toFixed(2)}%</b> <small>({risk.count})</small>
                   {/* Không đo được thì phải nói ra ngay trên badge: "0.00% · 4 lệnh" đọc thành
                       "đang mở mà không rủi ro gì", trong khi tiền vẫn đang nằm ngoài thị trường. */}
                   {risk.unmeasured ? <b style={{ marginLeft: 2 }}>+{risk.unmeasured} chưa đo</b> : null}
                 </span>
               ))}
             </div>
-            <span className="save-indicator mono" style={{ opacity: saveState ? 1 : 0 }}>{saveState}</span>
+            <span className={`save-indicator mono${saving ? " is-saving" : ""}`} style={{ opacity: saving || saveState ? 1 : 0 }}>{saving ? "Đang lưu…" : saveState}</span>
+            <PageHelpButton view={view} open={helpOpen} onToggle={setHelpOpen} />
             <ReminderBell reminders={reminders} unread={notifyUnread} onOpen={() => { if (notifyUnread) openNavTab("remindersTab", "inbox"); goTo("reminders"); }} />
-            <span className="field-hint user-email">{userEmail}</span>
-            <button type="button" className="btn btn-ghost topbar-signout" onClick={onSignOut}>Đăng xuất</button>
             <button type="button" className="btn btn-primary topbar-new" onClick={startNew} title={`Thêm giao dịch (${NEW_TRADE_KEY}, ${NEW_TRADE_KEY_ALT} hoặc phím N)`}>
               <PlusCircle size={15} /> Thêm giao dịch <kbd className="kbd-hint">{NEW_TRADE_KEY}</kbd>
             </button>
           </div>
           <div className={`body ${view !== "form" ? "body-fab" : ""}`}>
-            {loading ? null : <PageHelp view={view} />}
-            {loading ? <p className="empty-note">Đang tải dữ liệu...</p> : (
+            {loading ? null : <PageHelp view={view} open={helpOpen} onToggle={setHelpOpen} />}
+            {loading ? <LoadingNote /> : (
             <PageErrorBoundary resetKey={view}>
             <Suspense fallback={<LazyFallback />}>
-              {view === "dashboard" ? <Dashboard trades={trades} resources={resources} ledger={ledger} account={activeAccount} onAccountChange={setActiveAccount} onViewTrade={startEdit} lessons={lessons} onGoToLessons={() => { writeLocalUi("journeyTab", "lessons"); goTo("lessons"); }}
+              {view === "dashboard" && !newDash ? <Dashboard trades={trades} resources={resources} ledger={ledger} problemLogs={problemLogs} account={activeAccount} onAccountChange={setActiveAccount} onViewTrade={startEdit} lessons={lessons} onGoToLessons={() => { writeLocalUi("journeyTab", "lessons"); goTo("lessons"); }}
                 tradingPlans={tradingPlans} onGoToPlans={() => { writeLocalUi("journeyTab", "plan"); goTo("lessons"); }}
-                capitalPlan={capitalPlanSaved} onGoToCapital={() => goTo("capitalplan")}
+                capitalPlan={capitalPlanSaved} onGoToCapital={() => goTo("capitalplan")} onTryNew={() => pickDash(true)}
                 onGoToIssues={() => { writeLocalUi("journeyTab", "problems"); goTo("lessons"); }} /> :
-              view === "journal" ? <JournalSection trades={trades} resources={resources} setupErrors={setupErrors} skills={skills} ledger={ledger} filterPresets={filterPresets} onFilterPresetsChange={persistFilterPresets} onEdit={startEdit} onEditForm={openEditForm} onCreate={openEditForm} onUpdate={handleUpdateTrades} onDelete={handleDelete} onBulkDelete={handleBulkDelete} onDuplicate={handleDuplicateTrades} onAddTrades={handleAddTrades} uiSettings={uiSettings} onUiSettingsChange={persistUiSettings} /> :
+              view === "dashboard" ? <OverviewPage onOld={() => pickDash(false)} trades={trades} resources={resources} ledger={ledger} account={activeAccount} onAccountChange={setActiveAccount} onViewTrade={startEdit}
+                lessons={lessons} problemLogs={problemLogs} tradingPlans={tradingPlans} capitalPlan={capitalPlanSaved} onGo={goFromOverview} onOpenGroup={openPerfGroup} /> :
+              view === "journal" ? <JournalSection pick={journalPick} onPickClear={() => setJournalPick(null)} onWriteQueue={() => startQueue(waitingIds(trades, ""))} trades={trades} resources={resources} setupErrors={setupErrors} skills={skills} ledger={ledger} filterPresets={filterPresets} onFilterPresetsChange={persistFilterPresets} onEdit={startEdit} onEditForm={openEditForm} onCreate={openEditForm} onUpdate={handleUpdateTrades} onDelete={handleDelete} onBulkDelete={handleBulkDelete} onDuplicate={handleDuplicateTrades} onAddTrades={handleAddTrades} onAttachShot={handleAttachShot} uiSettings={uiSettings} onUiSettingsChange={persistUiSettings} /> :
               view === "reminders" ? <RemindersPage unread={notifyUnread} reminders={reminders} onChange={persistReminders} resources={resources} slReminderSettings={slReminderSettings} onSlReminderSettingsChange={persistSlReminderSettings} symbolWatches={symbolWatches} onSymbolWatchesChange={(next) => persistSymbolWatches(next, symbolWatches)}
                   taskDone={taskDone} onTaskDoneChange={persistTaskDone} onSetupCheckLogChange={persistSetupCheckLog}
                   trades={trades} setupCheckLog={setupCheckLog} slMutedTrades={slMutedTrades} onSlMutedTradesChange={persistSlMutedTrades} /> :
@@ -1274,7 +1354,9 @@ function AppShell({ onSignOut, userEmail }) {
                   onChangeMissed={persistMissedSetups} onChangeSkipped={persistSkippedSetups} onChangeVariants={persistSetupVariants} />
               ) :
               view === "form" ? (
-                <TradeForm key={editing ? editing.id : "new"} initial={editing} resources={resources} capitalPlan={capitalPlan} setupErrors={setupErrors} skills={skills} trades={trades} ledger={ledger} onSave={handleSaveTrade} onCancel={() => { setEditing(null); setView("journal"); }} onDirtyChange={(d) => { formDirtyRef.current = d; }} />
+                <TradeForm key={editing ? editing.id : "new"} initial={editing} resources={resources} capitalPlan={capitalPlan} setupErrors={setupErrors} skills={skills} trades={trades} ledger={ledger} slLeft={slLeft} onSave={handleSaveTrade} inQueue={!!queue}
+                  waitingLeft={queue ? queue.length : editing && isWaitingTrade(editing) ? waitingIds(trades, editing.id).length : 0}
+                  onCancel={() => { if (!closingRef.current) closeForm(editing && trades.some((x) => x.id === editing.id) ? editing.id : ""); }} onDirtyChange={(d) => { formDirtyRef.current = d; }} />
               ) :
               view === "analysis" ? <Analysis trades={trades} resources={resources} onViewTrade={startEdit} onOpenGroup={openPerfGroup} /> :
               view === "tradeanalysis" ? <TradeAnalysisPage trades={trades} resources={resources} onViewTrade={startEdit} /> :
@@ -1285,15 +1367,15 @@ function AppShell({ onSignOut, userEmail }) {
               view === "kinkperf" ? <GroupPerfPage key="kink" trades={trades} resources={resources} dimension="kink" onViewTrade={startEdit} /> :
               view === "weekdayperf" ? <GroupPerfPage key="weekday" trades={trades} resources={resources} dimension="weekday" onViewTrade={startEdit} /> :
               view === "heatmap" ? <HeatmapPage trades={trades} resources={resources} onViewTrade={startEdit} /> :
-              view === "weeklyreport" ? <WeeklyReportPage trades={trades} resources={resources} ledger={ledger} journeyLog={journeyLog} setupErrors={setupErrors} skills={skills} onOpenBinder={() => goTo("binder")} /> :
-              view === "streaks" ? <StreakPage trades={trades} resources={resources} setupErrors={setupErrors} /> :
+              view === "weeklyreport" ? <WeeklyReportPage trades={trades} resources={resources} ledger={ledger} journeyLog={journeyLog} setupErrors={setupErrors} skills={skills} onOpenBinder={() => goTo("binder")} onOpenTrade={viewTrade} /> :
+              view === "streaks" ? <StreakPage trades={trades} resources={resources} setupErrors={setupErrors} onViewTrade={startEdit} /> :
               view === "systemquality" ? <SystemQualityPage trades={trades} resources={resources} /> :
-              view === "edge" ? <EdgePage trades={trades} resources={resources} onOpenTrade={setViewingTrade} /> :
-              view === "entrycost" ? <EntryCostPage trades={trades} resources={resources} /> :
-              view === "marketregime" ? <MarketRegimePage trades={trades} resources={resources} onResourcesChange={handleResourcesChange} onOpenTrade={setViewingTrade} /> :
-              view === "mistakecost" ? <MistakeCostPage trades={trades} resources={resources} onOpenTrade={setViewingTrade} /> :
+              view === "edge" ? <EdgePage trades={trades} resources={resources} onOpenTrade={viewTrade} uiSettings={uiSettings} onUiSettingsChange={persistUiSettings} /> :
+              view === "entrycost" ? <EntryCostPage trades={trades} resources={resources} onViewTrade={startEdit} /> :
+              view === "marketregime" ? <MarketRegimePage trades={trades} resources={resources} onResourcesChange={handleResourcesChange} onOpenTrade={viewTrade} /> :
+              view === "mistakecost" ? <MistakeCostPage trades={trades} resources={resources} onOpenTrade={viewTrade} /> :
               view === "accounts" ? (
-                <AccountsSection accounts={resources.accounts} ledger={ledger} trades={trades} timeframes={resources.timeframes}
+                <AccountsSection accounts={resources.accounts} ledger={ledger} trades={trades} timeframes={resources.timeframes} slLeft={slLeft}
                   capitalPlan={capitalPlan} onStopAccount={handleStopAccount}
                   onAccountsChange={handleAccountsChange} onMoveTrades={handleMoveTrades} onMoveTradesBy={handleMoveTradesBy} onLedgerChange={persistLedger}
                   fxRates={resources.fxRates} onFxRatesChange={(next) => persistResources({ ...resources, fxRates: next })}
@@ -1306,10 +1388,10 @@ function AppShell({ onSignOut, userEmail }) {
               ) :
               view === "setuplib" ? <SetupLibrarySection items={setupLibrary} onChange={persistSetupLibrary} /> :
               view === "setuperrors" ? (
-                <SetupErrorsPage errors={setupErrors} trades={trades} resources={resources} onChange={persistSetupErrors} onTradesChange={persistTrades} />
+                <SetupErrorsPage errors={setupErrors} trades={trades} resources={resources} onChange={persistSetupErrors} onTradesChange={persistTrades} onUndoable={(errs, label) => offerUndo([], label, [], { errs })} />
               ) :
               view === "journeylog" ? (
-                <JourneyLogSection data={journeyLog} onChange={persistJourneyLog} trades={trades} onOpenTrade={setViewingTrade}
+                <JourneyLogSection data={journeyLog} onChange={persistJourneyLog} trades={trades} onOpenTrade={viewTrade}
                   lessons={lessons} onChangeLessons={persistLessons} />
               ) :
               view === "notes" ? <NotesSection notes={notes} onChange={persistNotes} /> :
@@ -1320,17 +1402,17 @@ function AppShell({ onSignOut, userEmail }) {
                   newsLogs={newsLogs} onChangeNewsLogs={persistNewsLogs}
                   tradingPlans={tradingPlans} onChangeTradingPlans={persistTradingPlans}
                   skills={skills} onChangeSkills={persistSkills} onChangeTrades={persistTrades}
-                  avoidPrinciples={principles.avoid || []} onOpenTrade={setViewingTrade} />
+                  avoidPrinciples={principles.avoid || []} onOpenTrade={viewTrade} />
               ) :
               view === "health" ? (
                 <HealthCheckPage trades={trades} resources={resources} setupErrors={setupErrors} skills={skills}
-                  filterPresets={filterPresets} allData={allData} onOpenTrade={setViewingTrade}
+                  filterPresets={filterPresets} allData={allData} onImageScanData={imageScanData} onOpenTrade={viewTrade} onEditTrade={openEditForm}
                   onUpdateTrades={handleUpdateTrades} onResourcesChange={handleResourcesChange}
                   symbolLists={symbolLists}
                   onChangeSymbolLists={symbolListSavers}
-                  onGoToJournal={(f) => { persistUiSettings({ ...uiSettings, journalFilters: f }); setView("journal"); }} />
+                  onGoToJournal={(pick) => { openNavTab("journalTab", "list"); setJournalPick(pick); setView("journal"); }} />
               ) :
-              view === "binder" ? <BinderPage trades={trades} resources={resources} setupErrors={setupErrors} skills={skills} binder={printBinder} onChange={persistPrintBinder} onOpenTrade={setViewingTrade} /> :
+              view === "binder" ? <BinderPage trades={trades} resources={resources} setupErrors={setupErrors} skills={skills} binder={printBinder} onChange={persistPrintBinder} onOpenTrade={viewTrade} /> :
               view === "principles" ? <PrinciplesSection principles={principles} onChange={persistPrinciples} /> :
               view === "resources" ? (
                 <ResourceManager resources={resources} onChange={handleResourcesChange} />
@@ -1340,7 +1422,7 @@ function AppShell({ onSignOut, userEmail }) {
                 capitalAccounts={capitalAccounts} capitalEntries={capitalEntries} capitalFlows={capitalFlows}
                 uiSettings={uiSettings} onUiSettingsChange={persistUiSettings}
                 slReminderSettings={slReminderSettings} symbolWatches={symbolWatches} setupCheckLog={setupCheckLog}
-                backups={backups} onRestoreBackup={handleRestoreBackup} onBackupNow={handleBackupNow}
+                backups={backups} onLoadBackups={loadBackups} onRestoreBackup={handleRestoreBackup} onBackupNow={handleBackupNow}
                 inlineImageCount={inlineImageCount} imageMigration={imageMigration} onMigrateImages={handleMigrateImages}
                 onImportAll={handleImportAll} onReset={handleResetAll} />
               }
@@ -1357,24 +1439,35 @@ function AppShell({ onSignOut, userEmail }) {
         <div className="save-fail-bar" role="alert">
           <AlertTriangle size={16} />
           <span>
-            <b>Không tải được {loadFails.length} mục dữ liệu</b> (mạng lỗi lúc mở app). Phần đó đang hiện trống và
-            đã khoá lưu để không ghi đè dữ liệu thật trên máy chủ — kiểm tra mạng rồi tải lại trang.
+            <b>Chưa tải được: {loadFails.map((k) => LOAD_NAMES[k] || k).join(", ")}</b> (mạng lỗi lúc mở app). Phần đó đang hiện
+            trống và tạm khoá lưu để không đè dữ liệu thật. App đang tự thử lại.
           </span>
           <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>Tải lại</button>
         </div>
-      ) : pendingSaves.length ? (
-        <div className="save-fail-bar" role="alert">
+      ) : unsavedShown.length ? (
+        <div className="save-fail-bar save-fail-late" role="alert">
           <AlertTriangle size={16} />
           <span>
-            <b>Chưa lưu được lên máy chủ.</b> {pendingSaves.length} thay đổi mới nhất chỉ đang nằm
-            trên máy này — đóng tab bây giờ là mất. Kiểm tra mạng rồi bấm thử lại.
+            <b>Chưa lưu được lên máy chủ.</b> Thay đổi mới nhất ở {unsavedShown.map((k) => LOAD_NAMES[k] || k).join(", ")} chỉ đang nằm
+            trên máy này — đóng tab bây giờ là mất. App đang tự gửi lại, có mạng là xong.
           </span>
           <button type="button" className="btn btn-primary" onClick={retrySaves} disabled={retrying}>
             {retrying ? "Đang thử..." : "Thử lưu lại"}
           </button>
         </div>
       ) : null}
-      {mt5Toast && !undo ? (
+      {lostSaves.length && !loadFails.length && !unsavedShown.length ? (
+        <div className="save-fail-bar" role="alert">
+          <AlertTriangle size={16} />
+          <span>
+            <b>Lần lưu trước có thể chưa lên tới máy chủ:</b> {lostSaves.map((x) => `${x.trade.symbol || "lệnh mới"} lúc ${new Date(x.savedAt).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })}`).join(", ")}.
+            Nếu sau đó bạn đã sửa hay xoá lệnh này ở máy khác thì bấm Bỏ.
+          </span>
+          <button type="button" className="btn btn-primary" onClick={() => settleLost(true)}>Lưu lại</button>
+          <button type="button" className="btn btn-ghost" onClick={() => settleLost(false)}>Bỏ</button>
+        </div>
+      ) : null}
+      {mt5Toast && !undo && view !== "form" ? (
         <div className="undo-toast">
           <span>
             {[
@@ -1386,9 +1479,8 @@ function AppShell({ onSignOut, userEmail }) {
           </span>
           {mt5Toast.added.length || mt5Toast.closed.length ? (
             <button type="button" className="undo-btn" onClick={() => {
-              const first = trades.find((t) => t.id === (mt5Toast.added[0] || mt5Toast.closed[0]).id);
+              startQueue([...mt5Toast.added, ...mt5Toast.closed].map((t) => t.id));
               setMt5Toast(null);
-              if (first) openEditForm(first);
             }}>Điền tiếp</button>
           ) : null}
           <button type="button" className="row-btn" onClick={() => setMt5Toast(null)} aria-label="Đóng"><X size={14} /></button>
@@ -1412,9 +1504,11 @@ function AppShell({ onSignOut, userEmail }) {
             setupErrors={setupErrors}
             skills={skills}
             binder={printBinder}
+            nav={viewNav}
             onClose={() => setViewingTrade(null)}
             onEdit={(t) => { setViewingTrade(null); openEditForm(t); }}
             onDelete={handleDelete}
+            onDuplicate={handleDuplicateTrades}
             onUpdate={(t) => { handleUpdateTrades([t]); setViewingTrade(t); }}
           />
         </Suspense>
@@ -1422,13 +1516,21 @@ function AppShell({ onSignOut, userEmail }) {
       ) : null}
       {quickOpen ? (
         <QuickJump navGroups={NAV_GROUPS} trades={trades} newTradeKey={NEW_TRADE_KEY} onClose={() => setQuickOpen(false)}
-          onGo={quickGo} onOpenTrade={(t) => { setMobileNavOpen(false); setViewingTrade(t); }} onFilterSymbol={quickFilterSymbol}
+          onGo={quickGo} onOpenTrade={(t) => { setMobileNavOpen(false); viewTrade(t); }} onFilterSymbol={quickFilterSymbol}
           onNewTrade={() => newTradeRef.current()} />
       ) : null}
     </div>
     </TradeTypeProvider>
     </LinkIndexProvider>
   );
+}
+
+// Dòng vừa sửa sáng lên một nhịp để mắt tìm lại được ngay. Trang có thể còn đang nạp nên thử lại trong khoảng 1 giây.
+function flashTradeRow(id, tries = 18) {
+  const row = document.querySelector(`[data-trade="${CSS.escape(id)}"]`);
+  if (!row) { if (tries > 0) setTimeout(() => flashTradeRow(id, tries - 1), 60); return; }
+  row.classList.add("row-flash");
+  setTimeout(() => row.classList.remove("row-flash"), 2200);
 }
 
 // "#d4a24e" -> "212,162,78" để dùng trong rgba(var(--accent-rgb), .12)

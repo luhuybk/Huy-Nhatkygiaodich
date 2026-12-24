@@ -1,11 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Download, Upload, Save } from "lucide-react";
 import { ACCENT_PRESETS } from "../lib/constants.js";
 import { BACKUP_KEEP } from "../lib/helpers.js";
 import { DangerConfirmButton, Field, StatCard } from "./ui.jsx";
 import { normalizeListsDeep } from "../lib/listContinue.js";
 
-export function SettingsSection({ trades, resources, ledger, notes, lessons, processImprovements, problemLogs, newsLogs, journeyLog, tradingPlans, capitalPlan, skills, printBinder, journalFilterPresets, principles, setupLibrary, setupErrors, missedSetups, skippedSetups, setupVariants, reminders, capitalAccounts, capitalEntries, capitalFlows, uiSettings, onUiSettingsChange, slReminderSettings, symbolWatches, setupCheckLog, backups, onRestoreBackup, onBackupNow, inlineImageCount, imageMigration, onMigrateImages, onImportAll, onReset }) {
+export function SettingsSection({ trades, resources, ledger, notes, lessons, processImprovements, problemLogs, newsLogs, journeyLog, tradingPlans, capitalPlan, skills, printBinder, journalFilterPresets, principles, setupLibrary, setupErrors, missedSetups, skippedSetups, setupVariants, reminders, capitalAccounts, capitalEntries, capitalFlows, uiSettings, onUiSettingsChange, slReminderSettings, symbolWatches, setupCheckLog, backups, onRestoreBackup, onBackupNow, onLoadBackups, inlineImageCount, imageMigration, onMigrateImages, onImportAll, onReset }) {
   const [msg, setMsg] = useState("");
   const [fixMsg, setFixMsg] = useState("");
 
@@ -19,8 +19,9 @@ export function SettingsSection({ trades, resources, ledger, notes, lessons, pro
   }, [trades, notes, lessons, processImprovements, problemLogs, newsLogs, journeyLog, tradingPlans, skills, setupLibrary, missedSetups, skippedSetups, setupVariants]);
   const runListFix = async () => {
     const { lines, fields } = listFix;
-    await onBackupNow(); // chụp lại trước để còn đường lùi
-    onImportAll(listFix.changed);
+    const failed = await onBackupNow(); // chụp lại trước để còn đường lùi
+    if (failed) { setFixMsg(failed); return; }
+    await onImportAll(listFix.changed);
     setFixMsg(`Đã đổi ${lines} dòng trong ${fields} ghi chú. Có bản sao lưu ngay trước khi đổi ở mục Sao lưu tự động.`);
   };
 
@@ -35,6 +36,24 @@ export function SettingsSection({ trades, resources, ledger, notes, lessons, pro
     setMsg("Đã xuất file JSON.");
   };
 
+  // Nhập tệp là THAY cả nhật ký: đọc xong chỉ đếm và hỏi, bấm đồng ý mới thay, và chụp lại bản đang có trước khi thay.
+  const [incoming, setIncoming] = useState(null); // { data, name }
+  const [busy, setBusy] = useState(false);
+  const run = async (job, done) => {
+    setBusy(true);
+    const failed = await job();
+    setBusy(false);
+    setMsg(failed || done);
+  };
+  const acceptImport = () => run(async () => {
+    const failed = await onBackupNow();
+    if (failed) return failed;
+    await onImportAll(incoming.data);
+    setIncoming(null);
+    return "";
+  }, "Đã nhập dữ liệu. Bản trước khi nhập nằm ở mục Sao lưu tự động bên dưới.");
+  useEffect(() => { onLoadBackups(); }, [onLoadBackups]);
+
   const doImport = (e) => {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
@@ -42,8 +61,9 @@ export function SettingsSection({ trades, resources, ledger, notes, lessons, pro
     reader.onload = () => {
       try {
         const data = JSON.parse(reader.result);
-        onImportAll(data);
-        setMsg("Đã nhập dữ liệu thành công.");
+        if (!data || !Array.isArray(data.trades)) { setMsg("Tệp này không phải tệp nhật ký: không thấy danh sách lệnh."); return; }
+        setMsg("");
+        setIncoming({ data, name: file.name });
       } catch (err) {
         setMsg("File không hợp lệ, không đọc được.");
       }
@@ -86,6 +106,16 @@ export function SettingsSection({ trades, resources, ledger, notes, lessons, pro
           <input type="file" accept="application/json" style={{ display: "none" }} onChange={doImport} />
         </label>
       </div>
+      {incoming ? (
+        <div className="draft-banner" role="alert">
+          <span>
+            Tệp <b>{incoming.name}</b> có <b>{incoming.data.trades.length} lệnh</b>, nhật ký đang có <b>{trades.length} lệnh</b>. Nhập là
+            thay toàn bộ, không phải cộng thêm. App tự chụp lại bản đang có trước khi thay.
+          </span>
+          <button type="button" className="btn btn-danger" disabled={busy} onClick={acceptImport}>{busy ? "Đang chụp lại…" : "Thay bằng tệp này"}</button>
+          <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setIncoming(null)}>Thôi</button>
+        </div>
+      ) : null}
       {msg ? <p className="field-hint" style={{ color: "var(--accent)" }}>{msg}</p> : null}
 
       <h3 className="block-title">Kho ảnh</h3>
@@ -121,9 +151,9 @@ export function SettingsSection({ trades, resources, ledger, notes, lessons, pro
         (bật / đổi giờ ở Thông báo → Lịch nhắc → Việc định kỳ → Sao lưu tuần ra Telegram) — khôi phục bằng nút Nhập JSON ở trên.
       </p>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
-        <button type="button" className="btn btn-ghost" onClick={onBackupNow}><Save size={14} /> Sao lưu ngay</button>
+        <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => run(onBackupNow, "Đã chụp một bản sao lưu mới.")}><Save size={14} /> Sao lưu ngay</button>
       </div>
-      {backups.length === 0 ? (
+      {!backups ? <p className="empty-note">Đang tải các bản sao lưu…</p> : backups.length === 0 ? (
         <p className="empty-note">Chưa có bản sao lưu nào — bấm "Sao lưu ngay" để tạo bản đầu tiên.</p>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -134,7 +164,7 @@ export function SettingsSection({ trades, resources, ledger, notes, lessons, pro
                 {b.counts ? `${b.counts.trades} lệnh · ${b.counts.lessons} bài học · ${b.counts.missedSetups + b.counts.skippedSetups + (b.counts.setupVariants || 0)} setup miss/skip/biến thể` : ""}
                 {b.sizeKB ? ` · ${b.sizeKB} KB` : ""}
               </span>
-              <DangerConfirmButton label="Khôi phục" confirmLabel="Bấm lần nữa để ghi đè" onConfirm={() => { onRestoreBackup(b.id); setMsg("Đã khôi phục bản sao lưu."); }} />
+              <DangerConfirmButton label="Khôi phục" confirmLabel="Bấm lần nữa để ghi đè" onConfirm={() => run(() => onRestoreBackup(b.id), "Đã khôi phục. Bản trước khi khôi phục cũng được chụp lại, nằm đầu danh sách này.")} />
             </div>
           ))}
         </div>

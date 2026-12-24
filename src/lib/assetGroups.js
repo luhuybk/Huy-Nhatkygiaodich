@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { canonicalSymbol, tradeCurrency } from "./helpers.js";
+import { isVnd } from "../../supabase/functions/_shared/currency.ts";
 
 // Nhóm tài sản tự nhận theo mã — hàng hóa đánh chung tài khoản với FX (cùng khung để EA kéo SL)
 // mà cuối tuần vẫn phải tách được hiệu suất riêng, nên không thể lọc theo tài khoản.
@@ -30,9 +31,6 @@ const INDEX_FUT = /^(ES|NQ|YM|RTY|MES|MNQ|MYM)[FGHJKMNQUVXZ]\d{1,2}$/;
 const CRYPTO = /^(BTC|ETH|XRP|LTC|SOL|ADA|DOGE|BNB|DOT|AVAX|LINK|TRX|XLM|BCH|SHIB|TON)(USD|USDT|USDC|EUR|JPY|BTC)?M?$/;
 // Mã cổ phiếu: 1–5 chữ, có thể kèm đuôi sàn ("NVDA.US", "BRK-B").
 const STOCK = /^[A-Z]{1,5}([.\-][A-Z]{1,3})?$/;
-
-// "VNĐ" gõ có dấu ở tab Tài khoản vẫn là VND.
-const isVnd = (currency) => String(currency || "").trim().toUpperCase().replace(/Đ/g, "D") === "VND";
 
 export function assetGroupOfSymbol(symbol, currency) {
   const s = canonicalSymbol(symbol || "", []);
@@ -71,8 +69,8 @@ export function assetGroupOptions(trades, resources) {
   return ASSET_GROUPS.filter((g) => count[g.key]).map((g) => ({ ...g, count: count[g.key] }));
 }
 
-export function useAssetFilter(trades, resources) {
-  const [asset, setAsset] = useState("");
+export function useAssetFilter(trades, resources, initial = "") {
+  const [asset, setAsset] = useState(initial);
   const options = useMemo(() => assetGroupOptions(trades, resources), [trades, resources]);
   const match = useCallback((t) => !asset || assetGroupOf(t, resources) === asset, [asset, resources]);
   return { asset, setAsset, options, match };

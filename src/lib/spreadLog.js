@@ -3,7 +3,7 @@
 // App tự gắn số đo vào lệnh khớp sau đó: cùng mã + chiều, số đo trước giờ vào lệnh (lệnh thị trường ≤ 3 giờ, lệnh chờ
 // ≤ 14 ngày), lấy lần đo gần nhất chưa gắn lệnh nào. Lần bấm bị chặn (spread vượt mốc, chưa bấm lại) không tính.
 // Đo 09/12/2026: spread chiếm x% khoảng SL ≈ mất x% R mỗi lệnh → <5% ổn, 5–10% ăn bớt lợi thế, >10% không đáng.
-import { canonicalSymbol } from "./helpers.js";
+import { canonicalSymbol, symbolStatKey } from "./helpers.js";
 
 export const SPREAD_LOG_KEY = "spreadLog";
 const MARKET_BEFORE = 3 * 3600 * 1000;
@@ -260,13 +260,14 @@ export function entryCostStats(trades) {
   const spreads = withSp.map(spreadPctOf);
   const chases = (trades || []).map((t) => (t ? chaseOf(t) : null)).filter((v) => v !== null && Math.abs(v) <= 300);
   const money = slips.map((s) => s.money).filter((v) => v !== null);
+  const totalR = (spreads.reduce((x, y) => x + y, 0) + slips.reduce((x, s) => x + s.pctR, 0)) / 100;
   return {
-    n: withSp.length, spreadAvg: avg(spreads), slipN: slips.length, odd: all.length - slips.length,
+    n: withSp.length, spreadAvg: avg(spreads), slipN: slips.length, odd: all.length - slips.length, slipAvg: avg(slips.map((s) => s.pctR)),
     marketN: mk.length, marketAvg: avg(mk.map((s) => s.pctR)), marketClickN: mk.filter((s) => s.via === "click").length,
     pendN: pd.length, pendAvg: avg(pd.map((s) => s.pctR)),
     chaseN: chases.length, chaseAvg: avg(chases), chaseLate: chases.filter((v) => v > 0.05).length, chaseBetter: chases.filter((v) => v < -0.05).length,
     slipMoney: money.length ? money.reduce((x, y) => x + y, 0) : null,
-    totalR: (spreads.reduce((x, y) => x + y, 0) + slips.reduce((x, s) => x + s.pctR, 0)) / 100,
+    totalR, costAvg: withSp.length ? (totalR / withSp.length) * 100 : null, // % R mỗi lệnh; lệnh chưa có giá khớp thì mới tính được spread
   };
 }
 
@@ -289,40 +290,21 @@ export function slipBySize(trades, keyFn) {
   }));
 }
 
-// Chi phí vào lệnh theo từng mã: lệnh đã vào (spread + trượt, % R) + mọi lần bấm nút trong sổ đo (kể cả lần bị chặn /
-// bấm rồi không vào). Xếp mã tốn nhất lên đầu; mã chỉ có lần bấm (chưa vào lệnh nào) xếp sau theo spread lúc bấm.
+// Chi phí vào lệnh theo từng mã: các lệnh đã vào (trades, kèm mọi số của entryCostStats) + các lần bấm nút (measures, gom sẵn ở
+// press; null nếu chưa bấm lần nào). Nhận kết quả của spreadMeasures chứ không nhận sổ thô: sổ thô còn lần nút đọc nhầm giá ngày
+// 14/12, AUDJPY từng ra 13% ở đây trong khi bảng khác ghi 1,8%. Mã đã lấy nhiều R nhất lên đầu, mã chưa vào lệnh nào xếp sau.
 export const COST_MIN_SAMPLE = 5;
-export function entryCostBySymbol(trades, log) {
+export function entryCostBySymbol(trades, measures, isStock) {
   const m = new Map();
-  const row = (k, label) => {
-    if (!m.has(k)) m.set(k, { key: k, symbol: label, spreads: [], slips: [], odd: 0, press: [], blocked: 0 });
-    return m.get(k);
+  const row = (sym) => {
+    const key = symbolStatKey(symKey(sym)) || "Chưa ghi mã";
+    if (!m.has(key)) m.set(key, { key, trades: [], measures: [] });
+    return m.get(key);
   };
-  for (const t of trades || []) {
-    const sp = t ? spreadPctOf(t) : null;
-    if (sp === null) continue;
-    const r = row(symKey(t.symbol), t.symbol);
-    r.symbol = t.symbol; // tên mã như trong nhật ký
-    r.spreads.push(sp);
-    const s = slipOf(t);
-    if (s && s.odd) r.odd += 1; else if (s) r.slips.push(s.pctR);
-  }
-  for (const x of Array.isArray(log) ? log : []) {
-    if (!x || !x.sym || !(Number(x.pct) >= 0)) continue;
-    const r = row(symKey(x.sym), String(x.sym).toUpperCase());
-    r.press.push(Number(x.pct));
-    if (x.blk) r.blocked += 1;
-  }
-  const avg = (a) => (a.length ? a.reduce((p, q) => p + q, 0) / a.length : null);
-  const sum = (a) => a.reduce((p, q) => p + q, 0);
-  return [...m.values()].map((r) => {
-    const spreadAvg = avg(r.spreads), slipAvg = avg(r.slips);
-    return {
-      key: r.key, symbol: r.symbol, n: r.spreads.length, spreadAvg, slipN: r.slips.length, slipAvg, odd: r.odd,
-      costAvg: spreadAvg === null ? null : spreadAvg + (slipAvg || 0), totalR: (sum(r.spreads) + sum(r.slips)) / 100,
-      pressN: r.press.length, pressAvg: avg(r.press), blocked: r.blocked,
-    };
-  }).sort((a, b) => (b.n > 0) - (a.n > 0) || (b.costAvg ?? b.pressAvg ?? 0) - (a.costAvg ?? a.pressAvg ?? 0));
+  for (const t of trades || []) if (t && spreadPctOf(t) !== null) row(t.symbol).trades.push(t);
+  for (const x of measures || []) row(x.sym).measures.push(x);
+  return [...m.values()].map((r) => ({ ...r, ...entryCostStats(r.trades), press: spreadGroups(r.measures, () => r.key, isStock)[0] || null }))
+    .sort((a, b) => (b.n > 0) - (a.n > 0) || b.totalR - a.totalR || (b.press ? b.press.pctAvg : 0) - (a.press ? a.press.pctAvg : 0));
 }
 
 // Gắn lần bấm XÁC NHẬN trên sàn (dòng kind "click" trong sổ đo) vào lệnh đã có số đo spread: cùng mã (+ chiều nếu ghi được),
@@ -353,11 +335,24 @@ export function attachClicks(log, trades) {
 // nhau nên so với CHÍNH MÃ ĐÓ: "giãn ×" = spread lần này ÷ spread thường (trung vị) của mã — cần ≥ 3 lần đo.
 const median = (a) => { const b = [...a].sort((x, y) => x - y); const m = b.length >> 1; return b.length ? (b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2) : null; };
 const avgOf = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+// Bấm liền nhiều cái ở một mã (chờ spread hẹp lại, sửa lệnh) là MỘT lần định vào, giữ lần cuối. Đếm đủ mọi cái bấm thì một phút
+// bấm 5 cái nặng bằng 5 ngày khác nhau: 23/12 sổ có 183 cái bấm mà chỉ là 67 lần định vào.
+const BURST = 10 * 60000;
+function lastOfBurst(rows) {
+  const open = new Map(), out = [];
+  [...rows].sort((a, b) => Number(a.at) - Number(b.at)).forEach((r) => {
+    const k = symKey(r.sym), g = open.get(k);
+    if (g && Number(r.at) - Number(g.row.at) <= BURST) { g.row = r; return; }
+    const fresh = { row: r };
+    open.set(k, fresh); out.push(fresh);
+  });
+  return out.map((g) => g.row);
+}
 export function spreadMeasures(log) {
   // lần bấm bị chặn mà sau đó vẫn bấm xác nhận: tính theo spread lúc bấm xác nhận (14/12 — nút từng đọc nhầm giá), không còn là "bị chặn"
   const clicks = clickRowsOf(log);
-  const rows = (Array.isArray(log) ? log : []).filter((r) => r && r.kind !== "click" && r.sym && Number(r.at) > 0 && Number(r.pct) >= 0 && Number(r.spread) > 0)
-    .map((r) => (r.blk ? blockedFix(r, clicks) || r : r));
+  const rows = lastOfBurst((Array.isArray(log) ? log : []).filter((r) => r && r.kind !== "click" && r.sym && Number(r.at) > 0 && Number(r.pct) >= 0 && Number(r.spread) > 0)
+    .map((r) => (r.blk ? blockedFix(r, clicks) || r : r)));
   const bySym = new Map();
   for (const r of rows) { const k = symKey(r.sym); if (!bySym.has(k)) bySym.set(k, []); bySym.get(k).push(Number(r.spread)); }
   const base = new Map([...bySym].map(([k, a]) => [k, a.length >= 3 ? median(a) : null]));
@@ -379,6 +374,27 @@ export function spreadGroups(measures, keyFn, isStock = () => false) {
       stock: isStock(l[0].sym),
     };
   });
+}
+
+// Giờ nên tránh: giờ đắt nhất trong các giờ có từ HOUR_MIN_SAMPLE lần đo. bad = qua mốc cam VÀ đắt hơn hẳn các giờ còn lại.
+// Bấm vài lần liền ở một mã spread to là đủ kéo cả giờ đó lên, nên thử bỏ từng mã ra: bỏ mã nào mà giờ đó hết đắt thì lỗi nằm ở mã
+// đó (cause) chứ không ở giờ. Trả null khi chưa giờ nào đủ lần đo, hoặc không có giờ khác để so.
+export const HOUR_MIN_SAMPLE = 6;
+const HOUR_GAP = 1.3;
+export const hourOf = (m) => new Date(m.at).getHours();
+export function worstHour(measures, isStock = () => false) {
+  const top = spreadGroups(measures, hourOf, isStock).filter((x) => x.n >= HOUR_MIN_SAMPLE).sort((a, b) => b.pctAvg - a.pctAvg)[0];
+  if (!top) return null;
+  const without = (sym) => {
+    const list = measures.filter((m) => m.sym !== sym);
+    const avg = avgOf(list.filter((m) => hourOf(m) === top.key).map((m) => m.pct)), rest = avgOf(list.filter((m) => hourOf(m) !== top.key).map((m) => m.pct));
+    return { sym, avg, rest, bad: avg !== null && spreadTone(avg, top.stock) !== "win" && avg >= rest * HOUR_GAP };
+  };
+  const all = without(null);
+  if (all.rest === null) return null;
+  const cause = all.bad ? [...new Set(measures.filter((m) => hourOf(m) === top.key).map((m) => m.sym))].map(without)
+    .filter((x) => !x.bad).sort((a, b) => (a.avg || 0) - (b.avg || 0))[0] || null : null;
+  return { hour: top.key, n: top.n, avg: all.avg, rest: all.rest, bad: all.bad, cause };
 }
 
 // ── Kiểu vào lệnh: lệnh thị trường hay lệnh chờ (ô "Kiểu vào lệnh" ở form) ───────────────────────────────────────────

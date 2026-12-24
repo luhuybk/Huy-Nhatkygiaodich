@@ -53,7 +53,7 @@ function Overview({ list, current, onPick }) {
         </thead>
         <tbody>
           {list.map((e) => (
-            <tr key={e.account.id} onClick={() => onPick(e.account.id)} className={e === current ? "eq-on" : ""}>
+            <tr data-open key={e.account.id} onClick={() => onPick(e.account.id)} className={e === current ? "eq-on" : ""}>
               <td className="perf-name" style={{ paddingLeft: 12 + e.depth * 16 }}>
                 <button type="button" aria-pressed={e === current} onClick={(ev) => { ev.stopPropagation(); onPick(e.account.id); }}>
                   <span className="acct-dot" style={{ background: e.color }} />{e.account.name}
