@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, ArrowDown, Hash, ArrowDownRight, FileSpreadsheet, Save, StickyNote, AlertTriangle, AlertCircle, Check, Scissors, CheckCircle2, History, Plus, ChevronDown, Image as ImageIcon, ListChecks, X } from "lucide-react";
-import { ChipSelect, ConfirmButton, CompletionBar, Field, ImageOrLink, MoneyInput, MultiImageOrLink, ResourceSelect, RiskAlertBanner, Section, ShotGallery, StarRating, LinkScope, focusFirstField, useWrongShot } from "./ui.jsx";
+import { ChipSelect, ConfirmButton, CompletionBar, Field, ImageOrLink, MoneyInput, MultiImageOrLink, ResourceSelect, RiskAlertBanner, Section, ShotGallery, StarRating, LinkScope, focusFirstField, freshShots, useOddShots } from "./ui.jsx";
+import { shotReading, shotSince, shotsSettled } from "../lib/shotInfo.js";
 import { clearDraft, draftKey, markSent, mergeDraft, pruneDrafts, readDraft, releaseActiveDraft, sameTradeContent, setActiveDraft, writeDraft } from "../lib/tradeDraft.js";
 import { RiskTierChips } from "./CapitalPlan.jsx";
 import { SlMoveLog } from "./SlMoveLog.jsx";
@@ -979,8 +980,12 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
   const steps = flowSteps(t);
   const stepsDone = steps.filter((st) => st.done(t)).length;
   const flowPrevRef = useRef(t);
-  const wrongShot = useWrongShot();
-  const keptShotRef = useRef(""); // ảnh của mã khác đã hỏi một lần, bấm Lưu lần nữa là giữ
+  const oddShots = useOddShots();
+  const keptShotsRef = useRef(new Set()); // ảnh không hợp với lệnh đã hỏi một lần, bấm Lưu lần nữa là giữ
+  const [readingShot, setReadingShot] = useState(false); // bấm Lưu lúc ảnh vừa dán chưa đọc xong tên mã
+  const readingRef = useRef(false);
+  const aliveRef = useRef(true);
+  useEffect(() => { aliveRef.current = true; return () => { aliveRef.current = false; }; }, []);
   const gateAskedRef = useRef(false); // cổng đóng mà vẫn ghi lệnh Buy: đã hỏi một lần, bấm Lưu lần nữa là ghi
   const flowAtRef = useRef(""); // ô vừa nhảy tới. Ô chấm sao không giữ con trỏ, thiếu dấu này thì bấm "Ô tiếp" cứ quay về ô đầu.
   // Bước kế tiếp còn trống sau `fromKey` (không có thì từ đầu luồng); hết bước thì tới nút Lưu.
@@ -1002,7 +1007,18 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
     const justDone = flowSteps(t).filter((st) => st.done(t) && !st.done(prev) && (!st.jump || st.jump(prev, t)));
     if (!justDone.length) return;
     const from = justDone[justDone.length - 1].key;
-    if (from === "entryVisual" && wrongShot(t, startRef.current)) return; // dán nhầm ảnh của mã khác: đứng lại cho thấy câu báo đỏ
+    // Vừa dán ảnh: đợi đọc xong tên mã (thường chưa tới 1 giây) rồi mới sang ô kế. Ảnh không phải của lệnh này thì đứng lại cho thấy
+    // câu báo; trong lúc đợi bạn đã tự sang ô khác thì cũng thôi không nhảy.
+    if (from === "entryVisual") {
+      const link = t.entryLink;
+      Promise.all([shotsSettled([link], 1500), new Promise((ok) => setTimeout(ok, 120))]).then(() => {
+        if (!aliveRef.current || tRef.current.entryLink !== link) return;
+        const at = document.activeElement;
+        if (at && at !== document.body && !at.closest('[data-flow="entryVisual"]')) return;
+        if (!oddShots(tRef.current, startRef.current).length) advanceFrom(from, tRef.current);
+      });
+      return;
+    }
     const id = setTimeout(() => advanceFrom(from, t), 120);
     return () => clearTimeout(id);
   }, [t]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1109,7 +1125,8 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
   };
   // next = lưu xong mở luôn lệnh chờ ghi kế tiếp (App lo việc chọn lệnh).
   const openedAt = useRef(Date.now());
-  const submit = (next) => {
+  const submitNowRef = useRef(null);
+  const submit = (next, shotsRead) => {
     // Đang ghi lần lượt mà bấm đúp Lưu: cú thứ hai rơi vào lệnh kế vừa mở, chưa kịp điền gì.
     if (inQueue && Date.now() - openedAt.current < 600) return;
     if (!t.symbol.trim()) {
@@ -1119,10 +1136,24 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
       if (input) { input.scrollIntoView({ block: "center" }); input.focus(); }
       return;
     }
-    const odd = wrongShot(t, startRef.current);
-    if (odd && keptShotRef.current !== odd.key) {
-      keptShotRef.current = odd.key;
-      setFormError(`Ảnh "${odd.label}" đang là ảnh của ${odd.symbol}, lệnh ${odd.code}. Đúng là ảnh này thì bấm Lưu lần nữa.`);
+    // Vừa dán ảnh đã bấm Lưu: đợi đọc xong tên mã, tối đa 2 giây, không thì lưu mất rồi mới biết là dán nhầm.
+    const reading = shotsRead ? [] : freshShots(t, startRef.current).map((s) => s.link).filter(shotReading);
+    if (reading.length) {
+      if (readingRef.current) return;
+      readingRef.current = true;
+      setReadingShot(true);
+      shotsSettled(reading, 2000).then(() => {
+        readingRef.current = false;
+        if (!aliveRef.current) return;
+        setReadingShot(false);
+        submitNowRef.current(next, true);
+      });
+      return;
+    }
+    const odd = oddShots(t, startRef.current).filter((o) => !keptShotsRef.current.has(o.id));
+    if (odd.length) {
+      odd.forEach((o) => keptShotsRef.current.add(o.id));
+      setFormError(`${odd.map((o) => o.say).join(". ")}. Đúng là ảnh này thì bấm Lưu lần nữa.`);
       setTimeout(() => { const el = document.querySelector(".trade-form .form-error"); if (el) scrollGently(el); }, 60);
       return;
     }
@@ -1154,6 +1185,7 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
   // ô (Symbol chuẩn hoá, ô số) kịp cập nhật, rồi mới lưu ở nhịp sau.
   const submitRef = useRef(null);
   submitRef.current = () => submit(goOn);
+  submitNowRef.current = submit;
   // Lệnh mới đang theo luồng vào lệnh: ⌥↓ đi theo luồng (ô kế tiếp còn trống), không theo mọi ô thiếu.
   const flowJumpRef = useRef(() => false);
   flowJumpRef.current = () => {
@@ -1333,7 +1365,7 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
         <MarketCondPicker t={t} setT={setT} resources={resources} trades={trades} weekPct={weekTierPct} />
         <div data-flow="fxCond"><FxCondPicker t={t} setT={setT} trades={trades} /></div>
         <Field label="Link / hình ảnh lúc vào lệnh" incomplete={missing("entryVisual")} flow="entryVisual">
-          <ImageOrLink link={t.entryLink} image={t.entryImage} onLinkChange={set("entryLink")} onImageChange={set("entryImage")} label="entry" />
+          <ImageOrLink link={t.entryLink} image={t.entryImage} onLinkChange={set("entryLink")} onImageChange={set("entryImage")} label="entry" since={shotSince(t, "entry")} />
         </Field>
       </Section>
 
@@ -1512,7 +1544,7 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
           ) : null}
         </div>
         <Field label="Link / hình ảnh lúc thoát lệnh" incomplete={missing("exitVisual")}>
-          <ImageOrLink link={t.exitLink} image={t.exitImage} onLinkChange={set("exitLink")} onImageChange={set("exitImage")} label="exit" />
+          <ImageOrLink link={t.exitLink} image={t.exitImage} onLinkChange={set("exitLink")} onImageChange={set("exitImage")} label="exit" since={shotSince(t, "exit")} />
         </Field>
         {outcome ? (
           <div className={`outcome-pill ${outcome}`}>{outcome === "win" ? "THẮNG" : outcome === "loss" ? "THUA" : "HÒA VỐN"}</div>
@@ -1732,10 +1764,10 @@ export function TradeForm({ initial, resources, capitalPlan, setupErrors, skills
           </button>
         ) : null}
         <button type="button" className="btn btn-primary" data-flow="save" onClick={() => submit(goOn)} title={`${goOn ? "Lưu và mở lệnh chờ kế tiếp" : "Lưu giao dịch"} (${SAVE_KEY})`}>
-          <Save size={15} /> {goOn ? `Lưu, lệnh kế (còn ${waitingLeft})` : "Lưu giao dịch"} <kbd className="kbd-hint">{SAVE_KEY}</kbd>
+          <Save size={15} /> {readingShot ? "Đang xem ảnh vừa dán…" : goOn ? `Lưu, lệnh kế (còn ${waitingLeft})` : "Lưu giao dịch"} <kbd className="kbd-hint">{SAVE_KEY}</kbd>
         </button>
       </div>
-      <FormBottomBar trade={t} sections={sections} onSave={() => submit(goOn)} saveLabel={goOn ? `Lưu, còn ${waitingLeft}` : "Lưu"} resources={resources} onSlLog={set("slLog")} weekPct={weekTierPct} />
+      <FormBottomBar trade={t} sections={sections} onSave={() => submit(goOn)} saveLabel={readingShot ? "Đang xem ảnh…" : goOn ? `Lưu, còn ${waitingLeft}` : "Lưu"} resources={resources} onSlLog={set("slLog")} weekPct={weekTierPct} />
       </div>
       </LinkScope>
       <FormToc trade={t} sections={sections} resources={resources} onSlLog={set("slLog")} weekPct={weekTierPct} />

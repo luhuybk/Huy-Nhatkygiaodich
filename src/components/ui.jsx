@@ -7,6 +7,7 @@ export { accountColor };
 import { uploadImageFile } from "../lib/storage.js";
 import { imageFromLink } from "../lib/printTrades.js";
 import { linkKey, linkUsedElsewhere } from "../lib/linkIndex.js";
+import { chartFits, chartName, readShot, shotClock, shotEarly, shotOf, shotSince } from "../lib/shotInfo.js";
 import { isRuleLine, parseItem } from "../lib/listContinue.js";
 
 // State sống qua lúc component bị gỡ (rời trang sang form sửa lệnh rồi quay lại) nhưng mất khi
@@ -584,8 +585,8 @@ export function MoneyInput({ value, onChange, placeholder, className }) {
 // Báo link ảnh dán trùng. App cấp chỉ mục mọi link đã lưu (LinkIndexProvider); mỗi form bọc trong
 // LinkScope để (1) không tự báo trùng với chính bản ghi đang sửa và (2) bắt được hai ô trong cùng
 // form dán cùng một link ngay cả khi chưa lưu.
-// Form lệnh truyền thêm `symbol`: ảnh đang thuộc lệnh của mã khác thì báo đỏ, còn hai ô của chính lệnh đó chung một ảnh thì
-// không báo (lệnh vào ra trong ngày hay chụp một tấm cho cả hai).
+// Form lệnh truyền thêm `symbol`: ảnh là chart của mã khác (đọc tên mã từ chính ảnh, xem lib/shotInfo.js) hay đang thuộc lệnh của
+// mã khác thì báo đỏ, còn hai ô của chính lệnh đó chung một ảnh thì không báo (lệnh vào ra trong ngày hay chụp một tấm cho cả hai).
 const LinkIndexContext = createContext(null);
 export const LinkIndexProvider = LinkIndexContext.Provider;
 const LinkScopeContext = createContext(null);
@@ -600,7 +601,7 @@ export function LinkScope({ owner, symbol, children }) {
   }, []);
   const owners = Array.isArray(owner) ? owner.join("|") : owner || "";
   const sym = symbol === undefined ? null : symbolStatKey(symbol);
-  const value = useMemo(() => ({ owners: owners.split("|").filter(Boolean), sym, slots: slots.current, set, ver }), [owners, sym, set, ver]);
+  const value = useMemo(() => ({ owners: owners.split("|").filter(Boolean), sym, symbol, slots: slots.current, set, ver }), [owners, sym, symbol, set, ver]);
   return <LinkScopeContext.Provider value={value}>{children}</LinkScopeContext.Provider>;
 }
 function useLinkDup(link) {
@@ -620,53 +621,89 @@ function useLinkDup(link) {
   const unsure = wrong.length > 0 && index.get(key).some((e) => e.sym === scope.sym || scope.owners.includes(e.owner));
   return inForm || others.length ? { inForm, others, wrong, unsure } : null;
 }
-// Ảnh VỪA dán trong form lệnh mà đang thuộc lệnh của mã khác (before = bản lúc mở form: ảnh nằm sẵn từ trước thì không hỏi nữa,
-// trang Kiểm tra dữ liệu đã liệt kê). Trả chỗ đang dùng ảnh đó kèm ô vừa dán, hoặc null.
-export function useWrongShot() {
+// Ảnh đang dán là chart của mã nào (chỉ hỏi trong form lệnh). fits: true = đúng mã của lệnh, false = mã khác, null = chưa biết.
+function useShot(link) {
+  const scope = useContext(LinkScopeContext);
+  const asked = scope && scope.sym !== null ? link : "";
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    const going = readShot(asked);
+    if (!going) return undefined;
+    let live = true;
+    going.then(() => { if (live) redraw((n) => n + 1); });
+    return () => { live = false; };
+  }, [asked]);
+  const shot = shotOf(asked);
+  return { shot, symbol: scope ? scope.symbol : "", name: chartName(shot), fits: chartFits(scope && scope.symbol, shot) };
+}
+// Ảnh VỪA dán trong form lệnh (before = bản lúc mở form; ảnh nằm sẵn từ trước thì không hỏi nữa). Ô vào và ô thoát so theo từng ô:
+// chép ảnh vào sang ô thoát cũng là vừa dán.
+export function freshShots(t, before) {
+  const was = before || {};
+  const old = new Set(tradeImageShots(was).map((s) => linkKey(s.link)));
+  return tradeImageShots(t).map((s) => ({ ...s, id: linkKey(s.link) }))
+    .filter((s) => s.id && (s.key === "entry" || s.key === "exit" ? s.id !== linkKey(was[`${s.key}Link`]) : !old.has(s.id)));
+}
+const tooEarly = (slot) => (slot === "exit" ? "lúc đó chưa đóng lệnh" : "trước khi vào lệnh khá lâu");
+// Ảnh vừa dán mà không hợp với lệnh, mỗi ảnh một câu: chart của mã khác, đang thuộc lệnh của mã khác, chụp lúc chưa đóng lệnh…
+export function useOddShots() {
   const index = useContext(LinkIndexContext);
-  return (t, before) => {
+  return (t, before) => freshShots(t, before).flatMap((s) => {
+    const shot = shotOf(s.link);
+    const fits = chartFits(t.symbol, shot);
     const sym = symbolStatKey(t.symbol);
-    if (!index || !sym) return null;
-    const old = new Set(tradeImageShots(before || {}).map((s) => linkKey(s.link)));
-    for (const s of tradeImageShots(t)) {
-      const key = linkKey(s.link);
-      if (!key || old.has(key)) continue;
-      const hit = linkUsedElsewhere(index, key, [`trade:${t.id}`]).find((e) => e.sym && e.sym !== sym);
-      if (hit) return { ...hit, key, slot: s.key, label: s.label };
-    }
-    return null;
-  };
+    const used = fits === null && sym ? linkUsedElsewhere(index, s.id, [`trade:${t.id}`]).find((e) => e.sym && e.sym !== sym) : null;
+    const why = shot && shot.gone ? "không có trên TradingView"
+      : fits === false ? `là chart ${chartName(shot)}, không phải ${canonicalSymbol(t.symbol)}`
+      : used ? `đang là ảnh của ${used.symbol}, lệnh ${used.code}`
+      : (s.key === "entry" || s.key === "exit") && shotEarly(shot, shotSince(t, s.key)) ? `chụp lúc ${shotClock(shot.at)}, ${tooEarly(s.key)}`
+      : "";
+    return why ? [{ id: s.id, say: `Ảnh "${s.label}" ${why}` }] : [];
+  });
 }
 const MAX_DUP_SHOWN = 2;
-function LinkDupNote({ dup }) {
+const codesOf = (list) => [...new Set(list.map((e) => e.code))].map((c, i) => <Fragment key={c}>{i ? ", " : ""}<b>{c}</b></Fragment>);
+function ImgNote({ bad, children }) {
+  return <span className={`imglink-dup${bad ? " imglink-wrong" : ""}`}><AlertCircle size={13} /><span>{children}</span></span>;
+}
+function LinkDupNote({ dup, fits }) {
   if (dup.wrong.length) {
     const { symbol, sym } = dup.wrong[0];
-    const codes = [...new Set(dup.wrong.filter((e) => e.sym === sym).map((e) => e.code))];
-    return (
-      <span className="imglink-dup imglink-wrong">
-        <AlertCircle size={13} />
-        <span>Ảnh này {dup.unsure ? "cũng là ảnh" : "là"} của {symbol}, lệnh {codes.map((c, i) => <Fragment key={c}>{i ? ", " : ""}<b>{c}</b></Fragment>)}{dup.unsure ? ". Một bên dán nhầm." : ""}</span>
-      </span>
-    );
+    const codes = codesOf(dup.wrong.filter((e) => e.sym === sym));
+    if (fits) return <ImgNote>Ảnh này đúng mã. Lệnh {codes} ({symbol}) cũng đang dán ảnh này, bên đó dán nhầm.</ImgNote>;
+    return <ImgNote bad>Ảnh này {dup.unsure ? "cũng là ảnh" : "là"} của {symbol}, lệnh {codes}{dup.unsure ? ". Một bên dán nhầm." : ""}</ImgNote>;
   }
   const shown = dup.others.slice(0, MAX_DUP_SHOWN);
   const more = dup.others.length - shown.length;
   return (
-    <span className="imglink-dup">
-      <AlertCircle size={13} />
-      <span>
-        {dup.inForm ? <b>Trùng với một ô ảnh khác ngay trong form này. </b> : null}
-        {shown.length ? (
-          <>Link này đã có ở {shown.map((e, i) => <Fragment key={`${e.owner}|${e.part}`}>{i ? ", " : ""}<b>{e.place}</b> ({e.part})</Fragment>)}{more ? ` và ${more} chỗ khác` : ""}. </>
-        ) : null}
-        Kiểm tra lại nếu không cố ý.
-      </span>
-    </span>
+    <ImgNote>
+      {dup.inForm ? <b>Trùng với một ô ảnh khác ngay trong form này. </b> : null}
+      {shown.length ? (
+        <>Link này đã có ở {shown.map((e, i) => <Fragment key={`${e.owner}|${e.part}`}>{i ? ", " : ""}<b>{e.place}</b> ({e.part})</Fragment>)}{more ? ` và ${more} chỗ khác` : ""}. </>
+      ) : null}
+      Kiểm tra lại nếu không cố ý.
+    </ImgNote>
+  );
+}
+function ShotNotes({ look, dup, slot, since }) {
+  const { shot, symbol, name, fits } = look;
+  if (fits === false) {
+    const home = dup ? dup.others.filter((e) => e.sym && chartFits(e.symbol, shot)) : [];
+    return <ImgNote bad>Ảnh này là chart <b>{name}</b>, không phải <b>{canonicalSymbol(symbol)}</b>.{home.length ? <> Đang là ảnh của lệnh {codesOf(home)}.</> : null}</ImgNote>;
+  }
+  return (
+    <>
+      {shot && shot.gone ? <ImgNote bad>Link này không có ảnh trên TradingView.</ImgNote> : null}
+      {shotEarly(shot, since) ? <ImgNote>Ảnh này chụp lúc <b>{shotClock(shot.at)}</b>, {tooEarly(slot)}.</ImgNote> : null}
+      {dup ? <LinkDupNote dup={dup} fits={fits} /> : null}
+    </>
   );
 }
 
-export function ImageOrLink({ link, image, onLinkChange, onImageChange, label }) {
+// since: ảnh chụp trước mốc này thì nhiều khả năng là ảnh khác (chỉ ô vào / ô thoát của lệnh, xem shotSince)
+export function ImageOrLink({ link, image, onLinkChange, onImageChange, label, since }) {
   const dup = useLinkDup(link);
+  const look = useShot(link);
   const [err, setErr] = useState("");
   const [linkPreviewFailed, setLinkPreviewFailed] = useState(false);
   const [hoverPreview, setHoverPreview] = useState(false);
@@ -701,6 +738,11 @@ export function ImageOrLink({ link, image, onLinkChange, onImageChange, label })
         <Link2 size={14} color="var(--text-dim)" />
         <input className="input input-inline" placeholder="Dán link TradingView / ảnh chụp màn hình"
           value={link} onChange={(e) => onLinkChange(e.target.value)} />
+        {look.name ? (
+          <span className={`shot-name${look.fits === false ? " shot-name-bad" : ""}`} title="Tên mã đọc từ chính ảnh này">
+            {look.fits ? <Check size={12} /> : null}{look.name}
+          </span>
+        ) : null}
         {isUrl ? (
           <a className="link-preview-anchor" href={link} target="_blank" rel="noopener noreferrer"
             onMouseEnter={() => setHoverPreview(true)} onMouseLeave={() => setHoverPreview(false)}>
@@ -734,7 +776,7 @@ export function ImageOrLink({ link, image, onLinkChange, onImageChange, label })
         ) : null}
       </div>
       {notLink ? <span className="error-text">"{link.trim().slice(0, 40)}" không phải link ảnh. Link phải bắt đầu bằng https://</span> : null}
-      {dup ? <LinkDupNote dup={dup} /> : null}
+      <ShotNotes look={look} dup={dup} slot={label} since={since} />
       {err ? <span className="error-text">{err}</span> : null}
     </div>
   );

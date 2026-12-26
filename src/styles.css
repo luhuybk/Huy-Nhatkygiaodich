@@ -4143,6 +4143,11 @@ tr.row-flash > td { animation: row-flash 2.2s ease-out; }
 .imglink-wrong { background: rgba(var(--loss-rgb), .12); border-left-color: var(--loss); color: var(--loss); font-weight: 600; }
 .imglink-wrong svg { color: var(--loss); }
 .imglink-wrong b { white-space: nowrap; }
+.imglink-row > svg { flex-shrink: 0; }
+/* Tên mã đọc từ chính ảnh, đứng cạnh ô link: đúng mã của lệnh thì có dấu ✓, mã khác thì đỏ */
+.shot-name { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; font-size: 12px; font-weight: 600; white-space: nowrap; color: var(--text-dim); }
+.shot-name svg { color: var(--win); }
+.shot-name-bad { color: var(--loss); }
 
 
 /* Spread & chi phí vào lệnh: thanh ngang canh trái trong bảng và trong thẻ, danh sách giải thích */
